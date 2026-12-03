@@ -55,8 +55,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -720,7 +722,7 @@ public class MainActivity extends Activity {
                     if (here) { busy = false; error("The page changed. Reload the page before capturing this link."); }
                     return;
                 }
-                List<String> cookies = imageCookies(blocks, source);
+                Map<String, String> cookies = imageCookies(blocks, source);
                 if (replaces == null) { save(doc, cookies, userAgent, null, token); return; }
                 // On captures, not io, because io stops when this screen closes and the recapture must still save.
                 captures.execute(() -> {
@@ -749,13 +751,17 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** One entry per block. Snapshot on the UI thread, only for images on the page's own host. Never export them. */
-    private static List<String> imageCookies(JSONArray blocks, String source) {
-        ArrayList<String> cookies = new ArrayList<>();
+    /**
+     * Cookies by image link, so each goes only to the link it was read for. Snapshot on the UI thread, only for
+     * images on the page's own host. Never export them.
+     */
+    private static Map<String, String> imageCookies(JSONArray blocks, String source) {
+        HashMap<String, String> cookies = new HashMap<>();
         for (int i=0; i<blocks.length(); i++) {
             JSONObject b = blocks.optJSONObject(i);
-            cookies.add("image".equals(b.optString("kind")) && ReaderDocument.sameHost(source, b.optString("url"))
-                ? CookieManager.getInstance().getCookie(b.optString("url")) : null);
+            if (b == null || !"image".equals(b.optString("kind")) || !ReaderDocument.sameHost(source, b.optString("url"))) continue;
+            String cookie = CookieManager.getInstance().getCookie(b.optString("url"));
+            if (cookie != null) cookies.put(b.optString("url"), cookie);
         }
         return cookies;
     }
@@ -767,7 +773,7 @@ public class MainActivity extends Activity {
     }
 
     /** Downloads the images and writes the capture. It finishes even if you leave the screen, so no save is lost silently. */
-    private void save(JSONObject doc, List<String> cookies, String userAgent, File replaces, int token) {
+    private void save(JSONObject doc, Map<String, String> cookies, String userAgent, File replaces, int token) {
         if (token == generation) status.setText("Downloading images for offline reading…");
         Context app = getApplicationContext();
         String key = ReaderDocument.postKey(doc.optString("source"));
@@ -989,20 +995,21 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "Still downloading the missing images", Toast.LENGTH_SHORT).show();
             return;
         }
-        List<String> cookies = imageCookies(document.optJSONArray("blocks"), document.optString("source"));
+        Map<String, String> cookies = imageCookies(document.optJSONArray("blocks"), document.optString("source"));
         String userAgent = browser.getSettings().getUserAgentString();
         Context app = getApplicationContext();
         Toast.makeText(this, "Downloading missing images…", Toast.LENGTH_SHORT).show();
         // On captures, not io, because io stops when this screen closes and the download must still finish.
         captures.execute(() -> {
             try {
-                JSONObject doc = readSavedDocument(file);
+                String read = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+                JSONObject doc = new JSONObject(read);
                 int missing = ImageDownloads.retryable(doc);
                 ImageDownloads.save(doc, cookies, userAgent, DocumentFiles.images(file), (done, count) -> { });
                 int downloaded = missing - ImageDownloads.retryable(doc);
                 synchronized (deleting) {
-                    // Deleted or replaced by a new capture while its images downloaded; rewriting it would bring it back.
-                    if (!file.exists()) return;
+                    // Deleted, replaced by a new capture, or restored over while its images downloaded; writing would undo that.
+                    if (!file.exists() || !read.equals(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8))) return;
                     writeAtomic(file, doc.toString());
                 }
                 String message = missing == 0 ? "No images left to download"

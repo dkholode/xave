@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -33,13 +34,16 @@ final class ImageDownloads {
     /**
      * Saves each image in the folder; image blocks then refer to it by file name, and a GIF's block refers to its
      * clip as well. Images that fail stay without a file and render as placeholders, and saving the same capture
-     * again downloads only those. cookies holds one entry per block, null where none may be sent.
+     * again downloads only those. cookies maps an image link to the cookie it may be sent; other links get none.
      */
-    static void save(JSONObject doc, List<String> cookies, String userAgent, File images,
+    static void save(JSONObject doc, Map<String, String> cookies, String userAgent, File images,
                      BiConsumer<Integer, Integer> progress) {
         JSONArray blocks = doc.optJSONArray("blocks");
         ArrayList<Integer> pictures = new ArrayList<>();
-        for (int i=0; i<blocks.length(); i++) if ("image".equals(blocks.optJSONObject(i).optString("kind"))) pictures.add(i);
+        for (int i=0; i<blocks.length(); i++) {
+            JSONObject block = blocks.optJSONObject(i);
+            if (block != null && "image".equals(block.optString("kind"))) pictures.add(i);
+        }
         int count = Math.min(MAX_IMAGES, pictures.size());
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIME_LIMIT_SECONDS);
         AtomicLong total = new AtomicLong();
@@ -59,11 +63,11 @@ final class ImageDownloads {
             for (int n=0; n<count; n++) {
                 JSONObject block = blocks.optJSONObject(pictures.get(n));
                 if (ReaderDocument.imageFile(block.optString("file"))) continue;
-                if ("clip".equals(field) && !block.has("video")) continue;
+                if ("clip".equals(field) && (!block.has("video") || ReaderDocument.clipFile(block.optString("clip")))) continue;
                 File base = new File(images, String.valueOf(n));
                 // Clips come from X's video host, which never gets the page's cookies.
                 String link = "file".equals(field) ? block.optString("url") : block.optString("video");
-                String cookie = "file".equals(field) ? cookies.get(pictures.get(n)) : null;
+                String cookie = "file".equals(field) ? cookies.get(link) : null;
                 Function<String, String> extension = "file".equals(field) ? ReaderDocument::imageExtension : ReaderDocument::clipExtension;
                 owners.add(block); fields.add(field);
                 downloads.add(() -> {
