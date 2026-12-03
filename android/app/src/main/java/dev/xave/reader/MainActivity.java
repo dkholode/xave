@@ -2,12 +2,14 @@ package dev.xave.reader;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -55,8 +57,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -99,6 +103,7 @@ public class MainActivity extends Activity {
     private boolean dark;
     // Set when dark mode switched during a capture; the new theme waits until you leave the loaded page.
     private boolean themeStale;
+    private Dialog imageViewer;
     private LinearLayout libraryEntries;
     private String filter = "";
     private EditText search;
@@ -190,6 +195,7 @@ public class MainActivity extends Activity {
         generation++;
         busy = false;
         ui.removeCallbacks(poll);
+        if (imageViewer != null) imageViewer.dismiss();
         if (browser != null) {
             browser.stopLoading();
             if (browser.getParent() != null) ((android.view.ViewGroup)browser.getParent()).removeView(browser);
@@ -496,10 +502,12 @@ public class MainActivity extends Activity {
 
     private void load(File file) {
         int token = generation;
+        boolean light = !dark;
         io.execute(() -> {
             try {
                 JSONObject doc = readSavedDocument(file);
-                runOnUiThread(() -> { if (token == generation && !isFinishing()) showReader(doc, file, false); });
+                Map<String, ReaderDocument.Picture> pictures = pictures(doc, file, light);
+                runOnUiThread(() -> { if (token == generation && !isFinishing()) showReader(doc, file, pictures, false); });
             } catch (Exception e) {
                 runOnUiThread(() -> { if (token == generation) { busy = false; error("Could not open this saved item."); } });
             }
@@ -765,6 +773,7 @@ public class MainActivity extends Activity {
         Context app = getApplicationContext();
         String key = ReaderDocument.postKey(doc.optString("source"));
         if (key != null) saving.add(key);
+        boolean light = !dark;
         captures.execute(() -> {
             try {
                 File file = new File(library(), UUID.randomUUID() + ".json");
@@ -801,8 +810,9 @@ public class MainActivity extends Activity {
                     try { DocumentFiles.delete(replaces); } catch (Exception ignored) { }
                     getPreferences(0).edit().remove("position:" + replaces.getName()).apply();
                 }
+                Map<String, ReaderDocument.Picture> pictures = pictures(doc, file, light);
                 runOnUiThread(() -> {
-                    if (token == generation && !isFinishing()) { showReader(doc, file, true); return; }
+                    if (token == generation && !isFinishing()) { showReader(doc, file, pictures, true); return; }
                     // You left the capture screen, so confirm the save wherever you are now.
                     Toast.makeText(app, ReaderDocument.savedMessage(doc), Toast.LENGTH_SHORT).show();
                     MainActivity now = onScreen.get();
@@ -830,7 +840,51 @@ public class MainActivity extends Activity {
         sourceUrl = null;
     }
 
-    private void showReader(JSONObject doc, File file, boolean captured) {
+    /**
+     * Each stored image's pixel size and, when light is set, the factor that whitens its off-white paper, plus the
+     * address of each stored GIF clip. It decodes image files, so it runs off the UI thread.
+     */
+    private static Map<String, ReaderDocument.Picture> pictures(JSONObject doc, File file, boolean light) {
+        Map<String, ReaderDocument.Picture> pictures = new HashMap<>();
+        File images = DocumentFiles.images(file);
+        JSONArray blocks = doc.optJSONArray("blocks");
+        for (int i = 0; blocks != null && i < blocks.length(); ++i) {
+            JSONObject block = blocks.optJSONObject(i);
+            if (block == null) continue;
+            String clip = block.optString("clip");
+            if (ReaderDocument.clipFile(clip) && new File(images, clip).isFile()) pictures.put(clip, new ReaderDocument.Picture("images/" + clip, 0, 0, 1));
+            String name = block.optString("file");
+            if (!ReaderDocument.imageFile(name) || !new File(images, name).isFile()) continue;
+            String path = new File(images, name).getPath();
+            BitmapFactory.Options size = new BitmapFactory.Options();
+            size.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(path, size);
+            float lift = 1;
+            // Even a downsampled decode can hold the full image in memory, so very large ones keep their paper.
+            if (light && size.outWidth > 0 && size.outHeight > 0 && (long) size.outWidth * size.outHeight <= 8_000_000) {
+                BitmapFactory.Options sample = new BitmapFactory.Options();
+                sample.inSampleSize = Integer.highestOneBit(Math.max(1, Math.max(size.outWidth, size.outHeight) / 200));
+                Bitmap small = BitmapFactory.decodeFile(path, sample);
+                if (small != null) {
+                    int[] pixels = new int[small.getWidth() * small.getHeight()];
+                    small.getPixels(pixels, 0, small.getWidth(), 0, 0, small.getWidth(), small.getHeight());
+                    lift = ImagePaper.lift(pixels, small.getWidth(), small.getHeight());
+                    small.recycle();
+                }
+            }
+            pictures.put(name, new ReaderDocument.Picture("images/" + name, size.outWidth, size.outHeight, lift));
+        }
+        return pictures;
+    }
+
+    /** The stored image or GIF clip a reader address names, or null for any other address. */
+    private static String storedFile(Uri link) {
+        String name = link.getLastPathSegment();
+        return "offline.xave.invalid".equals(link.getHost()) && ("/images/" + name).equals(link.getPath())
+            && (ReaderDocument.imageFile(name) || ReaderDocument.clipFile(name)) ? name : null;
+    }
+
+    private void showReader(JSONObject doc, File file, Map<String, ReaderDocument.Picture> pictures, boolean captured) {
         // Back returns to a loaded page only from the capture just made, not from a saved item opened afterwards.
         if (!captured) destroySource();
         if (captured && "online".equals(mode) && browser != null) {
@@ -865,10 +919,8 @@ public class MainActivity extends Activity {
         browser.setWebViewClient(new WebViewClient() {
             // Network loads stay blocked; the article's own images and GIF clips are served from app storage.
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                Uri link = request.getUrl();
-                String name = link.getLastPathSegment();
-                if (!"offline.xave.invalid".equals(link.getHost()) || !("/images/" + name).equals(link.getPath())
-                        || !ReaderDocument.imageFile(name) && !ReaderDocument.clipFile(name)) return null;
+                String name = storedFile(request.getUrl());
+                if (name == null) return null;
                 try { return new WebResourceResponse(ReaderDocument.fileType(name), null, new FileInputStream(new File(images, name))); }
                 catch (Exception e) { return null; }
             }
@@ -876,6 +928,11 @@ public class MainActivity extends Activity {
                 return renderGone(view);
             }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                String image = storedFile(request.getUrl());
+                if (image != null) {
+                    if (ReaderDocument.imageFile(image) && pictures.containsKey(image)) showImage(images, image, pictures.get(image).lift);
+                    return true;
+                }
                 String link = request.getUrl().toString();
                 if (!ReaderDocument.webUrl(link)) return true;
                 // Xave can only capture X, so links elsewhere go to the device's browser.
@@ -918,7 +975,50 @@ public class MainActivity extends Activity {
         findNext.setContentDescription("Next match");
         findNext.setVisibility(View.GONE);
         footer.addView(findNext);
-        browser.loadDataWithBaseURL("https://offline.xave.invalid/", ReaderDocument.html(doc, dark, name -> "images/" + name), "text/html", "UTF-8", null);
+        browser.loadDataWithBaseURL("https://offline.xave.invalid/", ReaderDocument.html(doc, dark, pictures::get), "text/html", "UTF-8", null);
+    }
+
+    /** Shows one stored image on its own screen, where pinching enlarges text too small to read in the article. */
+    private void showImage(File images, String name, float lift) {
+        Dialog viewer = new Dialog(this, dark ? android.R.style.Theme_Black_NoTitleBar_Fullscreen : android.R.style.Theme_Light_NoTitleBar_Fullscreen);
+        imageViewer = viewer;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL); box.setBackgroundColor(bg());
+        LinearLayout top = new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.addView(icon("‹", "Back to the article", v -> viewer.dismiss()));
+        TextView hint = label("Pinch to zoom", 14); hint.setTextColor(muted());
+        top.addView(hint);
+        box.addView(top);
+        WebView view = new WebView(this);
+        view.setBackgroundColor(bg());
+        WebSettings s = view.getSettings();
+        s.setJavaScriptEnabled(false); s.setAllowFileAccess(false); s.setAllowContentAccess(false);
+        s.setBlockNetworkLoads(true); s.setBuiltInZoomControls(true); s.setDisplayZoomControls(false);
+        view.setWebViewClient(new WebViewClient() {
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest request) {
+                if (!name.equals(storedFile(request.getUrl()))) return null;
+                try { return new WebResourceResponse(ReaderDocument.fileType(name), null, new FileInputStream(new File(images, name))); }
+                catch (Exception e) { return null; }
+            }
+            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) { return true; }
+            @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail detail) {
+                viewer.dismiss();
+                return true;
+            }
+        });
+        box.addView(view, new LinearLayout.LayoutParams(-1, 0, 1));
+        viewer.setContentView(box);
+        viewer.setOnDismissListener(d -> {
+            box.removeView(view); view.destroy();
+            if (imageViewer == viewer) imageViewer = null;
+        });
+        // min-height lets an image taller than the screen grow the page instead of centering its top out of reach.
+        view.loadDataWithBaseURL("https://offline.xave.invalid/", "<!doctype html><meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=5'>"
+            + "<style>html{height:100%}body{margin:0;min-height:100%;display:flex;align-items:center}img{width:100%;height:auto}</style>"
+            + "<img src=\"images/" + name + "\"" + (lift > 1 ? " style=\"filter:brightness(" + String.format(java.util.Locale.ROOT, "%.3f", lift) + ")\"" : "") + ">",
+            "text/html", "UTF-8", null);
+        viewer.show();
     }
 
     /**
@@ -1124,8 +1224,12 @@ public class MainActivity extends Activity {
                     File saved = new File(library(), filename);
                     JSONObject doc = new JSONObject(new String(Files.readAllBytes(saved.toPath()), StandardCharsets.UTF_8));
                     File images = DocumentFiles.images(saved);
+                    Map<String, ReaderDocument.Picture> sizes = pictures(doc, saved, false);
                     String html = ReaderDocument.html(doc, name -> {
-                        try { return DocumentFiles.dataUrl(new File(images, name)); } catch (Exception e) { return null; }
+                        ReaderDocument.Picture size = sizes.get(name);
+                        if (size == null) return null;
+                        try { return new ReaderDocument.Picture(DocumentFiles.dataUrl(new File(images, name)), size.width, size.height, 1); }
+                        catch (Exception e) { return null; }
                     });
                     try (OutputStream out = getContentResolver().openOutputStream(target)) {
                         if (out == null) throw new Exception("File picker returned no output stream");
@@ -1201,6 +1305,7 @@ public class MainActivity extends Activity {
     @Override protected void onDestroy() {
         generation++;
         ui.removeCallbacks(poll);
+        if (imageViewer != null) imageViewer.dismiss();
         if (browser != null) browser.destroy();
         destroySource();
         io.shutdown();

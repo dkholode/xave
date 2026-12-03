@@ -33,19 +33,32 @@ final class ReaderDocument {
         + "p{white-space:pre-wrap;margin:.8em 0}"
         + "h2,h3,h4,h5,h6{break-after:avoid}"
         + "img,video{max-width:100%;height:auto}"
+        + "figure>a{display:block}"
+        + "@media screen{img[style]{filter:brightness(var(--lift))}}"
         + "pre{white-space:pre-wrap;font-size:.8em;border:1px solid;padding:10px}"
         + "figcaption{font:15px/1.5 sans-serif}"
         + ".byline{font:15px/1.4 sans-serif;opacity:.65;margin:0 0 22px}"
         + ".byline a{color:inherit}"
         + ".post-meta{font:14px/1.4 sans-serif;margin:0 0 6px;break-after:avoid}"
         + ".post-meta a{display:flex;justify-content:space-between;color:inherit;text-decoration:none;opacity:.6}"
-        + ".note{font:15px/1.4 sans-serif;white-space:normal;border:1px solid;border-radius:8px;padding:8px 12px;opacity:.7}"
+        + ".note{font:15px/1.4 sans-serif;white-space:normal;border:1px solid;border-radius:8px;padding:8px 12px}"
         + "ul,ol{padding-left:1.4em;margin:.8em 0}li{margin:.4em 0;white-space:pre-wrap}"
         + "blockquote{border-left:3px solid;margin:1em 0;padding-left:14px;white-space:pre-wrap}"
         + "a{color:#000;text-decoration:underline}"
         + "hr{border:0;border-top:1px solid #000;opacity:.3;margin:24px 0}"
         + "figure{margin:16px 0}"
         + ".print-info{font:11px/1.4 sans-serif;margin-top:32px}";
+
+    /** A stored image as the page shows it. lift above 1 brightens it on screen, never in print. */
+    static final class Picture {
+        final String src;
+        final int width, height;
+        final float lift;
+
+        Picture(String src, int width, int height, float lift) {
+            this.src = src; this.width = width; this.height = height; this.lift = lift;
+        }
+    }
 
     private static boolean genericTitle(String title) {
         return title == null || title.trim().isEmpty() || title.trim().matches("(?i)(conversation|post|article|home|x|twitter)(\\s*[/|]\\s*(x|twitter))?");
@@ -316,16 +329,16 @@ final class ReaderDocument {
     }
 
     /** Exported HTML files show the save date and source on screen. */
-    static String html(JSONObject document, Function<String, String> image) {
+    static String html(JSONObject document, Function<String, Picture> image) {
         return html(document, false, true, image);
     }
 
-    /** Dark colors apply on screen only, so printing and PDF export stay black on white. */
-    static String html(JSONObject document, boolean dark, Function<String, String> image) {
+    /** Dark colors apply on screen only, so printing and PDF export stay black on white. Images open full size when tapped. */
+    static String html(JSONObject document, boolean dark, Function<String, Picture> image) {
         return html(document, dark, false, image);
     }
 
-    private static String html(JSONObject document, boolean dark, boolean export, Function<String, String> image) {
+    private static String html(JSONObject document, boolean dark, boolean export, Function<String, Picture> image) {
         String title = document.optString("title");
         Matcher thread = THREAD_TITLE.matcher(title);
         boolean isThread = thread.matches();
@@ -366,7 +379,7 @@ final class ReaderDocument {
                 }
                 List<JSONObject> body = new ArrayList<>(posts.get(i));
                 body.remove(link);
-                renderBlocks(html, body, image);
+                renderBlocks(html, body, image, !export);
             }
         } else if (blocks != null) {
             List<JSONObject> all = new ArrayList<>();
@@ -374,7 +387,7 @@ final class ReaderDocument {
                 JSONObject block = blocks.optJSONObject(i);
                 if (block != null) all.add(block);
             }
-            renderBlocks(html, all, image);
+            renderBlocks(html, all, image, !export);
         }
 
         String savedAt = document.optString("savedAt");
@@ -385,12 +398,12 @@ final class ReaderDocument {
     }
 
     /** Consecutive list items share open lists, so screen readers announce them as lists; other blocks close every open list. */
-    private static void renderBlocks(StringBuilder html, List<JSONObject> blocks, Function<String, String> image) {
+    private static void renderBlocks(StringBuilder html, List<JSONObject> blocks, Function<String, Picture> image, boolean zoom) {
         List<String> open = new ArrayList<>();
         for (JSONObject block : blocks) {
             if (!"listItem".equals(block.optString("kind"))) {
                 closeLists(html, open, 0);
-                block(html, block, image);
+                block(html, block, image, zoom);
                 continue;
             }
             int depth = Math.max(1, Math.min(8, block.optInt("depth", 1)));
@@ -418,7 +431,7 @@ final class ReaderDocument {
         while (open.size() > level) html.append("</li></").append(open.remove(open.size() - 1)).append('>');
     }
 
-    private static void block(StringBuilder html, JSONObject block, Function<String, String> image) {
+    private static void block(StringBuilder html, JSONObject block, Function<String, Picture> image, boolean zoom) {
         String text = inline(block);
         switch (block.optString("kind")) {
             case "divider":
@@ -441,18 +454,22 @@ final class ReaderDocument {
                 break;
             case "image":
                 text = escape(block.optString("text"));
-                String src = imageFile(block.optString("file")) ? image.apply(block.optString("file")) : null;
-                String clip = clipFile(block.optString("clip")) ? image.apply(block.optString("clip")) : null;
+                Picture picture = imageFile(block.optString("file")) ? image.apply(block.optString("file")) : null;
+                Picture clip = clipFile(block.optString("clip")) ? image.apply(block.optString("clip")) : null;
                 // The original's link, kept for videos, whose poster frame alone is saved.
                 String original = webUrl(block.optString("link")) ? escape(block.optString("link")) : null;
                 String caption = original == null ? text : "<a href=\"" + original + "\">" + text + "</a>";
                 if (clip != null) {
                     // Controls instead of autoplay, so an e-ink screen stays still until the reader taps play.
-                    html.append("<figure><video src=\"").append(clip).append('"');
-                    if (src != null) html.append(" poster=\"").append(src).append('"');
+                    html.append("<figure><video src=\"").append(clip.src).append('"');
+                    if (picture != null) html.append(" poster=\"").append(picture.src).append('"');
                     html.append(" controls loop muted playsinline preload=\"metadata\" aria-label=\"").append(text).append("\"></video></figure>");
-                } else if (src != null) {
-                    html.append("<figure><img src=\"").append(src).append("\" alt=\"").append(text).append("\">");
+                } else if (picture != null) {
+                    // Width and height reserve the image's space before it loads, so the page doesn't shift under the reader.
+                    String img = "<img src=\"" + picture.src + "\" alt=\"" + text + "\""
+                        + (picture.width > 0 && picture.height > 0 ? " width=\"" + picture.width + "\" height=\"" + picture.height + "\"" : "")
+                        + (picture.lift > 1 ? " style=\"--lift:" + String.format(Locale.ROOT, "%.3f", picture.lift) + "\"" : "") + ">";
+                    html.append("<figure>").append(zoom ? "<a href=\"" + picture.src + "\">" + img + "</a>" : img);
                     if (!text.isEmpty() && !"Image".equals(text)) {
                         html.append("<figcaption>").append(caption).append("</figcaption>");
                     }
