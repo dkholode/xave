@@ -17,12 +17,13 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Downloads a capture's images into its images folder so it reads offline. */
+/** Downloads a capture's images, and the clips of its GIFs, into its images folder so it reads offline. */
 final class ImageDownloads {
     private static final int MAX_IMAGES = 40;
     static final int MAX_IMAGE_BYTES = 4 * 1024 * 1024;
@@ -30,8 +31,9 @@ final class ImageDownloads {
     private static final long TIME_LIMIT_SECONDS = 45;
 
     /**
-     * Saves each image in the folder; image blocks then refer to it by file name. Images that fail stay without
-     * a file and render as placeholders. cookies holds one entry per block, null where none may be sent.
+     * Saves each image in the folder; image blocks then refer to it by file name, and a GIF's block refers to its
+     * clip as well. Images that fail stay without a file and render as placeholders. cookies holds one entry per
+     * block, null where none may be sent.
      */
     static void save(JSONObject doc, List<String> cookies, String userAgent, File images,
                      BiConsumer<Integer, Integer> progress) {
@@ -42,25 +44,35 @@ final class ImageDownloads {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIME_LIMIT_SECONDS);
         AtomicLong total = new AtomicLong();
         AtomicInteger done = new AtomicInteger();
-        ArrayList<Callable<String>> downloads = new ArrayList<>();
+        ArrayList<Callable<String[]>> downloads = new ArrayList<>();
         if (count > 0) images.mkdirs();
         for (int n=0; n<count; n++) {
             int index = n;
             JSONObject block = blocks.optJSONObject(pictures.get(n));
             String cookie = cookies.get(pictures.get(n));
             downloads.add(() -> {
-                try { return download(block.optString("url"), cookie, userAgent, new File(images, String.valueOf(index)), total, deadline); }
-                catch (Exception e) { return null; }
-                finally { progress.accept(done.incrementAndGet(), count); }
+                try {
+                    String[] names = new String[2];
+                    try { names[0] = download(block.optString("url"), cookie, userAgent, new File(images, String.valueOf(index)), total, deadline, ReaderDocument::imageExtension); }
+                    catch (Exception ignored) { }
+                    // Clips come from X's video host, which never gets the page's cookies.
+                    if (block.has("video")) {
+                        try { names[1] = download(block.optString("video"), null, userAgent, new File(images, String.valueOf(index)), total, deadline, ReaderDocument::clipExtension); }
+                        catch (Exception ignored) { }
+                    }
+                    return names;
+                } finally { progress.accept(done.incrementAndGet(), count); }
             });
         }
         ExecutorService pool = Executors.newFixedThreadPool(3);
         try {
-            List<Future<String>> results = pool.invokeAll(downloads, TIME_LIMIT_SECONDS, TimeUnit.SECONDS);
+            List<Future<String[]>> results = pool.invokeAll(downloads, TIME_LIMIT_SECONDS, TimeUnit.SECONDS);
             for (int n=0; n<count; n++) {
                 try {
-                    String name = results.get(n).get();
-                    if (name != null) blocks.getJSONObject(pictures.get(n)).put("file", name);
+                    String[] names = results.get(n).get();
+                    JSONObject block = blocks.getJSONObject(pictures.get(n));
+                    if (names[0] != null) block.put("file", names[0]);
+                    if (names[1] != null) block.put("clip", names[1]);
                 } catch (Exception ignored) { }
             }
         } catch (InterruptedException ignored) { }
@@ -69,8 +81,9 @@ final class ImageDownloads {
         for (int i : pictures) if (blocks.optJSONObject(i).optString("url").startsWith("data:")) blocks.optJSONObject(i).remove("url");
     }
 
-    /** Returns the saved file name, which is the given base name plus the image type's extension. */
-    private static String download(String link, String cookie, String userAgent, File base, AtomicLong total, long deadline) throws Exception {
+    /** Returns the saved file name, which is the given base name plus the extension the type maps to. */
+    private static String download(String link, String cookie, String userAgent, File base, AtomicLong total, long deadline,
+                                   Function<String, String> extensionFor) throws Exception {
         String type;
         byte[] bytes;
         Matcher inline = Pattern.compile("data:(image/[a-z]+);base64,([A-Za-z0-9+/=]+)").matcher(link);
@@ -89,11 +102,11 @@ final class ImageDownloads {
                 if (cookie != null) connection.setRequestProperty("Cookie", cookie);
                 if (connection.getResponseCode() != 200) throw new Exception("Image HTTP error");
                 type = connection.getContentType();
-                if (ReaderDocument.imageExtension(type) == null) throw new Exception("Unsupported image format");
+                if (extensionFor.apply(type) == null) throw new Exception("Unsupported image format");
                 try (InputStream in = connection.getInputStream()) { bytes = readLimited(in, MAX_IMAGE_BYTES, deadline); }
             } finally { connection.disconnect(); }
         }
-        String extension = ReaderDocument.imageExtension(type);
+        String extension = extensionFor.apply(type);
         if (extension == null) throw new Exception("Unsupported image format");
         if (total.addAndGet(bytes.length) > MAX_TOTAL_BYTES) throw new Exception("Image limit");
         File file = new File(base + "." + extension);

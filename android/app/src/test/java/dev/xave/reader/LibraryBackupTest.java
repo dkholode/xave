@@ -61,6 +61,7 @@ public final class LibraryBackupTest {
         images.mkdirs();
         Files.write(new File(images, "0.jpg").toPath(), new byte[]{1, 2, 3});
         Files.write(new File(images, "1.png").toPath(), new byte[]{4, 5});
+        Files.write(new File(images, "1.mp4").toPath(), new byte[]{6});
 
         ByteArrayOutputStream backup = new ByteArrayOutputStream();
         assertEquals(2, LibraryBackup.write(library.getParentFile(), backup));
@@ -76,6 +77,7 @@ public final class LibraryBackupTest {
         File restoredImages = DocumentFiles.images(restoredFirst);
         assertArrayEquals(new byte[]{1, 2, 3}, Files.readAllBytes(new File(restoredImages, "0.jpg").toPath()));
         assertArrayEquals(new byte[]{4, 5}, Files.readAllBytes(new File(restoredImages, "1.png").toPath()));
+        assertArrayEquals(new byte[]{6}, Files.readAllBytes(new File(restoredImages, "1.mp4").toPath()));
     }
 
     @Test public void restoringKeepsArticlesYouAlreadyHave() throws Exception {

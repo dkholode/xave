@@ -194,6 +194,28 @@ test('Embedded posts inside an X Article become a linked note', () => {
   const note = doc.blocks.find(b => b.text === '[Quoted post — see original]');
   assert(note && note.url === 'https://x.com/bob/status/30000000000000000003', 'Embedded post is not linked: ' + JSON.stringify(note)); f.close();
 });
+test('Article GIFs keep their clip, videos keep a linked poster frame, and other embeds link to the original', () => {
+  const f = xArticle('Media', `<p>${paragraph}</p>`
+    + '<figure><video src="https://video.twimg.com/tweet_video/LOOP.mp4" poster="https://pbs.twimg.com/tweet_video_thumb/LOOP.jpg"></video></figure>'
+    + '<video src="blob:https://x.com/1234" poster="https://pbs.twimg.com/amplify_video_thumb/9/img/FRAME.jpg"></video>'
+    + '<iframe src="https://www.youtube.com/embed/abc"></iframe>');
+  const doc = f.capture();
+  const media = doc.blocks.filter(b => b.kind === 'image' || b.text.includes('not saved offline'));
+  const original = `https://x.com/alice/status/${root}`;
+  assert(JSON.stringify(media) === JSON.stringify([
+    {kind: 'image', url: 'https://pbs.twimg.com/tweet_video_thumb/LOOP.jpg', text: 'GIF', video: 'https://video.twimg.com/tweet_video/LOOP.mp4'},
+    {kind: 'image', url: 'https://pbs.twimg.com/amplify_video_thumb/9/img/FRAME.jpg', text: 'Video not saved offline — see original', link: original},
+    {kind: 'text', text: '[Embedded media not saved offline — see original]', url: original},
+  ]), 'Wrong media blocks: ' + JSON.stringify(media)); f.close();
+});
+test('A post video keeps a poster frame linked to its post, or a linked note without one', () => {
+  const f = fixture(`<article data-testid="tweet"><div data-testid="User-Name">alice</div><a href="https://x.com/alice/status/${root}"><time datetime="2026-10-20">Today</time></a><div data-testid="tweetText">Watch</div>`
+    + '<video src="blob:https://x.com/1" poster="https://pbs.twimg.com/media/FRAME.jpg"></video><video src="blob:https://x.com/2"></video></article>', `https://x.com/alice/status/${root}`);
+  const blocks = f.capture().blocks;
+  const original = `https://x.com/alice/status/${root}`;
+  assert(blocks.some(b => b.kind === 'image' && b.url === 'https://pbs.twimg.com/media/FRAME.jpg' && b.link === original && !b.video), 'Poster frame missing or unlinked: ' + JSON.stringify(blocks));
+  assert(blocks.some(b => b.text === '[Video not saved offline — see original]' && b.url === original), 'Video note missing or unlinked: ' + JSON.stringify(blocks)); f.close();
+});
 test('Links inside a post keep their destinations', () => {
   const f = fixture(`<article data-testid="tweet"><div data-testid="User-Name">alice</div><a href="https://x.com/alice/status/${root}"><time datetime="2026-10-20">Today</time></a><div data-testid="tweetText">See <a href="https://t.co/abc">example.com/research…</a> for <a href="/hashtag/x">#x</a> details</div></article>`, `https://x.com/alice/status/${root}`);
   const block = f.capture().blocks.find(b => b.kind === 'text' && b.text.startsWith('See'));

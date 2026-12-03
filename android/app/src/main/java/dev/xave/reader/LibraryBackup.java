@@ -30,7 +30,7 @@ final class LibraryBackup {
     static final String COMPLETE = "backup-complete";
     // Whole-name matching is the zip-slip guard: a name with ".." or a leading "/" fails the match and is never written.
     private static final Pattern ARTICLE = Pattern.compile("library/([0-9a-f-]{36})\\.json");
-    private static final Pattern IMAGE = Pattern.compile("images/([0-9a-f-]{36})/(\\d{1,3}\\.(png|jpg|gif|webp))");
+    private static final Pattern IMAGE = Pattern.compile("images/([0-9a-f-]{36})/(\\d{1,3}\\.(png|jpg|gif|webp|mp4))");
 
     /**
      * Writes each article read() would accept, with its images. Summaries are left out because read() rebuilds them.
@@ -53,7 +53,7 @@ final class LibraryBackup {
             File images = DocumentFiles.images(article);
             File[] files = images.listFiles();
             if (files != null) for (File image : files) {
-                if (!image.isFile() || !ReaderDocument.imageFile(image.getName())) continue;
+                if (!image.isFile() || !ReaderDocument.imageFile(image.getName()) && !ReaderDocument.clipFile(image.getName())) continue;
                 entries = count(entries);
                 byte[] picture = Files.readAllBytes(image.toPath());
                 if (picture.length > ImageDownloads.MAX_IMAGE_BYTES) throw new Exception("An image is too large to back up");

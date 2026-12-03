@@ -39,7 +39,7 @@ final class DocumentFiles {
     }
 
     static String dataUrl(File image) throws Exception {
-        return "data:" + ReaderDocument.imageType(image.getName()) + ";base64,"
+        return "data:" + ReaderDocument.fileType(image.getName()) + ";base64,"
             + Base64.getEncoder().encodeToString(Files.readAllBytes(image.toPath()));
     }
 
