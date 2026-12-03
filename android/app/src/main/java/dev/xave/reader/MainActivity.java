@@ -864,12 +864,18 @@ public class MainActivity extends Activity {
             if (light && size.outWidth > 0 && size.outHeight > 0 && (long) size.outWidth * size.outHeight <= 8_000_000) {
                 BitmapFactory.Options sample = new BitmapFactory.Options();
                 sample.inSampleSize = Integer.highestOneBit(Math.max(1, Math.max(size.outWidth, size.outHeight) / 200));
-                Bitmap small = BitmapFactory.decodeFile(path, sample);
-                if (small != null) {
-                    int[] pixels = new int[small.getWidth() * small.getHeight()];
-                    small.getPixels(pixels, 0, small.getWidth(), 0, 0, small.getWidth(), small.getHeight());
-                    lift = ImagePaper.lift(pixels, small.getWidth(), small.getHeight());
-                    small.recycle();
+                Bitmap small = null;
+                // The lift is optional, so running out of memory here leaves the image as it is instead of closing Xave.
+                try {
+                    small = BitmapFactory.decodeFile(path, sample);
+                    if (small != null) {
+                        int[] pixels = new int[small.getWidth() * small.getHeight()];
+                        small.getPixels(pixels, 0, small.getWidth(), 0, 0, small.getWidth(), small.getHeight());
+                        lift = ImagePaper.lift(pixels, small.getWidth(), small.getHeight());
+                    }
+                } catch (OutOfMemoryError ignored) {
+                } finally {
+                    if (small != null) small.recycle();
                 }
             }
             pictures.put(name, new ReaderDocument.Picture("images/" + name, size.outWidth, size.outHeight, lift));
