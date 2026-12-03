@@ -56,7 +56,8 @@ shows the version you have.
    to is saved separately. **‹** returns to the library, and a save that is
    still downloading images finishes in the background.
 5. In the reader, the **⋮** menu has text size, find, theme, share link,
-   export, the post on X, and delete. Your reading position is saved. Text
+   export, the post on X, and delete, plus retry missing images when a save
+   is missing some. Your reading position is saved. Text
    starts at your system font size. After **Find**, **Prev / Next** step
    through the matches; tap the match count to stop.
    **Export** saves a self-contained HTML file or opens Android's
@@ -77,9 +78,11 @@ shows the version you have.
 - Open the full reading view before capturing an X Article. Unusual Article
   layouts may capture incompletely.
 - Loaded images are saved within size and time limits. Missing images are
-  marked, and the save message counts them. GIFs are saved and play when you
-  tap them. A video keeps only its still frame, which links to the original.
-  Audio and interactive widgets are not downloaded and link to the original.
+  marked, and the save message counts them. **⋮ > Retry missing images** in
+  the reader downloads them again without reloading the page. GIFs are saved
+  and play when you tap them. A video keeps only its still frame, which links
+  to the original. Audio and interactive widgets are not downloaded and link to
+  the original.
 - A quoted post is saved as a link to it, not its text. Save it separately to
   read it offline.
 - Capturing needs internet access. Saved reading blocks scripts and network

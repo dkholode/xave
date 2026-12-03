@@ -32,8 +32,8 @@ final class ImageDownloads {
 
     /**
      * Saves each image in the folder; image blocks then refer to it by file name, and a GIF's block refers to its
-     * clip as well. Images that fail stay without a file and render as placeholders. cookies holds one entry per
-     * block, null where none may be sent.
+     * clip as well. Images that fail stay without a file and render as placeholders, and saving the same capture
+     * again downloads only those. cookies holds one entry per block, null where none may be sent.
      */
     static void save(JSONObject doc, List<String> cookies, String userAgent, File images,
                      BiConsumer<Integer, Integer> progress) {
@@ -43,6 +43,11 @@ final class ImageDownloads {
         int count = Math.min(MAX_IMAGES, pictures.size());
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIME_LIMIT_SECONDS);
         AtomicLong total = new AtomicLong();
+        for (int i : pictures) {
+            JSONObject block = blocks.optJSONObject(i);
+            if (ReaderDocument.imageFile(block.optString("file"))) total.addAndGet(new File(images, block.optString("file")).length());
+            if (ReaderDocument.clipFile(block.optString("clip"))) total.addAndGet(new File(images, block.optString("clip")).length());
+        }
         AtomicInteger done = new AtomicInteger();
         ArrayList<Callable<String>> downloads = new ArrayList<>();
         ArrayList<JSONObject> owners = new ArrayList<>();
@@ -53,6 +58,7 @@ final class ImageDownloads {
         for (String field : new String[]{"file", "clip"}) {
             for (int n=0; n<count; n++) {
                 JSONObject block = blocks.optJSONObject(pictures.get(n));
+                if (ReaderDocument.imageFile(block.optString("file"))) continue;
                 if ("clip".equals(field) && !block.has("video")) continue;
                 File base = new File(images, String.valueOf(n));
                 // Clips come from X's video host, which never gets the page's cookies.
@@ -80,6 +86,20 @@ final class ImageDownloads {
         finally { pool.shutdownNow(); }
         // An inline image is now a file or a placeholder, so its payload need not stay in the article.
         for (int i : pictures) if (blocks.optJSONObject(i).optString("url").startsWith("data:")) blocks.optJSONObject(i).remove("url");
+    }
+
+    /** Images a save left as placeholders that saving again can still try: within the image limit and with a web link. */
+    static int retryable(JSONObject doc) {
+        JSONArray blocks = doc.optJSONArray("blocks");
+        int pictures = 0, missing = 0;
+        for (int i=0; blocks != null && i<blocks.length() && pictures<MAX_IMAGES; i++) {
+            JSONObject block = blocks.optJSONObject(i);
+            if (block == null || !"image".equals(block.optString("kind"))) continue;
+            pictures++;
+            String link = block.optString("url");
+            if (!ReaderDocument.imageFile(block.optString("file")) && link.startsWith("https://") && ReaderDocument.webUrl(link)) missing++;
+        }
+        return missing;
     }
 
     /** Returns the saved file name, which is the given base name plus the extension the type maps to. */

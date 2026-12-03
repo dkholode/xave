@@ -107,6 +107,8 @@ public class MainActivity extends Activity {
     private TextView findPrev, findNext;
     // Saves still downloading, by post key. Static so a link opened again from a new screen or activity waits for its save.
     private static final Set<String> saving = Collections.newSetFromMap(new ConcurrentHashMap<>());
+    // Saved items whose missing images are downloading, by file name, so a second tap doesn't start a second download.
+    private static final Set<String> retrying = Collections.newSetFromMap(new ConcurrentHashMap<>());
     // The activity on screen, so a save that outlives the one that started it updates the library you see.
     private static WeakReference<MainActivity> onScreen = new WeakReference<>(null);
     // The post whose saved copy this screen already looked up.
@@ -713,18 +715,12 @@ public class MainActivity extends Activity {
                 doc.put("schemaVersion", 2);
                 doc.put("savedAt", DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(new Date()));
                 JSONArray blocks = doc.getJSONArray("blocks");
-                // Snapshot cookies on the UI thread, only for images on the page's own host. Never export them.
                 String source = doc.optString("source");
                 if (!ReaderDocument.capturedFrom(page, source)) {
                     if (here) { busy = false; error("The page changed. Reload the page before capturing this link."); }
                     return;
                 }
-                ArrayList<String> cookies = new ArrayList<>();
-                for (int i=0; i<blocks.length(); i++) {
-                    JSONObject b = blocks.getJSONObject(i);
-                    cookies.add("image".equals(b.optString("kind")) && ReaderDocument.sameHost(source, b.optString("url"))
-                        ? CookieManager.getInstance().getCookie(b.optString("url")) : null);
-                }
+                List<String> cookies = imageCookies(blocks, source);
                 if (replaces == null) { save(doc, cookies, userAgent, null, token); return; }
                 // On captures, not io, because io stops when this screen closes and the recapture must still save.
                 captures.execute(() -> {
@@ -751,6 +747,17 @@ public class MainActivity extends Activity {
                 });
             } catch (Exception | StackOverflowError e) { if (here) { busy = false; error("Could not capture this page. Wait for it to load, then retry."); } }
         });
+    }
+
+    /** One entry per block. Snapshot on the UI thread, only for images on the page's own host. Never export them. */
+    private static List<String> imageCookies(JSONArray blocks, String source) {
+        ArrayList<String> cookies = new ArrayList<>();
+        for (int i=0; i<blocks.length(); i++) {
+            JSONObject b = blocks.optJSONObject(i);
+            cookies.add("image".equals(b.optString("kind")) && ReaderDocument.sameHost(source, b.optString("url"))
+                ? CookieManager.getInstance().getCookie(b.optString("url")) : null);
+        }
+        return cookies;
     }
 
     private static String size(JSONObject doc) {
@@ -918,7 +925,11 @@ public class MainActivity extends Activity {
         findNext.setContentDescription("Next match");
         findNext.setVisibility(View.GONE);
         footer.addView(findNext);
-        browser.loadDataWithBaseURL("https://offline.xave.invalid/", ReaderDocument.html(doc, dark, name -> "images/" + name), "text/html", "UTF-8", null);
+        loadDocument();
+    }
+
+    private void loadDocument() {
+        browser.loadDataWithBaseURL("https://offline.xave.invalid/", ReaderDocument.html(document, dark, name -> "images/" + name), "text/html", "UTF-8", null);
     }
 
     /**
@@ -943,9 +954,11 @@ public class MainActivity extends Activity {
     }
 
     private void readerOptions(View anchor) {
-        String[] items = {"Text size", "Find", "Theme", "Share link", "Export", "Open on X", "Delete"};
-        popup(anchor, items, which -> {
-            if (which == 0) {
+        List<String> items = new ArrayList<>(Arrays.asList("Text size", "Find", "Theme", "Share link", "Export", "Open on X", "Delete"));
+        if (ImageDownloads.retryable(document) > 0) items.add(items.size() - 1, "Retry missing images");
+        popup(anchor, items.toArray(new String[0]), which -> {
+            String item = items.get(which);
+            if ("Text size".equals(item)) {
                 LinearLayout sizes = new LinearLayout(this);
                 sizes.setGravity(Gravity.CENTER_VERTICAL);
                 sizes.setPadding(dp(20), dp(12), dp(20), 0);
@@ -959,12 +972,60 @@ public class MainActivity extends Activity {
                 sizes.addView(smaller, third); sizes.addView(value, third); sizes.addView(larger, third);
                 new AlertDialog.Builder(this).setTitle("Text size").setView(sizes).setPositiveButton("Done", null)
                     .setNeutralButton("Reset", (d,w) -> { changeZoom(systemZoom()); getPreferences(0).edit().remove("zoom").apply(); }).show();
-            } else if (which == 1) find();
-            else if (which == 2) chooseTheme();
-            else if (which == 3) shareLink();
-            else if (which == 4) exportDocument();
-            else if (which == 5) openOnline(document.optString("source"));
+            } else if ("Find".equals(item)) find();
+            else if ("Theme".equals(item)) chooseTheme();
+            else if ("Share link".equals(item)) shareLink();
+            else if ("Export".equals(item)) exportDocument();
+            else if ("Open on X".equals(item)) openOnline(document.optString("source"));
+            else if ("Retry missing images".equals(item)) retryImages();
             else deleteCurrent();
+        });
+    }
+
+    /** Downloads the images a save missed from the links it kept, so the X page doesn't have to load again. */
+    private void retryImages() {
+        File file = currentFile;
+        if (!retrying.add(file.getName())) {
+            Toast.makeText(this, "Still downloading the missing images", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        List<String> cookies = imageCookies(document.optJSONArray("blocks"), document.optString("source"));
+        String userAgent = browser.getSettings().getUserAgentString();
+        Context app = getApplicationContext();
+        Toast.makeText(this, "Downloading missing images…", Toast.LENGTH_SHORT).show();
+        // On captures, not io, because io stops when this screen closes and the download must still finish.
+        captures.execute(() -> {
+            try {
+                JSONObject doc = readSavedDocument(file);
+                int missing = ImageDownloads.retryable(doc);
+                ImageDownloads.save(doc, cookies, userAgent, DocumentFiles.images(file), (done, count) -> { });
+                int downloaded = missing - ImageDownloads.retryable(doc);
+                synchronized (deleting) {
+                    // Deleted or replaced by a new capture while its images downloaded; rewriting it would bring it back.
+                    if (!file.exists()) return;
+                    writeAtomic(file, doc.toString());
+                }
+                String message = missing == 0 ? "No images left to download"
+                    : downloaded == 0 ? "Could not download the missing images. Check your connection and retry."
+                    : downloaded < missing ? "Downloaded " + downloaded + " of " + missing + " missing images"
+                    : downloaded == 1 ? "Downloaded the missing image" : "Downloaded " + downloaded + " missing images";
+                runOnUiThread(() -> {
+                    Toast.makeText(app, message, Toast.LENGTH_LONG).show();
+                    MainActivity now = onScreen.get();
+                    // The saved copy can also have gained images from its first save, which runs before this on captures.
+                    if (now != null && !now.isDestroyed() && "reader".equals(now.mode) && file.equals(now.currentFile)
+                            && ImageDownloads.retryable(doc) < ImageDownloads.retryable(now.document)) {
+                        now.rememberPosition();
+                        now.document = doc;
+                        if (now.finding != null) now.clearFind();
+                        now.loadDocument();
+                    }
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(app, "Could not save the images. Check available storage and retry.", Toast.LENGTH_LONG).show());
+            } finally {
+                retrying.remove(file.getName());
+            }
         });
     }
 

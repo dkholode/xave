@@ -7,6 +7,7 @@ import static org.junit.Assert.fail;
 
 import java.io.ByteArrayInputStream;
 import java.io.File;
+import java.io.RandomAccessFile;
 import java.nio.file.Files;
 import java.util.Arrays;
 import org.json.JSONArray;
@@ -40,6 +41,42 @@ public final class ImageDownloadsTest {
         ImageDownloads.save(doc, Arrays.asList(null, null), "test", images, (done, count) -> { });
         assertFalse(doc.getJSONArray("blocks").getJSONObject(1).has("file"));
         assertEquals(0, images.listFiles().length);
+    }
+
+    @Test public void savingAgainDownloadsOnlyTheImagesStillMissing() throws Exception {
+        File images = new File(folder.getRoot(), "images");
+        images.mkdirs();
+        Files.write(new File(images, "0.jpg").toPath(), new byte[]{1, 2, 3});
+        JSONObject doc = new JSONObject().put("blocks", new JSONArray()
+            .put(new JSONObject().put("kind", "image").put("url", "data:image/png;base64,iVBORw==").put("file", "0.jpg"))
+            .put(new JSONObject().put("kind", "image").put("url", "data:image/gif;base64,R0lGOA==")));
+        ImageDownloads.save(doc, Arrays.asList(null, null), "test", images, (done, count) -> { });
+        JSONArray blocks = doc.getJSONArray("blocks");
+        assertEquals("0.jpg", blocks.getJSONObject(0).getString("file"));
+        assertArrayEquals(new byte[]{1, 2, 3}, Files.readAllBytes(new File(images, "0.jpg").toPath()));
+        assertEquals("1.gif", blocks.getJSONObject(1).getString("file"));
+        assertArrayEquals(new byte[]{'G', 'I', 'F', '8'}, Files.readAllBytes(new File(images, "1.gif").toPath()));
+    }
+
+    @Test public void imagesAlreadySavedCountTowardTheSizeLimit() throws Exception {
+        File images = new File(folder.getRoot(), "images");
+        images.mkdirs();
+        // A capture keeps at most 16 MB of images, and this one already has all of it.
+        try (RandomAccessFile saved = new RandomAccessFile(new File(images, "0.jpg"), "rw")) { saved.setLength(16 * 1024 * 1024); }
+        JSONObject doc = new JSONObject().put("blocks", new JSONArray()
+            .put(new JSONObject().put("kind", "image").put("url", "http://example.org/a.jpg").put("file", "0.jpg"))
+            .put(new JSONObject().put("kind", "image").put("url", "data:image/png;base64,iVBORw==")));
+        ImageDownloads.save(doc, Arrays.asList(null, null), "test", images, (done, count) -> { });
+        assertFalse(doc.getJSONArray("blocks").getJSONObject(1).has("file"));
+    }
+
+    @Test public void onlyMissingImagesWithALinkCanBeRetried() throws Exception {
+        JSONObject doc = new JSONObject().put("blocks", new JSONArray()
+            .put(new JSONObject().put("kind", "text").put("text", "A post"))
+            .put(new JSONObject().put("kind", "image").put("url", "https://pbs.twimg.com/media/a.jpg").put("file", "0.jpg"))
+            .put(new JSONObject().put("kind", "image").put("url", "https://pbs.twimg.com/media/b.jpg"))
+            .put(new JSONObject().put("kind", "image").put("text", "An inline image whose payload was dropped")));
+        assertEquals(1, ImageDownloads.retryable(doc));
     }
 
     @Test public void readLimitedStopsAtTheSizeLimit() throws Exception {
