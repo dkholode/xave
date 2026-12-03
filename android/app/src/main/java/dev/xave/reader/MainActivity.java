@@ -86,6 +86,8 @@ public class MainActivity extends Activity {
     private Map<String, ReaderDocument.Picture> documentPictures;
     // Whether the reader has scrolled to the saved reading position. Until then its scroll is not the reading position.
     private boolean positioned;
+    // Counts reader loads, so a reload's position isn't restored by the previous load's late callback.
+    private int documentLoads;
     private File currentFile;
     private WebView sourceBrowser;
     private String sourceUrl;
@@ -805,7 +807,7 @@ public class MainActivity extends Activity {
                     });
                     return;
                 }
-                ImageDownloads.save(doc, cookies, userAgent, DocumentFiles.images(file), DocumentFiles.images(file),
+                ImageDownloads.save(doc, cookies, userAgent, Collections.emptyMap(), DocumentFiles.images(file),
                     (finished, count) -> runOnUiThread(() -> {
                         if (token == generation) status.setText("Downloading images for offline reading · " + finished + "/" + count);
                     }));
@@ -967,9 +969,10 @@ public class MainActivity extends Activity {
             @Override public void onPageFinished(WebView view, String url) {
                 if (view != browser) return;
                 float ratio = getPreferences(0).getFloat("position:" + file.getName(), 0);
+                int load = documentLoads;
                 view.postVisualStateCallback(0, new WebView.VisualStateCallback() {
                     @Override public void onComplete(long requestId) {
-                        if (view != browser) return;
+                        if (view != browser || load != documentLoads) return;
                         if (ratio > 0 && view.getScrollY() == 0)
                             view.scrollTo(0, (int)(ratio * Math.max(0, view.getContentHeight() * view.getScale() - view.getHeight())));
                         positioned = true;
@@ -1003,6 +1006,7 @@ public class MainActivity extends Activity {
 
     private void loadDocument() {
         positioned = false;
+        documentLoads++;
         browser.loadDataWithBaseURL("https://offline.xave.invalid/", ReaderDocument.html(document, dark, documentPictures::get), "text/html", "UTF-8", null);
     }
 
@@ -1121,17 +1125,22 @@ public class MainActivity extends Activity {
             try {
                 // Folders earlier retries left behind, when the app was killed or a late download wrote into one.
                 clear(retries);
-                String read = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
-                Set<String> stored = fileNames(images);
+                // One snapshot of the save, taken where a restore can't be halfway through, decides what to download.
+                String read;
+                Map<String, Long> stored;
+                synchronized (deleting) {
+                    read = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+                    stored = storedFiles(images);
+                }
                 JSONObject doc = new JSONObject(read);
-                int missing = ImageDownloads.retryable(doc, name -> new File(images, name).isFile());
-                List<String> written = ImageDownloads.save(doc, cookies, userAgent, images, staging, (done, count) -> { });
-                int downloaded = missing - ImageDownloads.retryable(doc, name -> written.contains(name) || new File(images, name).isFile());
+                int missing = ImageDownloads.retryable(doc, stored::containsKey);
+                List<String> written = ImageDownloads.save(doc, cookies, userAgent, stored, staging, (done, count) -> { });
+                int downloaded = missing - ImageDownloads.retryable(doc, name -> written.contains(name) || stored.containsKey(name));
                 synchronized (deleting) {
                     // Deleted, replaced by a new capture, or restored over while its images downloaded, which changes its text
                     // or its image files; writing would undo that.
                     if (!file.exists() || !read.equals(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8))
-                            || !stored.equals(fileNames(images))) return;
+                            || !stored.equals(storedFiles(images))) return;
                     // Only what the downloads returned: one cancelled at the time limit, or cut short by a failed write,
                     // can still leave a file here.
                     for (String name : written) {
@@ -1172,7 +1181,7 @@ public class MainActivity extends Activity {
                 // The saved copy can also have gained images from its first save, which runs before this on captures.
                 if (isDestroyed() || !"reader".equals(mode) || !file.equals(currentFile)
                         || ImageDownloads.retryable(doc, pictures::containsKey) >= ImageDownloads.retryable(document, documentPictures::containsKey)) return;
-                if (positioned) rememberPosition();
+                rememberPosition();
                 document = doc; documentPictures = pictures;
                 if (finding != null) clearFind();
                 loadDocument();
@@ -1180,9 +1189,11 @@ public class MainActivity extends Activity {
         });
     }
 
-    private static Set<String> fileNames(File folder) {
-        String[] names = folder.list();
-        return names == null ? Collections.emptySet() : new HashSet<>(Arrays.asList(names));
+    private static Map<String, Long> storedFiles(File images) {
+        HashMap<String, Long> files = new HashMap<>();
+        File[] list = images.listFiles();
+        if (list != null) for (File stored : list) files.put(stored.getName(), stored.length());
+        return files;
     }
 
     private static void clear(File folder) {
@@ -1395,7 +1406,7 @@ public class MainActivity extends Activity {
     private File library() { File dir = new File(getFilesDir(), "library"); dir.mkdirs(); return dir; }
 
     private void rememberPosition() {
-        if (!"reader".equals(mode) || browser == null || currentFile == null) return;
+        if (!positioned || !"reader".equals(mode) || browser == null || currentFile == null) return;
         float range = browser.getContentHeight() * browser.getScale() - browser.getHeight();
         float ratio = range <= dp(2) ? 0 : Math.max(0, Math.min(1, browser.getScrollY() / range));
         getPreferences(0).edit().putFloat("position:" + currentFile.getName(), ratio).apply();

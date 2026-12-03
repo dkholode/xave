@@ -37,11 +37,11 @@ final class ImageDownloads {
     /**
      * Saves each image in the folder; image blocks then refer to it by file name, and a GIF's block refers to its
      * clip as well. Images that fail stay without a file and render as placeholders, and saving the same capture
-     * again downloads only those. Saved files are read from images and new ones written to into, which is the same
-     * folder unless the caller stages them. cookies maps an image link to the cookie it may be sent; other links get none.
-     * Returns the names of the files this call saved, all in into.
+     * again downloads only those. stored maps the files the save already has to their sizes; new files are written to
+     * into. cookies maps an image link to the cookie it may be sent; other links get none. Returns the names of the
+     * files this call saved, all in into.
      */
-    static List<String> save(JSONObject doc, Map<String, String> cookies, String userAgent, File images, File into,
+    static List<String> save(JSONObject doc, Map<String, String> cookies, String userAgent, Map<String, Long> stored, File into,
                      BiConsumer<Integer, Integer> progress) {
         JSONArray blocks = doc.optJSONArray("blocks");
         ArrayList<Integer> pictures = new ArrayList<>();
@@ -50,7 +50,7 @@ final class ImageDownloads {
             if (block != null && "image".equals(block.optString("kind"))) pictures.add(i);
         }
         int count = Math.min(MAX_IMAGES, pictures.size());
-        Predicate<String> saved = name -> new File(images, name).isFile();
+        Predicate<String> saved = stored::containsKey;
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIME_LIMIT_SECONDS);
         AtomicLong total = new AtomicLong();
         // Each stored file counts once, even when a restored save names it from several images.
@@ -58,8 +58,8 @@ final class ImageDownloads {
         for (int i : pictures) {
             JSONObject block = blocks.optJSONObject(i);
             String file = block.optString("file"), clip = block.optString("clip");
-            if (ReaderDocument.imageFile(file) && counted.add(file)) total.addAndGet(new File(images, file).length());
-            if (ReaderDocument.clipFile(clip) && counted.add(clip)) total.addAndGet(new File(images, clip).length());
+            if (ReaderDocument.imageFile(file) && counted.add(file)) total.addAndGet(stored.getOrDefault(file, 0L));
+            if (ReaderDocument.clipFile(clip) && counted.add(clip)) total.addAndGet(stored.getOrDefault(clip, 0L));
         }
         // A restored save can name its files out of order, so a download never takes a name another image uses.
         HashMap<String, Integer> users = new HashMap<>();
