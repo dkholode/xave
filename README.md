@@ -57,7 +57,8 @@ shows the version you have.
    still downloading images finishes in the background.
 5. In the reader, the **⋮** menu has text size, find, theme, share link,
    export, the post on X, and delete. Your reading position is saved. Text
-   starts at your system font size. After **Find**, **Prev / Next** step
+   starts at your system font size. Tap an image to open it full screen, where
+   you can pinch to zoom. After **Find**, **Prev / Next** step
    through the matches; tap the match count to stop.
    **Export** saves a self-contained HTML file or opens Android's
    Print / Save as PDF dialog, if a print service is installed.

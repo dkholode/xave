@@ -249,8 +249,10 @@ public final class ReaderDocumentTest {
             .put(new JSONObject().put("kind", "image").put("file", "0.jpg").put("text", "A chart"))
             .put(new JSONObject().put("kind", "image").put("file", "../library/other.json").put("text", "Escape"))
             .put(new JSONObject().put("kind", "image").put("file", "https://example.org/t.png").put("text", "Remote")));
-        String shown = ReaderDocument.html(pictured, false, name -> "images/" + name);
-        assertTrue("Stored image not shown", shown.contains("<figure><img src=\"images/0.jpg\" alt=\"A chart\"><figcaption>A chart</figcaption></figure>"));
+        String shown = ReaderDocument.html(pictured, false, name -> new ReaderDocument.Picture("images/" + name, 1200, 559, 1));
+        assertTrue("Stored image not shown", shown.contains("src=\"images/0.jpg\"") && shown.contains("<figcaption>A chart</figcaption>"));
+        assertTrue("Image doesn't open full size", shown.contains("<a href=\"images/0.jpg\">"));
+        assertTrue("Image space not reserved", shown.contains("width=\"1200\"") && shown.contains("height=\"559\""));
         assertTrue("Unsafe image name was used", !shown.contains("../library") && !shown.contains("src=\"images/https")
             && shown.contains("<p class='note'>Image unavailable offline: Escape</p>") && shown.contains("<p class='note'>Image unavailable offline: Remote</p>"));
     }
@@ -261,12 +263,26 @@ public final class ReaderDocumentTest {
             .put(new JSONObject().put("kind", "image").put("file", "1.jpg").put("text", "Video not saved offline — see original").put("link", "https://x.com/alice/status/1"))
             .put(new JSONObject().put("kind", "image").put("text", "Video not saved offline — see original").put("link", "https://x.com/alice/status/1"))
             .put(new JSONObject().put("kind", "image").put("file", "3.jpg").put("clip", "../library/a.json").put("text", "GIF")));
-        String shown = ReaderDocument.html(media, false, name -> "images/" + name);
+        String shown = ReaderDocument.html(media, false, name -> new ReaderDocument.Picture("images/" + name, 0, 0, 1));
         assertTrue("GIF clip not shown", shown.contains("<figure><video src=\"images/0.mp4\" poster=\"images/0.jpg\" controls loop muted playsinline preload=\"metadata\" aria-label=\"GIF\"></video></figure>"));
-        assertTrue("Video frame not linked", shown.contains("<figure><img src=\"images/1.jpg\" alt=\"Video not saved offline — see original\"><figcaption><a href=\"https://x.com/alice/status/1\">Video not saved offline — see original</a></figcaption></figure>"));
+        assertFalse("GIF opens the image viewer instead of playing", shown.contains("<a href=\"images/0."));
+        assertTrue("Video frame not linked", shown.contains("<img src=\"images/1.jpg\" alt=\"Video not saved offline — see original\"></a><figcaption><a href=\"https://x.com/alice/status/1\">Video not saved offline — see original</a></figcaption></figure>"));
         assertTrue("Missing frame note not linked", shown.contains("<p class='note'>Image unavailable offline: <a href=\"https://x.com/alice/status/1\">Video not saved offline — see original</a></p>"));
-        assertTrue("Unsafe clip name was used", !shown.contains("../library") && shown.contains("<figure><img src=\"images/3.jpg\" alt=\"GIF\">"));
+        assertTrue("Unsafe clip name was used", !shown.contains("../library") && shown.contains("<img src=\"images/3.jpg\" alt=\"GIF\">"));
         assertTrue("Saved clips are blocked", shown.contains("media-src data: 'self'"));
+    }
+
+    @Test public void offWhitePaperBrightensOnlyWhereThePictureAsksAndExportsDoNotLinkImages() throws Exception {
+        JSONObject pictured = new JSONObject().put("blocks", new JSONArray()
+            .put(new JSONObject().put("kind", "image").put("file", "0.jpg"))
+            .put(new JSONObject().put("kind", "image").put("file", "1.png")));
+        String shown = ReaderDocument.html(pictured, false, name -> new ReaderDocument.Picture("images/" + name, 0, 0, name.equals("0.jpg") ? 255f / 240 : 1));
+        assertTrue("Off-white image not brightened", shown.contains("--lift:1.063"));
+        assertEquals("A white image was brightened", 1, shown.split("--lift:").length - 1);
+        assertFalse("Image of unknown size claimed one", shown.contains(" width=\""));
+        String exported = ReaderDocument.html(pictured, name -> new ReaderDocument.Picture("data:image/png;base64,AA==", 10, 5, 1));
+        assertTrue(exported.contains("src=\"data:image/png;base64,AA==\"") && exported.contains("width=\"10\""));
+        assertFalse("Exported image links to itself", exported.contains("<a href=\"data:"));
     }
 
     @Test public void imageCookiesStayOnThePagesHost() {
