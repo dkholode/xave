@@ -22,6 +22,16 @@
     && getComputedStyle(el).visibility !== 'hidden';
   const image = el => ({kind: 'image', url: el.currentSrc || el.src,
     text: el.alt || 'Image'});
+  // X plays a GIF from one mp4 file, which is kept. A video streams from a blob: URL, so only its poster frame is kept,
+  // linked to the original. A video without a poster stays a linked note.
+  function media(video, link) {
+    const clip = [video.currentSrc || video.src, ...[...video.querySelectorAll('source')].map(s => s.src)]
+      .find(src => /^https:\/\/video\.twimg\.com\/tweet_video\/[^?#]+\.mp4(\?|$)/.test(src || ''));
+    const poster = /^https:/.test(video.poster) ? video.poster : '';
+    if (clip && poster) return {kind: 'image', url: poster, text: 'GIF', video: clip};
+    if (poster) return {kind: 'image', url: poster, text: 'Video not saved offline — see original', link};
+    return {kind: 'text', text: '[Video not saved offline — see original]', url: link};
+  }
   const emoji = el => (el.currentSrc || el.src || '').includes('/emoji/') && !!el.alt;
   // Only web links without credentials stay links; javascript: and user:pass@ links fall back to plain text.
   const safeLink = href => {
@@ -112,12 +122,12 @@
       own('[data-testid="tweetPhoto"] img, a[href*="/status/' + match[2] + '/photo/"] img').forEach(img => {
         if (visible(img)) blocks.push(image(img));
       });
-      if (own('video').length) blocks.push({kind:'text', text:'[Video not saved offline — see original post]'});
+      const original = 'https://x.com/' + match[1] + '/status/' + match[2];
+      own('video').forEach(video => { if (visible(video)) blocks.push(media(video, original)); });
       const quote = card.querySelector('[data-testid="quoteTweet"], article');
       if (quote) blocks.push(quotePlaceholder(quote));
       if (!blocks.length) return;
-      blocks.push({kind: 'link', text: time?.dateTime || clean(timestamp.innerText) || 'Original post',
-        url: 'https://x.com/' + match[1] + '/status/' + match[2]});
+      blocks.push({kind: 'link', text: time?.dateTime || clean(timestamp.innerText) || 'Original post', url: original});
       // X re-renders a post scrolled out of view collapsed behind "Show more", so the longer text already captured
       // takes the place of the newer render's.
       const kept = posts.get(match[2])?.body;
@@ -180,8 +190,9 @@
         // naturalWidth stays 0 until a lazy image loads, so an unloaded one is judged by its layout width instead.
         flush(); if (node.naturalWidth >= 120 || node.naturalWidth === 0 && node.getBoundingClientRect().width >= 120) blocks.push(image(node)); return;
       }
-      if (tag === 'VIDEO' || tag === 'IFRAME' || tag === 'AUDIO') {
-        flush(); blocks.push({kind:'text', text:'[Embedded media not saved offline — see original]'}); return;
+      if (tag === 'VIDEO') { flush(); blocks.push(media(node, source)); return; }
+      if (tag === 'IFRAME' || tag === 'AUDIO') {
+        flush(); blocks.push({kind:'text', text:'[Embedded media not saved offline — see original]', url: source}); return;
       }
       if (tag === 'BR') { append('\n', marks, context); return; }
       if (tag === 'PRE') {

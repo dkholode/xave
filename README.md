@@ -77,8 +77,9 @@ shows the version you have.
 - Open the full reading view before capturing an X Article. Unusual Article
   layouts may capture incompletely.
 - Loaded images are saved within size and time limits. Missing images are
-  marked, and the save message counts them. Video, audio, and interactive
-  widgets are not downloaded.
+  marked, and the save message counts them. GIFs are saved and play when you
+  tap them. A video keeps only its still frame, which links to the original.
+  Audio and interactive widgets are not downloaded and link to the original.
 - A quoted post is saved as a link to it, not its text. Save it separately to
   read it offline.
 - Capturing needs internet access. Saved reading blocks scripts and network

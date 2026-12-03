@@ -863,13 +863,13 @@ public class MainActivity extends Activity {
         s.setBlockNetworkLoads(true); s.setTextZoom(zoom);
         File images = DocumentFiles.images(file);
         browser.setWebViewClient(new WebViewClient() {
-            // Network loads stay blocked; the article's own images are served from app storage.
+            // Network loads stay blocked; the article's own images and GIF clips are served from app storage.
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 Uri link = request.getUrl();
                 String name = link.getLastPathSegment();
                 if (!"offline.xave.invalid".equals(link.getHost()) || !("/images/" + name).equals(link.getPath())
-                        || !ReaderDocument.imageFile(name)) return null;
-                try { return new WebResourceResponse(ReaderDocument.imageType(name), null, new FileInputStream(new File(images, name))); }
+                        || !ReaderDocument.imageFile(name) && !ReaderDocument.clipFile(name)) return null;
+                try { return new WebResourceResponse(ReaderDocument.fileType(name), null, new FileInputStream(new File(images, name))); }
                 catch (Exception e) { return null; }
             }
             @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {

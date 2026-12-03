@@ -255,6 +255,20 @@ public final class ReaderDocumentTest {
             && shown.contains("<p class='note'>Image unavailable offline: Escape</p>") && shown.contains("<p class='note'>Image unavailable offline: Remote</p>"));
     }
 
+    @Test public void savedGifsPlayOnTapAndVideoFramesLinkToTheOriginal() throws Exception {
+        JSONObject media = new JSONObject().put("blocks", new JSONArray()
+            .put(new JSONObject().put("kind", "image").put("file", "0.jpg").put("clip", "0.mp4").put("text", "GIF"))
+            .put(new JSONObject().put("kind", "image").put("file", "1.jpg").put("text", "Video not saved offline — see original").put("link", "https://x.com/alice/status/1"))
+            .put(new JSONObject().put("kind", "image").put("text", "Video not saved offline — see original").put("link", "https://x.com/alice/status/1"))
+            .put(new JSONObject().put("kind", "image").put("file", "3.jpg").put("clip", "../library/a.json").put("text", "GIF")));
+        String shown = ReaderDocument.html(media, false, name -> "images/" + name);
+        assertTrue("GIF clip not shown", shown.contains("<figure><video src=\"images/0.mp4\" poster=\"images/0.jpg\" controls loop muted playsinline preload=\"metadata\" aria-label=\"GIF\"></video></figure>"));
+        assertTrue("Video frame not linked", shown.contains("<figure><img src=\"images/1.jpg\" alt=\"Video not saved offline — see original\"><figcaption><a href=\"https://x.com/alice/status/1\">Video not saved offline — see original</a></figcaption></figure>"));
+        assertTrue("Missing frame note not linked", shown.contains("<p class='note'>Image unavailable offline: <a href=\"https://x.com/alice/status/1\">Video not saved offline — see original</a></p>"));
+        assertTrue("Unsafe clip name was used", !shown.contains("../library") && shown.contains("<figure><img src=\"images/3.jpg\" alt=\"GIF\">"));
+        assertTrue("Saved clips are blocked", shown.contains("media-src data: 'self'"));
+    }
+
     @Test public void imageCookiesStayOnThePagesHost() {
         assertTrue(ReaderDocument.sameHost("https://example.org/post", "https://EXAMPLE.org/i.png"));
         assertFalse(ReaderDocument.sameHost("https://attacker.example/post", "https://example.org/i.png"));
