@@ -86,6 +86,19 @@ public final class ImageDownloadsTest {
         assertTrue(doc.getJSONArray("blocks").getJSONObject(4).has("file"));
     }
 
+    @Test public void anImageTooBigForWhatIsLeftDoesNotUseUpTheLimit() throws Exception {
+        File images = new File(folder.getRoot(), "images");
+        images.mkdirs();
+        try (RandomAccessFile saved = new RandomAccessFile(new File(images, "0.jpg"), "rw")) { saved.setLength(16 * 1024 * 1024 - 4); }
+        // 4 bytes are left. Three 6-byte images take every download thread first, then a 3-byte one still fits.
+        JSONArray blocks = new JSONArray().put(new JSONObject().put("kind", "image").put("file", "0.jpg"));
+        for (int i=0; i<3; i++) blocks.put(new JSONObject().put("kind", "image").put("url", "data:image/png;base64,iVBORw0K"));
+        blocks.put(new JSONObject().put("kind", "image").put("url", "data:image/gif;base64,R0lG"));
+        JSONObject doc = new JSONObject().put("blocks", blocks);
+        ImageDownloads.save(doc, Collections.emptyMap(), "test", images, new File(folder.getRoot(), "staging"), (done, count) -> { });
+        assertTrue(doc.getJSONArray("blocks").getJSONObject(4).has("file"));
+    }
+
     @Test public void onlyMissingImagesWithALinkCanBeRetried() throws Exception {
         JSONObject doc = new JSONObject().put("blocks", new JSONArray()
             .put(new JSONObject().put("kind", "text").put("text", "A post"))

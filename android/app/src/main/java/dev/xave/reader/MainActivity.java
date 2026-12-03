@@ -84,6 +84,8 @@ public class MainActivity extends Activity {
     private String mode = "library";
     private JSONObject document;
     private Map<String, ReaderDocument.Picture> documentPictures;
+    // Whether the reader has scrolled to the saved reading position. Until then its scroll is not the reading position.
+    private boolean positioned;
     private File currentFile;
     private WebView sourceBrowser;
     private String sourceUrl;
@@ -970,6 +972,7 @@ public class MainActivity extends Activity {
                         if (view != browser) return;
                         if (ratio > 0 && view.getScrollY() == 0)
                             view.scrollTo(0, (int)(ratio * Math.max(0, view.getContentHeight() * view.getScale() - view.getHeight())));
+                        positioned = true;
                         updateReadingProgress();
                     }
                 });
@@ -999,6 +1002,7 @@ public class MainActivity extends Activity {
     }
 
     private void loadDocument() {
+        positioned = false;
         browser.loadDataWithBaseURL("https://offline.xave.invalid/", ReaderDocument.html(document, dark, documentPictures::get), "text/html", "UTF-8", null);
     }
 
@@ -1118,13 +1122,16 @@ public class MainActivity extends Activity {
                 // Folders earlier retries left behind, when the app was killed or a late download wrote into one.
                 clear(retries);
                 String read = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+                Set<String> stored = fileNames(images);
                 JSONObject doc = new JSONObject(read);
                 int missing = ImageDownloads.retryable(doc, name -> new File(images, name).isFile());
                 List<String> written = ImageDownloads.save(doc, cookies, userAgent, images, staging, (done, count) -> { });
                 int downloaded = missing - ImageDownloads.retryable(doc, name -> written.contains(name) || new File(images, name).isFile());
                 synchronized (deleting) {
-                    // Deleted, replaced by a new capture, or restored over while its images downloaded; writing would undo that.
-                    if (!file.exists() || !read.equals(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8))) return;
+                    // Deleted, replaced by a new capture, or restored over while its images downloaded, which changes its text
+                    // or its image files; writing would undo that.
+                    if (!file.exists() || !read.equals(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8))
+                            || !stored.equals(fileNames(images))) return;
                     // Only what the downloads returned: one cancelled at the time limit, or cut short by a failed write,
                     // can still leave a file here.
                     for (String name : written) {
@@ -1165,12 +1172,17 @@ public class MainActivity extends Activity {
                 // The saved copy can also have gained images from its first save, which runs before this on captures.
                 if (isDestroyed() || !"reader".equals(mode) || !file.equals(currentFile)
                         || ImageDownloads.retryable(doc, pictures::containsKey) >= ImageDownloads.retryable(document, documentPictures::containsKey)) return;
-                rememberPosition();
+                if (positioned) rememberPosition();
                 document = doc; documentPictures = pictures;
                 if (finding != null) clearFind();
                 loadDocument();
             });
         });
+    }
+
+    private static Set<String> fileNames(File folder) {
+        String[] names = folder.list();
+        return names == null ? Collections.emptySet() : new HashSet<>(Arrays.asList(names));
     }
 
     private static void clear(File folder) {

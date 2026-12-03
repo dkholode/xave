@@ -71,11 +71,12 @@ final class ImageDownloads {
                 users.put(stem, users.getOrDefault(stem, n) == n ? n : -1);
             }
         }
+        // The reader accepts names of up to three digits, so an image with none of those free stays missing.
         String[] stems = new String[count];
         for (int n=0; n<count; n++) {
             String stem = String.valueOf(n);
-            for (int k=0; users.getOrDefault(stem, n) != n; k++) stem = String.valueOf(k);
-            users.put(stem, n);
+            for (int k=0; stem != null && users.getOrDefault(stem, n) != n; k++) stem = k < 1000 ? String.valueOf(k) : null;
+            if (stem != null) users.put(stem, n);
             stems[n] = stem;
         }
         AtomicInteger done = new AtomicInteger();
@@ -88,7 +89,7 @@ final class ImageDownloads {
         for (String field : new String[]{"file", "clip"}) {
             for (int n=0; n<count; n++) {
                 JSONObject block = blocks.optJSONObject(pictures.get(n));
-                if ("file".equals(field) ? stored(block, "file", saved) : !block.has("video") || stored(block, "clip", saved)) continue;
+                if (stems[n] == null || ("file".equals(field) ? stored(block, "file", saved) : !block.has("video") || stored(block, "clip", saved))) continue;
                 File base = new File(into, stems[n]);
                 // Clips come from X's video host, which never gets the page's cookies.
                 String link = "file".equals(field) ? block.optString("url") : block.optString("video");
@@ -170,10 +171,20 @@ final class ImageDownloads {
         }
         String extension = extensionFor.apply(type);
         if (extension == null) throw new Exception("Unsupported image format");
-        if (total.addAndGet(bytes.length) > MAX_TOTAL_BYTES) throw new Exception("Image limit");
+        if (!reserve(total, bytes.length)) throw new Exception("Image limit");
         File file = new File(base + "." + extension);
-        Files.write(file.toPath(), bytes);
+        try { Files.write(file.toPath(), bytes); }
+        catch (Exception e) { total.addAndGet(-bytes.length); file.delete(); throw e; }
         return file.getName();
+    }
+
+    /**
+     * Adds n to total only when the sum stays within the limit, and says whether it did, so an image too big for what is
+     * left never uses up room a smaller one could still have.
+     */
+    private static boolean reserve(AtomicLong total, long n) {
+        for (long sum = total.get(); sum + n <= MAX_TOTAL_BYTES; sum = total.get()) if (total.compareAndSet(sum, sum + n)) return true;
+        return false;
     }
 
     /**
