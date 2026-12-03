@@ -8,6 +8,7 @@ import java.net.URL;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
@@ -19,6 +20,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.json.JSONArray;
@@ -46,12 +48,30 @@ final class ImageDownloads {
             if (block != null && "image".equals(block.optString("kind"))) pictures.add(i);
         }
         int count = Math.min(MAX_IMAGES, pictures.size());
+        Predicate<String> saved = name -> new File(images, name).isFile();
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIME_LIMIT_SECONDS);
         AtomicLong total = new AtomicLong();
         for (int i : pictures) {
             JSONObject block = blocks.optJSONObject(i);
             if (ReaderDocument.imageFile(block.optString("file"))) total.addAndGet(new File(images, block.optString("file")).length());
             if (ReaderDocument.clipFile(block.optString("clip"))) total.addAndGet(new File(images, block.optString("clip")).length());
+        }
+        // A restored save can name its files out of order, so a download never takes a name another image uses.
+        HashMap<String, Integer> users = new HashMap<>();
+        for (int n=0; n<pictures.size(); n++) {
+            JSONObject block = blocks.optJSONObject(pictures.get(n));
+            for (String name : new String[]{block.optString("file"), block.optString("clip")}) {
+                if (!ReaderDocument.imageFile(name) && !ReaderDocument.clipFile(name)) continue;
+                String stem = name.substring(0, name.indexOf('.'));
+                users.put(stem, users.getOrDefault(stem, n) == n ? n : -1);
+            }
+        }
+        String[] stems = new String[count];
+        for (int n=0; n<count; n++) {
+            String stem = String.valueOf(n);
+            for (int k=pictures.size(); users.getOrDefault(stem, n) != n; k++) stem = String.valueOf(k);
+            users.put(stem, n);
+            stems[n] = stem;
         }
         AtomicInteger done = new AtomicInteger();
         ArrayList<Callable<String>> downloads = new ArrayList<>();
@@ -63,9 +83,8 @@ final class ImageDownloads {
         for (String field : new String[]{"file", "clip"}) {
             for (int n=0; n<count; n++) {
                 JSONObject block = blocks.optJSONObject(pictures.get(n));
-                if (ReaderDocument.imageFile(block.optString("file"))) continue;
-                if ("clip".equals(field) && (!block.has("video") || ReaderDocument.clipFile(block.optString("clip")))) continue;
-                File base = new File(into, String.valueOf(n));
+                if ("file".equals(field) ? stored(block, "file", saved) : !block.has("video") || stored(block, "clip", saved)) continue;
+                File base = new File(into, stems[n]);
                 // Clips come from X's video host, which never gets the page's cookies.
                 String link = "file".equals(field) ? block.optString("url") : block.optString("video");
                 String cookie = "file".equals(field) ? cookies.get(link) : null;
@@ -93,19 +112,29 @@ final class ImageDownloads {
         for (int i : pictures) if (blocks.optJSONObject(i).optString("url").startsWith("data:")) blocks.optJSONObject(i).remove("url");
     }
 
-    /** Images a save left as placeholders that saving again can still try: within the image limit and with a web link. */
-    static int retryable(JSONObject doc) {
+    /**
+     * Images a save is missing, its picture or a GIF's clip, that saving again can still try: within the image limit
+     * and with a web link. saved tells whether a stored file of that name exists.
+     */
+    static int retryable(JSONObject doc, Predicate<String> saved) {
         JSONArray blocks = doc.optJSONArray("blocks");
         int pictures = 0, missing = 0;
         for (int i=0; blocks != null && i<blocks.length() && pictures<MAX_IMAGES; i++) {
             JSONObject block = blocks.optJSONObject(i);
             if (block == null || !"image".equals(block.optString("kind"))) continue;
             pictures++;
-            String link = block.optString("url");
-            if (!ReaderDocument.imageFile(block.optString("file")) && link.startsWith("https://") && ReaderDocument.webUrl(link)) missing++;
+            if (!stored(block, "file", saved) && web(block.optString("url"))
+                    || block.has("video") && !stored(block, "clip", saved) && web(block.optString("video"))) missing++;
         }
         return missing;
     }
+
+    private static boolean stored(JSONObject block, String field, Predicate<String> saved) {
+        String name = block.optString(field);
+        return ("file".equals(field) ? ReaderDocument.imageFile(name) : ReaderDocument.clipFile(name)) && saved.test(name);
+    }
+
+    private static boolean web(String link) { return link.startsWith("https://") && ReaderDocument.webUrl(link); }
 
     /** Returns the saved file name, which is the given base name plus the extension the type maps to. */
     private static String download(String link, String cookie, String userAgent, File base, AtomicLong total, long deadline,

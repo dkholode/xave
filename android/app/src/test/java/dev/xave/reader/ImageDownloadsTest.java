@@ -3,6 +3,7 @@ package dev.xave.reader;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.fail;
 
 import java.io.ByteArrayInputStream;
@@ -77,7 +78,43 @@ public final class ImageDownloadsTest {
             .put(new JSONObject().put("kind", "image").put("url", "https://pbs.twimg.com/media/a.jpg").put("file", "0.jpg"))
             .put(new JSONObject().put("kind", "image").put("url", "https://pbs.twimg.com/media/b.jpg"))
             .put(new JSONObject().put("kind", "image").put("text", "An inline image whose payload was dropped")));
-        assertEquals(1, ImageDownloads.retryable(doc));
+        assertEquals(1, ImageDownloads.retryable(doc, Collections.singleton("0.jpg")::contains));
+    }
+
+    @Test public void aMissingFileOrGifClipCanBeRetried() throws Exception {
+        JSONObject doc = new JSONObject().put("blocks", new JSONArray()
+            .put(new JSONObject().put("kind", "image").put("url", "https://pbs.twimg.com/media/a.jpg").put("file", "0.jpg"))
+            .put(new JSONObject().put("kind", "image").put("url", "https://pbs.twimg.com/media/b.jpg").put("file", "1.jpg")
+                .put("video", "https://video.twimg.com/tweet_video/b.mp4")));
+        // The first image's file is named but absent, as in a backup missing it; the GIF has its poster but not its clip.
+        assertEquals(2, ImageDownloads.retryable(doc, Collections.singleton("1.jpg")::contains));
+    }
+
+    @Test public void aFileTheSaveNamesButLacksIsDownloadedAgain() throws Exception {
+        JSONObject doc = capture("data:image/png;base64,iVBORw==");
+        doc.getJSONArray("blocks").getJSONObject(1).put("file", "0.png");
+        File images = new File(folder.getRoot(), "images");
+        File staging = new File(folder.getRoot(), "staging");
+        ImageDownloads.save(doc, Collections.emptyMap(), "test", images, staging, (done, count) -> { });
+        String name = doc.getJSONArray("blocks").getJSONObject(1).getString("file");
+        assertArrayEquals(new byte[]{(byte)0x89, 'P', 'N', 'G'}, Files.readAllBytes(new File(staging, name).toPath()));
+    }
+
+    @Test public void aDownloadNeverTakesTheNameOfAnotherImagesFile() throws Exception {
+        File images = new File(folder.getRoot(), "images");
+        images.mkdirs();
+        Files.write(new File(images, "1.png").toPath(), new byte[]{1, 2, 3});
+        // A restored save whose first image owns the name the second would get from its position.
+        JSONObject doc = new JSONObject().put("blocks", new JSONArray()
+            .put(new JSONObject().put("kind", "image").put("file", "1.png"))
+            .put(new JSONObject().put("kind", "image").put("url", "data:image/png;base64,iVBORw==")));
+        File staging = new File(folder.getRoot(), "staging");
+        ImageDownloads.save(doc, Collections.emptyMap(), "test", images, staging, (done, count) -> { });
+        JSONArray blocks = doc.getJSONArray("blocks");
+        assertEquals("1.png", blocks.getJSONObject(0).getString("file"));
+        String name = blocks.getJSONObject(1).getString("file");
+        assertNotEquals("1.png", name);
+        assertArrayEquals(new byte[]{(byte)0x89, 'P', 'N', 'G'}, Files.readAllBytes(new File(staging, name).toPath()));
     }
 
     @Test public void readLimitedStopsAtTheSizeLimit() throws Exception {

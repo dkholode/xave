@@ -821,7 +821,7 @@ public class MainActivity extends Activity {
                     return;
                 }
                 if (replaces != null) {
-                    try { DocumentFiles.delete(replaces); } catch (Exception ignored) { }
+                    try { synchronized (deleting) { DocumentFiles.delete(replaces); } } catch (Exception ignored) { }
                     getPreferences(0).edit().remove("position:" + replaces.getName()).apply();
                 }
                 Map<String, ReaderDocument.Picture> pictures = pictures(doc, file, light);
@@ -1068,7 +1068,7 @@ public class MainActivity extends Activity {
 
     private void readerOptions(View anchor) {
         List<String> items = new ArrayList<>(Arrays.asList("Text size", "Find", "Theme", "Share link", "Export", "Open on X", "Delete"));
-        if (ImageDownloads.retryable(document) > 0) items.add(items.size() - 1, "Retry missing images");
+        if (ImageDownloads.retryable(document, documentPictures::containsKey) > 0) items.add(items.size() - 1, "Retry missing images");
         popup(anchor, items.toArray(new String[0]), which -> {
             String item = items.get(which);
             if ("Text size".equals(item)) {
@@ -1119,9 +1119,9 @@ public class MainActivity extends Activity {
                 clear(retries);
                 String read = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
                 JSONObject doc = new JSONObject(read);
-                int missing = ImageDownloads.retryable(doc);
+                int missing = ImageDownloads.retryable(doc, name -> new File(images, name).isFile());
                 ImageDownloads.save(doc, cookies, userAgent, images, staging, (done, count) -> { });
-                int downloaded = missing - ImageDownloads.retryable(doc);
+                int downloaded = missing - ImageDownloads.retryable(doc, name -> new File(staging, name).isFile() || new File(images, name).isFile());
                 Set<String> named = new HashSet<>();
                 JSONArray blocks = doc.optJSONArray("blocks");
                 for (int i=0; blocks != null && i<blocks.length(); i++) {
@@ -1150,7 +1150,7 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     Toast.makeText(app, message, Toast.LENGTH_LONG).show();
                     MainActivity now = onScreen.get();
-                    if (downloaded > 0 && now != null && !now.isDestroyed()) now.showRetried(file, doc);
+                    if (now != null && !now.isDestroyed()) now.showRetried(file, doc);
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> Toast.makeText(app, "Could not save the images. Check available storage and retry.", Toast.LENGTH_LONG).show());
@@ -1161,7 +1161,7 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** Reloads the open save in place, at the same reading position, with the images a retry downloaded. */
+    /** Reloads the open save in place, at the same reading position, when doc has images the reader still shows as missing. */
     private void showRetried(File file, JSONObject doc) {
         if (!"reader".equals(mode) || !file.equals(currentFile)) return;
         boolean light = !dark;
@@ -1171,7 +1171,7 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 // The saved copy can also have gained images from its first save, which runs before this on captures.
                 if (isDestroyed() || !"reader".equals(mode) || !file.equals(currentFile)
-                        || ImageDownloads.retryable(doc) >= ImageDownloads.retryable(document)) return;
+                        || ImageDownloads.retryable(doc, pictures::containsKey) >= ImageDownloads.retryable(document, documentPictures::containsKey)) return;
                 rememberPosition();
                 document = doc; documentPictures = pictures;
                 if (finding != null) clearFind();
