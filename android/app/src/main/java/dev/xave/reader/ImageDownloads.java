@@ -90,7 +90,7 @@ final class ImageDownloads {
                 Function<String, String> extension = "file".equals(field) ? ReaderDocument::imageExtension : ReaderDocument::clipExtension;
                 owners.add(block); fields.add(field);
                 downloads.add(() -> {
-                    try { return download(link, cookie, userAgent, base, total, deadline, extension); }
+                    try { return download(link, cookie, userAgent, base, stored, total, deadline, extension); }
                     catch (Exception e) { return null; }
                     finally { progress.accept(done.incrementAndGet(), downloads.size()); }
                 });
@@ -138,8 +138,8 @@ final class ImageDownloads {
     private static boolean web(String link) { return link.startsWith("https://") && ReaderDocument.webUrl(link); }
 
     /** Returns the saved file name, which is the given base name plus the extension the type maps to. */
-    private static String download(String link, String cookie, String userAgent, File base, AtomicLong total, long deadline,
-                                   Function<String, String> extensionFor) throws Exception {
+    private static String download(String link, String cookie, String userAgent, File base, Map<String, Long> stored,
+                                   AtomicLong total, long deadline, Function<String, String> extensionFor) throws Exception {
         String type;
         byte[] bytes;
         Matcher inline = Pattern.compile("data:(image/[a-z]+);base64,([A-Za-z0-9+/=]+)").matcher(link);
@@ -164,10 +164,13 @@ final class ImageDownloads {
         }
         String extension = extensionFor.apply(type);
         if (extension == null) throw new Exception("Unsupported image format");
-        if (!reserve(total, bytes.length)) throw new Exception("Image limit");
         File file = new File(base + "." + extension);
+        // A stored file of the same name is a leftover no image names, which publishing moves this over, so its bytes
+        // stop counting.
+        long replaced = stored.getOrDefault(file.getName(), 0L);
+        if (!reserve(total, bytes.length - replaced)) throw new Exception("Image limit");
         try { Files.write(file.toPath(), bytes); }
-        catch (Exception e) { total.addAndGet(-bytes.length); file.delete(); throw e; }
+        catch (Exception e) { total.addAndGet(replaced - bytes.length); file.delete(); throw e; }
         return file.getName();
     }
 

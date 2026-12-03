@@ -87,6 +87,15 @@ public final class ImageDownloadsTest {
         assertFalse(doc.getJSONArray("blocks").getJSONObject(0).has("file"));
     }
 
+    @Test public void aDownloadReplacingALeftoverFileDoesNotCountItTwice() throws Exception {
+        // A capture stopped by Android left the first image's file unnamed; downloading it again replaces that file.
+        JSONObject doc = new JSONObject().put("blocks", new JSONArray()
+            .put(new JSONObject().put("kind", "image").put("url", "data:image/png;base64,iVBORw==")));
+        ImageDownloads.save(doc, Collections.emptyMap(), "test", Collections.singletonMap("0.png", 16L * 1024 * 1024 - 2),
+            new File(folder.getRoot(), "staging"), (done, count) -> { });
+        assertEquals("0.png", doc.getJSONArray("blocks").getJSONObject(0).getString("file"));
+    }
+
     @Test public void anImageTooBigForWhatIsLeftDoesNotUseUpTheLimit() throws Exception {
         // 4 bytes are left. Three 6-byte images take every download thread first, then a 3-byte one still fits.
         JSONArray blocks = new JSONArray().put(new JSONObject().put("kind", "image").put("file", "0.jpg"));
