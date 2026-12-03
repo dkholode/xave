@@ -44,35 +44,36 @@ final class ImageDownloads {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIME_LIMIT_SECONDS);
         AtomicLong total = new AtomicLong();
         AtomicInteger done = new AtomicInteger();
-        ArrayList<Callable<String[]>> downloads = new ArrayList<>();
+        ArrayList<Callable<String>> downloads = new ArrayList<>();
+        ArrayList<JSONObject> owners = new ArrayList<>();
+        ArrayList<String> fields = new ArrayList<>();
         if (count > 0) images.mkdirs();
-        for (int n=0; n<count; n++) {
-            int index = n;
-            JSONObject block = blocks.optJSONObject(pictures.get(n));
-            String cookie = cookies.get(pictures.get(n));
-            downloads.add(() -> {
-                try {
-                    String[] names = new String[2];
-                    try { names[0] = download(block.optString("url"), cookie, userAgent, new File(images, String.valueOf(index)), total, deadline, ReaderDocument::imageExtension); }
-                    catch (Exception ignored) { }
-                    // Clips come from X's video host, which never gets the page's cookies.
-                    if (block.has("video")) {
-                        try { names[1] = download(block.optString("video"), null, userAgent, new File(images, String.valueOf(index)), total, deadline, ReaderDocument::clipExtension); }
-                        catch (Exception ignored) { }
-                    }
-                    return names;
-                } finally { progress.accept(done.incrementAndGet(), count); }
-            });
+        // Clips are queued after every image and run as their own downloads, so a clip still running at the time
+        // limit is cancelled without taking its already saved poster with it.
+        for (String field : new String[]{"file", "clip"}) {
+            for (int n=0; n<count; n++) {
+                JSONObject block = blocks.optJSONObject(pictures.get(n));
+                if ("clip".equals(field) && !block.has("video")) continue;
+                File base = new File(images, String.valueOf(n));
+                // Clips come from X's video host, which never gets the page's cookies.
+                String link = "file".equals(field) ? block.optString("url") : block.optString("video");
+                String cookie = "file".equals(field) ? cookies.get(pictures.get(n)) : null;
+                Function<String, String> extension = "file".equals(field) ? ReaderDocument::imageExtension : ReaderDocument::clipExtension;
+                owners.add(block); fields.add(field);
+                downloads.add(() -> {
+                    try { return download(link, cookie, userAgent, base, total, deadline, extension); }
+                    catch (Exception e) { return null; }
+                    finally { progress.accept(done.incrementAndGet(), downloads.size()); }
+                });
+            }
         }
         ExecutorService pool = Executors.newFixedThreadPool(3);
         try {
-            List<Future<String[]>> results = pool.invokeAll(downloads, TIME_LIMIT_SECONDS, TimeUnit.SECONDS);
-            for (int n=0; n<count; n++) {
+            List<Future<String>> results = pool.invokeAll(downloads, TIME_LIMIT_SECONDS, TimeUnit.SECONDS);
+            for (int n=0; n<results.size(); n++) {
                 try {
-                    String[] names = results.get(n).get();
-                    JSONObject block = blocks.getJSONObject(pictures.get(n));
-                    if (names[0] != null) block.put("file", names[0]);
-                    if (names[1] != null) block.put("clip", names[1]);
+                    String name = results.get(n).get();
+                    if (name != null) owners.get(n).put(fields.get(n), name);
                 } catch (Exception ignored) { }
             }
         } catch (InterruptedException ignored) { }
