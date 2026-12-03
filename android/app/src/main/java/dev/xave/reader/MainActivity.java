@@ -102,8 +102,9 @@ public class MainActivity extends Activity {
     private LinearLayout libraryEntries;
     private String filter = "";
     private EditText search;
-    // Set while the reader shows search matches, so Prev and Next step through them instead of paging.
+    // Set while the reader shows search matches.
     private String finding;
+    private TextView findPrev, findNext;
     // Saves still downloading, by post key. Static so a link opened again from a new screen or activity waits for its save.
     private static final Set<String> saving = Collections.newSetFromMap(new ConcurrentHashMap<>());
     // The activity on screen, so a save that outlives the one that started it updates the library you see.
@@ -905,16 +906,18 @@ public class MainActivity extends Activity {
         divider(screen);
         LinearLayout footer = bar(); footer.setPadding(0, dp(8), 0, dp(8));
         finding = null;
-        TextView prev = pill("Prev", false, () -> { if (finding != null) browser.findNext(false); else browser.pageUp(false); });
-        prev.setContentDescription("Previous page");
-        footer.addView(prev);
+        findPrev = pill("Prev", false, () -> browser.findNext(false));
+        findPrev.setContentDescription("Previous match");
+        findPrev.setVisibility(View.GONE);
+        footer.addView(findPrev);
         readingProgress = label("0%", 16); readingProgress.setTypeface(Typeface.DEFAULT_BOLD);
         readingProgress.setGravity(Gravity.CENTER);
         readingProgress.setOnClickListener(v -> { if (finding != null) clearFind(); });
         footer.addView(readingProgress, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView next = pill("Next", false, () -> { if (finding != null) browser.findNext(true); else browser.pageDown(false); });
-        next.setContentDescription("Next page");
-        footer.addView(next);
+        findNext = pill("Next", false, () -> browser.findNext(true));
+        findNext.setContentDescription("Next match");
+        findNext.setVisibility(View.GONE);
+        footer.addView(findNext);
         browser.loadDataWithBaseURL("https://offline.xave.invalid/", ReaderDocument.html(doc, dark, name -> "images/" + name), "text/html", "UTF-8", null);
     }
 
@@ -965,7 +968,7 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** Prev and Next step through the matches until you tap the count, which goes back to paging. */
+    /** Prev and Next appear to step through the matches until you tap the count, which hides them. */
     private void find() {
         EditText query = new EditText(this);
         query.setSingleLine(true); query.setHint("Words to find");
@@ -975,6 +978,8 @@ public class MainActivity extends Activity {
                 String words = query.getText().toString().trim();
                 if (words.isEmpty() || browser == null) return;
                 finding = words;
+                findPrev.setVisibility(View.VISIBLE);
+                findNext.setVisibility(View.VISIBLE);
                 browser.setFindListener((active, count, done) -> {
                     if (done && finding != null) readingProgress.setText(count == 0 ? "No matches · tap to clear" : (active + 1) + " of " + count + " · tap to clear");
                 });
@@ -984,6 +989,8 @@ public class MainActivity extends Activity {
 
     private void clearFind() {
         finding = null;
+        findPrev.setVisibility(View.GONE);
+        findNext.setVisibility(View.GONE);
         if (browser != null) browser.clearMatches();
         updateReadingProgress();
     }

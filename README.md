@@ -56,9 +56,9 @@ shows the version you have.
    to is saved separately. **‹** returns to the library, and a save that is
    still downloading images finishes in the background.
 5. In the reader, the **⋮** menu has text size, find, theme, share link,
-   export, the post on X, and delete. **Prev / Next** page through it, and your
-   position is saved. Text starts at your system font size. After **Find**,
-   **Prev / Next** step through the matches; tap the match count to stop.
+   export, the post on X, and delete. Your reading position is saved. Text
+   starts at your system font size. After **Find**, **Prev / Next** step
+   through the matches; tap the match count to stop.
    **Export** saves a self-contained HTML file or opens Android's
    Print / Save as PDF dialog, if a print service is installed.
 6. **⋮ > Search** in the library finds saved items by their first line or
