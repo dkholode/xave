@@ -1010,7 +1010,10 @@ public class MainActivity extends Activity {
                 synchronized (deleting) {
                     // Deleted, replaced by a new capture, or restored over while its images downloaded; writing would undo that.
                     if (!file.exists() || !read.equals(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8))) return;
+                    long saved = file.lastModified();
                     writeAtomic(file, doc.toString());
+                    // The library dates and orders items by this time, so finishing a save's images doesn't make it new.
+                    file.setLastModified(saved);
                 }
                 String message = missing == 0 ? "No images left to download"
                     : downloaded == 0 ? "Could not download the missing images. Check your connection and retry."
