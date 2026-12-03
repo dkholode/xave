@@ -9,7 +9,6 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
@@ -37,8 +36,8 @@ final class ImageDownloads {
     /**
      * Saves each image in the folder; image blocks then refer to it by file name, and a GIF's block refers to its
      * clip as well. Images that fail stay without a file and render as placeholders, and saving the same capture
-     * again downloads only those. stored maps the files the save already has to their sizes; new files are written to
-     * into. cookies maps an image link to the cookie it may be sent; other links get none. Returns the names of the
+     * again downloads only those. stored maps the files the save already has to their sizes, all of which count toward
+     * the size limit; new files are written to into. cookies maps an image link to the cookie it may be sent; other links get none. Returns the names of the
      * files this call saved, all in into.
      */
     static List<String> save(JSONObject doc, Map<String, String> cookies, String userAgent, Map<String, Long> stored, File into,
@@ -53,14 +52,8 @@ final class ImageDownloads {
         Predicate<String> saved = stored::containsKey;
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIME_LIMIT_SECONDS);
         AtomicLong total = new AtomicLong();
-        // Each stored file counts once, even when a restored save names it from several images.
-        HashSet<String> counted = new HashSet<>();
-        for (int i : pictures) {
-            JSONObject block = blocks.optJSONObject(i);
-            String file = block.optString("file"), clip = block.optString("clip");
-            if (ReaderDocument.imageFile(file) && counted.add(file)) total.addAndGet(stored.getOrDefault(file, 0L));
-            if (ReaderDocument.clipFile(clip) && counted.add(clip)) total.addAndGet(stored.getOrDefault(clip, 0L));
-        }
+        // Every stored file counts once, including one a capture stopped by Android wrote before naming it.
+        for (long size : stored.values()) total.addAndGet(size);
         // A restored save can name its files out of order, so a download never takes a name another image uses.
         HashMap<String, Integer> users = new HashMap<>();
         for (int n=0; n<pictures.size(); n++) {
