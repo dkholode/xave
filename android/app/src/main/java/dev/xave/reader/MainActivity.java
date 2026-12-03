@@ -1122,12 +1122,22 @@ public class MainActivity extends Activity {
                 int missing = ImageDownloads.retryable(doc);
                 ImageDownloads.save(doc, cookies, userAgent, images, staging, (done, count) -> { });
                 int downloaded = missing - ImageDownloads.retryable(doc);
+                Set<String> named = new HashSet<>();
+                JSONArray blocks = doc.optJSONArray("blocks");
+                for (int i=0; blocks != null && i<blocks.length(); i++) {
+                    JSONObject block = blocks.optJSONObject(i);
+                    if (block != null) { named.add(block.optString("file")); named.add(block.optString("clip")); }
+                }
                 synchronized (deleting) {
                     // Deleted, replaced by a new capture, or restored over while its images downloaded; writing would undo that.
                     if (!file.exists() || !read.equals(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8))) return;
                     File[] downloads = staging.listFiles();
-                    if (downloads != null && downloads.length > 0) images.mkdirs();
-                    if (downloads != null) for (File image : downloads) Files.move(image.toPath(), new File(images, image.getName()).toPath(), StandardCopyOption.REPLACE_EXISTING);
+                    if (downloads != null) for (File image : downloads) {
+                        // A download cancelled at the time limit can still finish here, under a name the save never got.
+                        if (!named.contains(image.getName())) continue;
+                        images.mkdirs();
+                        Files.move(image.toPath(), new File(images, image.getName()).toPath(), StandardCopyOption.REPLACE_EXISTING);
+                    }
                     long saved = file.lastModified();
                     writeAtomic(file, doc.toString());
                     // The library dates and orders items by this time, so finishing a save's images doesn't make it new.
