@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
@@ -52,10 +53,13 @@ final class ImageDownloads {
         Predicate<String> saved = name -> new File(images, name).isFile();
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIME_LIMIT_SECONDS);
         AtomicLong total = new AtomicLong();
+        // Each stored file counts once, even when a restored save names it from several images.
+        HashSet<String> counted = new HashSet<>();
         for (int i : pictures) {
             JSONObject block = blocks.optJSONObject(i);
-            if (ReaderDocument.imageFile(block.optString("file"))) total.addAndGet(new File(images, block.optString("file")).length());
-            if (ReaderDocument.clipFile(block.optString("clip"))) total.addAndGet(new File(images, block.optString("clip")).length());
+            String file = block.optString("file"), clip = block.optString("clip");
+            if (ReaderDocument.imageFile(file) && counted.add(file)) total.addAndGet(new File(images, file).length());
+            if (ReaderDocument.clipFile(clip) && counted.add(clip)) total.addAndGet(new File(images, clip).length());
         }
         // A restored save can name its files out of order, so a download never takes a name another image uses.
         HashMap<String, Integer> users = new HashMap<>();

@@ -73,6 +73,19 @@ public final class ImageDownloadsTest {
         assertFalse(doc.getJSONArray("blocks").getJSONObject(1).has("file"));
     }
 
+    @Test public void aFileSharedByImagesCountsOnceTowardTheSizeLimit() throws Exception {
+        File images = new File(folder.getRoot(), "images");
+        images.mkdirs();
+        try (RandomAccessFile saved = new RandomAccessFile(new File(images, "0.jpg"), "rw")) { saved.setLength(4 * 1024 * 1024); }
+        // Four images name one 4 MB file, which leaves 12 MB of the 16 MB limit.
+        JSONArray blocks = new JSONArray();
+        for (int i=0; i<4; i++) blocks.put(new JSONObject().put("kind", "image").put("file", "0.jpg"));
+        blocks.put(new JSONObject().put("kind", "image").put("url", "data:image/png;base64,iVBORw=="));
+        JSONObject doc = new JSONObject().put("blocks", blocks);
+        ImageDownloads.save(doc, Collections.emptyMap(), "test", images, new File(folder.getRoot(), "staging"), (done, count) -> { });
+        assertTrue(doc.getJSONArray("blocks").getJSONObject(4).has("file"));
+    }
+
     @Test public void onlyMissingImagesWithALinkCanBeRetried() throws Exception {
         JSONObject doc = new JSONObject().put("blocks", new JSONArray()
             .put(new JSONObject().put("kind", "text").put("text", "A post"))
