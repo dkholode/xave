@@ -38,8 +38,9 @@ final class ImageDownloads {
      * clip as well. Images that fail stay without a file and render as placeholders, and saving the same capture
      * again downloads only those. Saved files are read from images and new ones written to into, which is the same
      * folder unless the caller stages them. cookies maps an image link to the cookie it may be sent; other links get none.
+     * Returns the names of the files this call saved, all in into.
      */
-    static void save(JSONObject doc, Map<String, String> cookies, String userAgent, File images, File into,
+    static List<String> save(JSONObject doc, Map<String, String> cookies, String userAgent, File images, File into,
                      BiConsumer<Integer, Integer> progress) {
         JSONArray blocks = doc.optJSONArray("blocks");
         ArrayList<Integer> pictures = new ArrayList<>();
@@ -69,7 +70,7 @@ final class ImageDownloads {
         String[] stems = new String[count];
         for (int n=0; n<count; n++) {
             String stem = String.valueOf(n);
-            for (int k=pictures.size(); users.getOrDefault(stem, n) != n; k++) stem = String.valueOf(k);
+            for (int k=0; users.getOrDefault(stem, n) != n; k++) stem = String.valueOf(k);
             users.put(stem, n);
             stems[n] = stem;
         }
@@ -97,24 +98,26 @@ final class ImageDownloads {
                 });
             }
         }
+        ArrayList<String> written = new ArrayList<>();
         ExecutorService pool = Executors.newFixedThreadPool(3);
         try {
             List<Future<String>> results = pool.invokeAll(downloads, TIME_LIMIT_SECONDS, TimeUnit.SECONDS);
             for (int n=0; n<results.size(); n++) {
                 try {
                     String name = results.get(n).get();
-                    if (name != null) owners.get(n).put(fields.get(n), name);
+                    if (name != null) { owners.get(n).put(fields.get(n), name); written.add(name); }
                 } catch (Exception ignored) { }
             }
         } catch (InterruptedException ignored) { }
         finally { pool.shutdownNow(); }
         // An inline image is now a file or a placeholder, so its payload need not stay in the article.
         for (int i : pictures) if (blocks.optJSONObject(i).optString("url").startsWith("data:")) blocks.optJSONObject(i).remove("url");
+        return written;
     }
 
     /**
-     * Images a save is missing, its picture or a GIF's clip, that saving again can still try: within the image limit
-     * and with a web link. saved tells whether a stored file of that name exists.
+     * Files a save is missing, pictures and GIF clips each counted, that saving again can still try: within the image
+     * limit and with a web link. saved tells whether a stored file of that name exists.
      */
     static int retryable(JSONObject doc, Predicate<String> saved) {
         JSONArray blocks = doc.optJSONArray("blocks");
@@ -123,8 +126,8 @@ final class ImageDownloads {
             JSONObject block = blocks.optJSONObject(i);
             if (block == null || !"image".equals(block.optString("kind"))) continue;
             pictures++;
-            if (!stored(block, "file", saved) && web(block.optString("url"))
-                    || block.has("video") && !stored(block, "clip", saved) && web(block.optString("video"))) missing++;
+            if (!stored(block, "file", saved) && web(block.optString("url"))) missing++;
+            if (block.has("video") && !stored(block, "clip", saved) && web(block.optString("video"))) missing++;
         }
         return missing;
     }

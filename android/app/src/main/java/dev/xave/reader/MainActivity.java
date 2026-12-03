@@ -1120,23 +1120,16 @@ public class MainActivity extends Activity {
                 String read = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
                 JSONObject doc = new JSONObject(read);
                 int missing = ImageDownloads.retryable(doc, name -> new File(images, name).isFile());
-                ImageDownloads.save(doc, cookies, userAgent, images, staging, (done, count) -> { });
-                int downloaded = missing - ImageDownloads.retryable(doc, name -> new File(staging, name).isFile() || new File(images, name).isFile());
-                Set<String> named = new HashSet<>();
-                JSONArray blocks = doc.optJSONArray("blocks");
-                for (int i=0; blocks != null && i<blocks.length(); i++) {
-                    JSONObject block = blocks.optJSONObject(i);
-                    if (block != null) { named.add(block.optString("file")); named.add(block.optString("clip")); }
-                }
+                List<String> written = ImageDownloads.save(doc, cookies, userAgent, images, staging, (done, count) -> { });
+                int downloaded = missing - ImageDownloads.retryable(doc, name -> written.contains(name) || new File(images, name).isFile());
                 synchronized (deleting) {
                     // Deleted, replaced by a new capture, or restored over while its images downloaded; writing would undo that.
                     if (!file.exists() || !read.equals(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8))) return;
-                    File[] downloads = staging.listFiles();
-                    if (downloads != null) for (File image : downloads) {
-                        // A download cancelled at the time limit can still finish here, under a name the save never got.
-                        if (!named.contains(image.getName())) continue;
+                    // Only what the downloads returned: one cancelled at the time limit, or cut short by a failed write,
+                    // can still leave a file here.
+                    for (String name : written) {
                         images.mkdirs();
-                        Files.move(image.toPath(), new File(images, image.getName()).toPath(), StandardCopyOption.REPLACE_EXISTING);
+                        Files.move(new File(staging, name).toPath(), new File(images, name).toPath(), StandardCopyOption.REPLACE_EXISTING);
                     }
                     long saved = file.lastModified();
                     writeAtomic(file, doc.toString());
@@ -1163,9 +1156,9 @@ public class MainActivity extends Activity {
 
     /** Reloads the open save in place, at the same reading position, when doc has images the reader still shows as missing. */
     private void showRetried(File file, JSONObject doc) {
-        if (!"reader".equals(mode) || !file.equals(currentFile)) return;
         boolean light = !dark;
-        // Measuring the images decodes them, so it runs off the UI thread, as opening a save does.
+        // Measuring the images decodes them, so it runs on io, as opening a save does. That also queues it behind a reader
+        // still opening this save, as after a theme change, so the check below runs once that reader shows.
         io.execute(() -> {
             Map<String, ReaderDocument.Picture> pictures = pictures(doc, file, light);
             runOnUiThread(() -> {
