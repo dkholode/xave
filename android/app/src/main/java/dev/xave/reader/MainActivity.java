@@ -50,6 +50,7 @@ import java.io.OutputStream;
 import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.text.DateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -793,7 +794,7 @@ public class MainActivity extends Activity {
                     });
                     return;
                 }
-                ImageDownloads.save(doc, cookies, userAgent, DocumentFiles.images(file),
+                ImageDownloads.save(doc, cookies, userAgent, DocumentFiles.images(file), DocumentFiles.images(file),
                     (finished, count) -> runOnUiThread(() -> {
                         if (token == generation) status.setText("Downloading images for offline reading · " + finished + "/" + count);
                     }));
@@ -998,18 +999,26 @@ public class MainActivity extends Activity {
         Map<String, String> cookies = imageCookies(document.optJSONArray("blocks"), document.optString("source"));
         String userAgent = browser.getSettings().getUserAgentString();
         Context app = getApplicationContext();
+        File images = DocumentFiles.images(file);
+        // Downloads wait here and move in only if the save is unchanged, so a backup restored meanwhile keeps its images.
+        // Not the cache folder, which Android may empty mid-download. Retries run one at a time on captures, so they share it.
+        File staging = new File(getFilesDir(), "retry");
         Toast.makeText(this, "Downloading missing images…", Toast.LENGTH_SHORT).show();
         // On captures, not io, because io stops when this screen closes and the download must still finish.
         captures.execute(() -> {
             try {
+                clear(staging);
                 String read = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
                 JSONObject doc = new JSONObject(read);
                 int missing = ImageDownloads.retryable(doc);
-                ImageDownloads.save(doc, cookies, userAgent, DocumentFiles.images(file), (done, count) -> { });
+                ImageDownloads.save(doc, cookies, userAgent, images, staging, (done, count) -> { });
                 int downloaded = missing - ImageDownloads.retryable(doc);
                 synchronized (deleting) {
                     // Deleted, replaced by a new capture, or restored over while its images downloaded; writing would undo that.
                     if (!file.exists() || !read.equals(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8))) return;
+                    File[] downloads = staging.listFiles();
+                    if (downloads != null && downloads.length > 0) images.mkdirs();
+                    if (downloads != null) for (File image : downloads) Files.move(image.toPath(), new File(images, image.getName()).toPath(), StandardCopyOption.REPLACE_EXISTING);
                     long saved = file.lastModified();
                     writeAtomic(file, doc.toString());
                     // The library dates and orders items by this time, so finishing a save's images doesn't make it new.
@@ -1034,9 +1043,16 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 runOnUiThread(() -> Toast.makeText(app, "Could not save the images. Check available storage and retry.", Toast.LENGTH_LONG).show());
             } finally {
+                clear(staging);
                 retrying.remove(file.getName());
             }
         });
+    }
+
+    private static void clear(File folder) {
+        File[] files = folder.listFiles();
+        if (files != null) for (File file : files) file.delete();
+        folder.delete();
     }
 
     /** Prev and Next appear to step through the matches until you tap the count, which hides them. */

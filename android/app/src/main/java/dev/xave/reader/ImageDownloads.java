@@ -34,9 +34,10 @@ final class ImageDownloads {
     /**
      * Saves each image in the folder; image blocks then refer to it by file name, and a GIF's block refers to its
      * clip as well. Images that fail stay without a file and render as placeholders, and saving the same capture
-     * again downloads only those. cookies maps an image link to the cookie it may be sent; other links get none.
+     * again downloads only those. Saved files are read from images and new ones written to into, which is the same
+     * folder unless the caller stages them. cookies maps an image link to the cookie it may be sent; other links get none.
      */
-    static void save(JSONObject doc, Map<String, String> cookies, String userAgent, File images,
+    static void save(JSONObject doc, Map<String, String> cookies, String userAgent, File images, File into,
                      BiConsumer<Integer, Integer> progress) {
         JSONArray blocks = doc.optJSONArray("blocks");
         ArrayList<Integer> pictures = new ArrayList<>();
@@ -56,7 +57,7 @@ final class ImageDownloads {
         ArrayList<Callable<String>> downloads = new ArrayList<>();
         ArrayList<JSONObject> owners = new ArrayList<>();
         ArrayList<String> fields = new ArrayList<>();
-        if (count > 0) images.mkdirs();
+        if (count > 0) into.mkdirs();
         // Clips are queued after every image and run as their own downloads, so a clip still running at the time
         // limit is cancelled without taking its already saved poster with it.
         for (String field : new String[]{"file", "clip"}) {
@@ -64,7 +65,7 @@ final class ImageDownloads {
                 JSONObject block = blocks.optJSONObject(pictures.get(n));
                 if (ReaderDocument.imageFile(block.optString("file"))) continue;
                 if ("clip".equals(field) && (!block.has("video") || ReaderDocument.clipFile(block.optString("clip")))) continue;
-                File base = new File(images, String.valueOf(n));
+                File base = new File(into, String.valueOf(n));
                 // Clips come from X's video host, which never gets the page's cookies.
                 String link = "file".equals(field) ? block.optString("url") : block.optString("video");
                 String cookie = "file".equals(field) ? cookies.get(link) : null;

@@ -28,7 +28,7 @@ public final class ImageDownloadsTest {
     @Test public void inlineImageIsSavedAsAFileAndItsPayloadLeavesTheArticle() throws Exception {
         JSONObject doc = capture("data:image/png;base64,iVBORw==");
         File images = new File(folder.getRoot(), "images");
-        ImageDownloads.save(doc, Collections.emptyMap(), "test", images, (done, count) -> { });
+        ImageDownloads.save(doc, Collections.emptyMap(), "test", images, images, (done, count) -> { });
         JSONObject image = doc.getJSONArray("blocks").getJSONObject(1);
         assertEquals("0.png", image.getString("file"));
         assertFalse(image.has("url"));
@@ -38,7 +38,7 @@ public final class ImageDownloadsTest {
     @Test public void insecureImageUrlIsNotFetchedAndStaysAPlaceholder() throws Exception {
         JSONObject doc = capture("http://example.org/a.png");
         File images = new File(folder.getRoot(), "images");
-        ImageDownloads.save(doc, Collections.emptyMap(), "test", images, (done, count) -> { });
+        ImageDownloads.save(doc, Collections.emptyMap(), "test", images, images, (done, count) -> { });
         assertFalse(doc.getJSONArray("blocks").getJSONObject(1).has("file"));
         assertEquals(0, images.listFiles().length);
     }
@@ -50,12 +50,13 @@ public final class ImageDownloadsTest {
         JSONObject doc = new JSONObject().put("blocks", new JSONArray()
             .put(new JSONObject().put("kind", "image").put("url", "data:image/png;base64,iVBORw==").put("file", "0.jpg"))
             .put(new JSONObject().put("kind", "image").put("url", "data:image/gif;base64,R0lGOA==")));
-        ImageDownloads.save(doc, Collections.emptyMap(), "test", images, (done, count) -> { });
+        File staging = new File(folder.getRoot(), "staging");
+        ImageDownloads.save(doc, Collections.emptyMap(), "test", images, staging, (done, count) -> { });
         JSONArray blocks = doc.getJSONArray("blocks");
         assertEquals("0.jpg", blocks.getJSONObject(0).getString("file"));
         assertArrayEquals(new byte[]{1, 2, 3}, Files.readAllBytes(new File(images, "0.jpg").toPath()));
         assertEquals("1.gif", blocks.getJSONObject(1).getString("file"));
-        assertArrayEquals(new byte[]{'G', 'I', 'F', '8'}, Files.readAllBytes(new File(images, "1.gif").toPath()));
+        assertArrayEquals(new byte[]{'G', 'I', 'F', '8'}, Files.readAllBytes(new File(staging, "1.gif").toPath()));
     }
 
     @Test public void imagesAlreadySavedCountTowardTheSizeLimit() throws Exception {
@@ -66,7 +67,7 @@ public final class ImageDownloadsTest {
         JSONObject doc = new JSONObject().put("blocks", new JSONArray()
             .put(new JSONObject().put("kind", "image").put("url", "http://example.org/a.jpg").put("file", "0.jpg"))
             .put(new JSONObject().put("kind", "image").put("url", "data:image/png;base64,iVBORw==")));
-        ImageDownloads.save(doc, Collections.emptyMap(), "test", images, (done, count) -> { });
+        ImageDownloads.save(doc, Collections.emptyMap(), "test", images, new File(folder.getRoot(), "staging"), (done, count) -> { });
         assertFalse(doc.getJSONArray("blocks").getJSONObject(1).has("file"));
     }
 
