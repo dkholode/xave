@@ -52,6 +52,7 @@ import java.io.OutputStream;
 import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.text.DateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -82,6 +83,11 @@ public class MainActivity extends Activity {
     private String collector;
     private String mode = "library";
     private JSONObject document;
+    private Map<String, ReaderDocument.Picture> documentPictures;
+    // Whether the reader has scrolled to the saved reading position. Until then its scroll is not the reading position.
+    private boolean positioned;
+    // Counts reader loads, so a reload's position isn't restored by the previous load's late callback.
+    private int documentLoads;
     private File currentFile;
     private WebView sourceBrowser;
     private String sourceUrl;
@@ -90,7 +96,8 @@ public class MainActivity extends Activity {
     // Image downloads run apart from io so they never delay opening, saving, or exporting articles.
     // Static and never shut down, so a capture finishing after its screen closed still saves.
     private static final ExecutorService captures = Executors.newSingleThreadExecutor();
-    // Held while deleting an article and while a save rewrites one, so a deleted save never comes back.
+    // Held while deleting, restoring, or rewriting an article, so a deleted save never comes back and a retry never
+    // publishes into the middle of a restore.
     private static final Object deleting = new Object();
     private boolean pageFailed;
     private boolean foreground;
@@ -112,6 +119,8 @@ public class MainActivity extends Activity {
     private TextView findPrev, findNext;
     // Saves still downloading, by post key. Static so a link opened again from a new screen or activity waits for its save.
     private static final Set<String> saving = Collections.newSetFromMap(new ConcurrentHashMap<>());
+    // Saved items whose missing images are downloading, by file name, so a second tap doesn't start a second download.
+    private static final Set<String> retrying = Collections.newSetFromMap(new ConcurrentHashMap<>());
     // The activity on screen, so a save that outlives the one that started it updates the library you see.
     private static WeakReference<MainActivity> onScreen = new WeakReference<>(null);
     // The post whose saved copy this screen already looked up.
@@ -721,18 +730,12 @@ public class MainActivity extends Activity {
                 doc.put("schemaVersion", 2);
                 doc.put("savedAt", DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(new Date()));
                 JSONArray blocks = doc.getJSONArray("blocks");
-                // Snapshot cookies on the UI thread, only for images on the page's own host. Never export them.
                 String source = doc.optString("source");
                 if (!ReaderDocument.capturedFrom(page, source)) {
                     if (here) { busy = false; error("The page changed. Reload the page before capturing this link."); }
                     return;
                 }
-                ArrayList<String> cookies = new ArrayList<>();
-                for (int i=0; i<blocks.length(); i++) {
-                    JSONObject b = blocks.getJSONObject(i);
-                    cookies.add("image".equals(b.optString("kind")) && ReaderDocument.sameHost(source, b.optString("url"))
-                        ? CookieManager.getInstance().getCookie(b.optString("url")) : null);
-                }
+                Map<String, String> cookies = imageCookies(blocks, source);
                 if (replaces == null) { save(doc, cookies, userAgent, null, token); return; }
                 // On captures, not io, because io stops when this screen closes and the recapture must still save.
                 captures.execute(() -> {
@@ -761,6 +764,21 @@ public class MainActivity extends Activity {
         });
     }
 
+    /**
+     * Cookies by image link, so each goes only to the link it was read for. Snapshot on the UI thread, only for
+     * images on the page's own host. Never export them.
+     */
+    private static Map<String, String> imageCookies(JSONArray blocks, String source) {
+        HashMap<String, String> cookies = new HashMap<>();
+        for (int i=0; i<blocks.length(); i++) {
+            JSONObject b = blocks.optJSONObject(i);
+            if (b == null || !"image".equals(b.optString("kind")) || !ReaderDocument.sameHost(source, b.optString("url"))) continue;
+            String cookie = CookieManager.getInstance().getCookie(b.optString("url"));
+            if (cookie != null) cookies.put(b.optString("url"), cookie);
+        }
+        return cookies;
+    }
+
     private static String size(JSONObject doc) {
         int posts = ReaderDocument.postCount(doc), images = ReaderDocument.imageCount(doc);
         String pictures = images + (images == 1 ? " image" : " images");
@@ -768,7 +786,7 @@ public class MainActivity extends Activity {
     }
 
     /** Downloads the images and writes the capture. It finishes even if you leave the screen, so no save is lost silently. */
-    private void save(JSONObject doc, List<String> cookies, String userAgent, File replaces, int token) {
+    private void save(JSONObject doc, Map<String, String> cookies, String userAgent, File replaces, int token) {
         if (token == generation) status.setText("Downloading images for offline reading…");
         Context app = getApplicationContext();
         String key = ReaderDocument.postKey(doc.optString("source"));
@@ -789,7 +807,7 @@ public class MainActivity extends Activity {
                     });
                     return;
                 }
-                ImageDownloads.save(doc, cookies, userAgent, DocumentFiles.images(file),
+                ImageDownloads.save(doc, cookies, userAgent, Collections.emptyMap(), DocumentFiles.images(file),
                     (finished, count) -> runOnUiThread(() -> {
                         if (token == generation) status.setText("Downloading images for offline reading · " + finished + "/" + count);
                     }));
@@ -807,7 +825,7 @@ public class MainActivity extends Activity {
                     return;
                 }
                 if (replaces != null) {
-                    try { DocumentFiles.delete(replaces); } catch (Exception ignored) { }
+                    try { synchronized (deleting) { DocumentFiles.delete(replaces); } } catch (Exception ignored) { }
                     getPreferences(0).edit().remove("position:" + replaces.getName()).apply();
                 }
                 Map<String, ReaderDocument.Picture> pictures = pictures(doc, file, light);
@@ -902,7 +920,7 @@ public class MainActivity extends Activity {
                 sourceBrowser.onPause(); browser = null;
             }
         }
-        layout("reader"); document = doc; currentFile = file;
+        layout("reader"); document = doc; documentPictures = pictures; currentFile = file;
         LinearLayout top = bar();
         top.addView(icon("‹", "Back to library", v -> showLibrary()));
         // Back returns to the loaded page, which a single post saved on load may need for the rest of its thread.
@@ -936,7 +954,7 @@ public class MainActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 String image = storedFile(request.getUrl());
                 if (image != null) {
-                    if (ReaderDocument.imageFile(image) && pictures.containsKey(image)) showImage(images, image, pictures.get(image).lift);
+                    if (ReaderDocument.imageFile(image) && documentPictures.containsKey(image)) showImage(images, image, documentPictures.get(image).lift);
                     return true;
                 }
                 String link = request.getUrl().toString();
@@ -951,11 +969,13 @@ public class MainActivity extends Activity {
             @Override public void onPageFinished(WebView view, String url) {
                 if (view != browser) return;
                 float ratio = getPreferences(0).getFloat("position:" + file.getName(), 0);
+                int load = documentLoads;
                 view.postVisualStateCallback(0, new WebView.VisualStateCallback() {
                     @Override public void onComplete(long requestId) {
-                        if (view != browser) return;
+                        if (view != browser || load != documentLoads) return;
                         if (ratio > 0 && view.getScrollY() == 0)
                             view.scrollTo(0, (int)(ratio * Math.max(0, view.getContentHeight() * view.getScale() - view.getHeight())));
+                        positioned = true;
                         updateReadingProgress();
                     }
                 });
@@ -981,7 +1001,13 @@ public class MainActivity extends Activity {
         findNext.setContentDescription("Next match");
         findNext.setVisibility(View.GONE);
         footer.addView(findNext);
-        browser.loadDataWithBaseURL("https://offline.xave.invalid/", ReaderDocument.html(doc, dark, pictures::get), "text/html", "UTF-8", null);
+        loadDocument();
+    }
+
+    private void loadDocument() {
+        positioned = false;
+        documentLoads++;
+        browser.loadDataWithBaseURL("https://offline.xave.invalid/", ReaderDocument.html(document, dark, documentPictures::get), "text/html", "UTF-8", null);
     }
 
     /** Shows one stored image on its own screen, where pinching enlarges text too small to read in the article. */
@@ -1049,9 +1075,11 @@ public class MainActivity extends Activity {
     }
 
     private void readerOptions(View anchor) {
-        String[] items = {"Text size", "Find", "Theme", "Share link", "Export", "Open on X", "Delete"};
-        popup(anchor, items, which -> {
-            if (which == 0) {
+        List<String> items = new ArrayList<>(Arrays.asList("Text size", "Find", "Theme", "Share link", "Export", "Open on X", "Delete"));
+        if (ImageDownloads.retryable(document, documentPictures::containsKey) > 0) items.add(items.size() - 1, "Retry missing images");
+        popup(anchor, items.toArray(new String[0]), which -> {
+            String item = items.get(which);
+            if ("Text size".equals(item)) {
                 LinearLayout sizes = new LinearLayout(this);
                 sizes.setGravity(Gravity.CENTER_VERTICAL);
                 sizes.setPadding(dp(20), dp(12), dp(20), 0);
@@ -1065,13 +1093,113 @@ public class MainActivity extends Activity {
                 sizes.addView(smaller, third); sizes.addView(value, third); sizes.addView(larger, third);
                 new AlertDialog.Builder(this).setTitle("Text size").setView(sizes).setPositiveButton("Done", null)
                     .setNeutralButton("Reset", (d,w) -> { changeZoom(systemZoom()); getPreferences(0).edit().remove("zoom").apply(); }).show();
-            } else if (which == 1) find();
-            else if (which == 2) chooseTheme();
-            else if (which == 3) shareLink();
-            else if (which == 4) exportDocument();
-            else if (which == 5) openOnline(document.optString("source"));
+            } else if ("Find".equals(item)) find();
+            else if ("Theme".equals(item)) chooseTheme();
+            else if ("Share link".equals(item)) shareLink();
+            else if ("Export".equals(item)) exportDocument();
+            else if ("Open on X".equals(item)) openOnline(document.optString("source"));
+            else if ("Retry missing images".equals(item)) retryImages();
             else deleteCurrent();
         });
+    }
+
+    /** Downloads the images a save missed from the links it kept, so the X page doesn't have to load again. */
+    private void retryImages() {
+        File file = currentFile;
+        if (!retrying.add(file.getName())) {
+            Toast.makeText(this, "Still downloading the missing images", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Map<String, String> cookies = imageCookies(document.optJSONArray("blocks"), document.optString("source"));
+        String userAgent = browser.getSettings().getUserAgentString();
+        Context app = getApplicationContext();
+        File images = DocumentFiles.images(file);
+        // Downloads wait here and move in only if the save is unchanged, so a backup restored meanwhile keeps its images.
+        // Not the cache folder, which Android may empty mid-download. Each retry gets its own, because a download
+        // cancelled at the time limit can still finish writing after its retry has ended.
+        File retries = new File(getFilesDir(), "retry");
+        File staging = new File(retries, UUID.randomUUID().toString());
+        Toast.makeText(this, "Downloading missing images…", Toast.LENGTH_SHORT).show();
+        // On captures, not io, because io stops when this screen closes and the download must still finish.
+        captures.execute(() -> {
+            try {
+                // Folders earlier retries left behind, when the app was killed or a late download wrote into one.
+                clear(retries);
+                // One snapshot of the save, taken where a restore can't be halfway through, decides what to download.
+                String read;
+                Map<String, Long> stored;
+                synchronized (deleting) {
+                    read = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+                    stored = storedFiles(images);
+                }
+                JSONObject doc = new JSONObject(read);
+                int missing = ImageDownloads.retryable(doc, stored::containsKey);
+                List<String> written = ImageDownloads.save(doc, cookies, userAgent, stored, staging, (done, count) -> { });
+                int downloaded = missing - ImageDownloads.retryable(doc, name -> written.contains(name) || stored.containsKey(name));
+                synchronized (deleting) {
+                    // Deleted, replaced by a new capture, or restored over while its images downloaded, which changes its text
+                    // or its image files; writing would undo that.
+                    if (!file.exists() || !read.equals(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8))
+                            || !stored.equals(storedFiles(images))) return;
+                    // Only what the downloads returned: one cancelled at the time limit, or cut short by a failed write,
+                    // can still leave a file here.
+                    for (String name : written) {
+                        images.mkdirs();
+                        Files.move(new File(staging, name).toPath(), new File(images, name).toPath(), StandardCopyOption.REPLACE_EXISTING);
+                    }
+                    long saved = file.lastModified();
+                    writeAtomic(file, doc.toString());
+                    // The library dates and orders items by this time, so finishing a save's images doesn't make it new.
+                    file.setLastModified(saved);
+                }
+                String message = missing == 0 ? "No images left to download"
+                    : downloaded == 0 ? "Could not download the missing images. Check your connection and retry."
+                    : downloaded < missing ? "Downloaded " + downloaded + " of " + missing + " missing images"
+                    : downloaded == 1 ? "Downloaded the missing image" : "Downloaded " + downloaded + " missing images";
+                runOnUiThread(() -> {
+                    Toast.makeText(app, message, Toast.LENGTH_LONG).show();
+                    MainActivity now = onScreen.get();
+                    if (now != null && !now.isDestroyed()) now.showRetried(file, doc);
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(app, "Could not save the images. Check available storage and retry.", Toast.LENGTH_LONG).show());
+            } finally {
+                clear(staging);
+                retrying.remove(file.getName());
+            }
+        });
+    }
+
+    /** Reloads the open save in place, at the same reading position, when doc has images the reader still shows as missing. */
+    private void showRetried(File file, JSONObject doc) {
+        boolean light = !dark;
+        // Measuring the images decodes them, so it runs on io, as opening a save does. That also queues it behind a reader
+        // still opening this save, as after a theme change, so the check below runs once that reader shows.
+        io.execute(() -> {
+            Map<String, ReaderDocument.Picture> pictures = pictures(doc, file, light);
+            runOnUiThread(() -> {
+                // The saved copy can also have gained images from its first save, which runs before this on captures.
+                if (isDestroyed() || !"reader".equals(mode) || !file.equals(currentFile)
+                        || ImageDownloads.retryable(doc, pictures::containsKey) >= ImageDownloads.retryable(document, documentPictures::containsKey)) return;
+                rememberPosition();
+                document = doc; documentPictures = pictures;
+                if (finding != null) clearFind();
+                loadDocument();
+            });
+        });
+    }
+
+    private static Map<String, Long> storedFiles(File images) {
+        HashMap<String, Long> files = new HashMap<>();
+        File[] list = images.listFiles();
+        if (list != null) for (File stored : list) files.put(stored.getName(), stored.length());
+        return files;
+    }
+
+    private static void clear(File folder) {
+        File[] files = folder.listFiles();
+        if (files != null) for (File file : files) clear(file);
+        folder.delete();
     }
 
     /** Prev and Next appear to step through the matches until you tap the count, which hides them. */
@@ -1257,7 +1385,8 @@ public class MainActivity extends Activity {
                     } else {
                         try (InputStream in = getContentResolver().openInputStream(target)) {
                             if (in == null) throw new Exception("File picker returned no input stream");
-                            count = LibraryBackup.read(in, getFilesDir());
+                            // Restore moves an article in before its images, so a retry publishing in between would lose its images.
+                            synchronized (deleting) { count = LibraryBackup.read(in, getFilesDir()); }
                         }
                     }
                     String items = count + (count == 1 ? " item" : " items");
@@ -1277,7 +1406,7 @@ public class MainActivity extends Activity {
     private File library() { File dir = new File(getFilesDir(), "library"); dir.mkdirs(); return dir; }
 
     private void rememberPosition() {
-        if (!"reader".equals(mode) || browser == null || currentFile == null) return;
+        if (!positioned || !"reader".equals(mode) || browser == null || currentFile == null) return;
         float range = browser.getContentHeight() * browser.getScale() - browser.getHeight();
         float ratio = range <= dp(2) ? 0 : Math.max(0, Math.min(1, browser.getScrollY() / range));
         getPreferences(0).edit().putFloat("position:" + currentFile.getName(), ratio).apply();

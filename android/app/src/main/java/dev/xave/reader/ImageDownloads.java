@@ -8,7 +8,9 @@ import java.net.URL;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -18,6 +20,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.json.JSONArray;
@@ -32,59 +35,111 @@ final class ImageDownloads {
 
     /**
      * Saves each image in the folder; image blocks then refer to it by file name, and a GIF's block refers to its
-     * clip as well. Images that fail stay without a file and render as placeholders. cookies holds one entry per
-     * block, null where none may be sent.
+     * clip as well. Images that fail stay without a file and render as placeholders, and saving the same capture
+     * again downloads only those. stored maps the files the save already has to their sizes, all of which count toward
+     * the size limit; new files are written to into. cookies maps an image link to the cookie it may be sent; other links get none. Returns the names of the
+     * files this call saved, all in into.
      */
-    static void save(JSONObject doc, List<String> cookies, String userAgent, File images,
+    static List<String> save(JSONObject doc, Map<String, String> cookies, String userAgent, Map<String, Long> stored, File into,
                      BiConsumer<Integer, Integer> progress) {
         JSONArray blocks = doc.optJSONArray("blocks");
         ArrayList<Integer> pictures = new ArrayList<>();
-        for (int i=0; i<blocks.length(); i++) if ("image".equals(blocks.optJSONObject(i).optString("kind"))) pictures.add(i);
+        for (int i=0; i<blocks.length(); i++) {
+            JSONObject block = blocks.optJSONObject(i);
+            if (block != null && "image".equals(block.optString("kind"))) pictures.add(i);
+        }
         int count = Math.min(MAX_IMAGES, pictures.size());
+        Predicate<String> saved = stored::containsKey;
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIME_LIMIT_SECONDS);
         AtomicLong total = new AtomicLong();
+        // Every stored file counts once, including one a capture stopped by Android wrote before naming it.
+        for (long size : stored.values()) total.addAndGet(size);
+        // A restored save can name its files out of order, so a download never takes a name another image uses.
+        HashMap<String, Integer> users = new HashMap<>();
+        for (int n=0; n<pictures.size(); n++) {
+            JSONObject block = blocks.optJSONObject(pictures.get(n));
+            for (String name : new String[]{block.optString("file"), block.optString("clip")}) {
+                if (!ReaderDocument.imageFile(name) && !ReaderDocument.clipFile(name)) continue;
+                String stem = name.substring(0, name.indexOf('.'));
+                users.put(stem, users.getOrDefault(stem, n) == n ? n : -1);
+            }
+        }
+        // The reader accepts names of up to three digits, so an image with none of those free stays missing.
+        String[] stems = new String[count];
+        for (int n=0; n<count; n++) {
+            String stem = String.valueOf(n);
+            for (int k=0; stem != null && users.getOrDefault(stem, n) != n; k++) stem = k < 1000 ? String.valueOf(k) : null;
+            if (stem != null) users.put(stem, n);
+            stems[n] = stem;
+        }
         AtomicInteger done = new AtomicInteger();
         ArrayList<Callable<String>> downloads = new ArrayList<>();
         ArrayList<JSONObject> owners = new ArrayList<>();
         ArrayList<String> fields = new ArrayList<>();
-        if (count > 0) images.mkdirs();
+        if (count > 0) into.mkdirs();
         // Clips are queued after every image and run as their own downloads, so a clip still running at the time
         // limit is cancelled without taking its already saved poster with it.
         for (String field : new String[]{"file", "clip"}) {
             for (int n=0; n<count; n++) {
                 JSONObject block = blocks.optJSONObject(pictures.get(n));
-                if ("clip".equals(field) && !block.has("video")) continue;
-                File base = new File(images, String.valueOf(n));
+                if (stems[n] == null || ("file".equals(field) ? stored(block, "file", saved) : !block.has("video") || stored(block, "clip", saved))) continue;
+                File base = new File(into, stems[n]);
                 // Clips come from X's video host, which never gets the page's cookies.
                 String link = "file".equals(field) ? block.optString("url") : block.optString("video");
-                String cookie = "file".equals(field) ? cookies.get(pictures.get(n)) : null;
+                String cookie = "file".equals(field) ? cookies.get(link) : null;
                 Function<String, String> extension = "file".equals(field) ? ReaderDocument::imageExtension : ReaderDocument::clipExtension;
                 owners.add(block); fields.add(field);
                 downloads.add(() -> {
-                    try { return download(link, cookie, userAgent, base, total, deadline, extension); }
+                    try { return download(link, cookie, userAgent, base, stored, total, deadline, extension); }
                     catch (Exception e) { return null; }
                     finally { progress.accept(done.incrementAndGet(), downloads.size()); }
                 });
             }
         }
+        ArrayList<String> written = new ArrayList<>();
         ExecutorService pool = Executors.newFixedThreadPool(3);
         try {
             List<Future<String>> results = pool.invokeAll(downloads, TIME_LIMIT_SECONDS, TimeUnit.SECONDS);
             for (int n=0; n<results.size(); n++) {
                 try {
                     String name = results.get(n).get();
-                    if (name != null) owners.get(n).put(fields.get(n), name);
+                    if (name != null) { owners.get(n).put(fields.get(n), name); written.add(name); }
                 } catch (Exception ignored) { }
             }
         } catch (InterruptedException ignored) { }
         finally { pool.shutdownNow(); }
         // An inline image is now a file or a placeholder, so its payload need not stay in the article.
         for (int i : pictures) if (blocks.optJSONObject(i).optString("url").startsWith("data:")) blocks.optJSONObject(i).remove("url");
+        return written;
     }
 
+    /**
+     * Files a save is missing, pictures and GIF clips each counted, that saving again can still try: within the image
+     * limit and with a web link. saved tells whether a stored file of that name exists.
+     */
+    static int retryable(JSONObject doc, Predicate<String> saved) {
+        JSONArray blocks = doc.optJSONArray("blocks");
+        int pictures = 0, missing = 0;
+        for (int i=0; blocks != null && i<blocks.length() && pictures<MAX_IMAGES; i++) {
+            JSONObject block = blocks.optJSONObject(i);
+            if (block == null || !"image".equals(block.optString("kind"))) continue;
+            pictures++;
+            if (!stored(block, "file", saved) && web(block.optString("url"))) missing++;
+            if (block.has("video") && !stored(block, "clip", saved) && web(block.optString("video"))) missing++;
+        }
+        return missing;
+    }
+
+    private static boolean stored(JSONObject block, String field, Predicate<String> saved) {
+        String name = block.optString(field);
+        return ("file".equals(field) ? ReaderDocument.imageFile(name) : ReaderDocument.clipFile(name)) && saved.test(name);
+    }
+
+    private static boolean web(String link) { return link.startsWith("https://") && ReaderDocument.webUrl(link); }
+
     /** Returns the saved file name, which is the given base name plus the extension the type maps to. */
-    private static String download(String link, String cookie, String userAgent, File base, AtomicLong total, long deadline,
-                                   Function<String, String> extensionFor) throws Exception {
+    private static String download(String link, String cookie, String userAgent, File base, Map<String, Long> stored,
+                                   AtomicLong total, long deadline, Function<String, String> extensionFor) throws Exception {
         String type;
         byte[] bytes;
         Matcher inline = Pattern.compile("data:(image/[a-z]+);base64,([A-Za-z0-9+/=]+)").matcher(link);
@@ -109,10 +164,24 @@ final class ImageDownloads {
         }
         String extension = extensionFor.apply(type);
         if (extension == null) throw new Exception("Unsupported image format");
-        if (total.addAndGet(bytes.length) > MAX_TOTAL_BYTES) throw new Exception("Image limit");
         File file = new File(base + "." + extension);
-        Files.write(file.toPath(), bytes);
+        // A stored file of the same name is a leftover no image names, which publishing moves this over, so this needs
+        // only the room it adds. A smaller one frees none for other images, since the folder must stay within the limit
+        // at every step of publishing.
+        long added = Math.max(0, bytes.length - stored.getOrDefault(file.getName(), 0L));
+        if (!reserve(total, added)) throw new Exception("Image limit");
+        try { Files.write(file.toPath(), bytes); }
+        catch (Exception e) { total.addAndGet(-added); file.delete(); throw e; }
         return file.getName();
+    }
+
+    /**
+     * Adds n to total only when the sum stays within the limit, and says whether it did, so an image too big for what is
+     * left never uses up room a smaller one could still have.
+     */
+    private static boolean reserve(AtomicLong total, long n) {
+        for (long sum = total.get(); sum + n <= MAX_TOTAL_BYTES; sum = total.get()) if (total.compareAndSet(sum, sum + n)) return true;
+        return false;
     }
 
     /**
