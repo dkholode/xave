@@ -89,7 +89,8 @@ public class MainActivity extends Activity {
     // Image downloads run apart from io so they never delay opening, saving, or exporting articles.
     // Static and never shut down, so a capture finishing after its screen closed still saves.
     private static final ExecutorService captures = Executors.newSingleThreadExecutor();
-    // Held while deleting an article and while a save rewrites one, so a deleted save never comes back.
+    // Held while deleting, restoring, or rewriting an article, so a deleted save never comes back and a retry never
+    // publishes into the middle of a restore.
     private static final Object deleting = new Object();
     private boolean pageFailed;
     private boolean foreground;
@@ -1001,13 +1002,16 @@ public class MainActivity extends Activity {
         Context app = getApplicationContext();
         File images = DocumentFiles.images(file);
         // Downloads wait here and move in only if the save is unchanged, so a backup restored meanwhile keeps its images.
-        // Not the cache folder, which Android may empty mid-download. Retries run one at a time on captures, so they share it.
-        File staging = new File(getFilesDir(), "retry");
+        // Not the cache folder, which Android may empty mid-download. Each retry gets its own, because a download
+        // cancelled at the time limit can still finish writing after its retry has ended.
+        File retries = new File(getFilesDir(), "retry");
+        File staging = new File(retries, UUID.randomUUID().toString());
         Toast.makeText(this, "Downloading missing images…", Toast.LENGTH_SHORT).show();
         // On captures, not io, because io stops when this screen closes and the download must still finish.
         captures.execute(() -> {
             try {
-                clear(staging);
+                // Folders earlier retries left behind, when the app was killed or a late download wrote into one.
+                clear(retries);
                 String read = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
                 JSONObject doc = new JSONObject(read);
                 int missing = ImageDownloads.retryable(doc);
@@ -1051,7 +1055,7 @@ public class MainActivity extends Activity {
 
     private static void clear(File folder) {
         File[] files = folder.listFiles();
-        if (files != null) for (File file : files) file.delete();
+        if (files != null) for (File file : files) clear(file);
         folder.delete();
     }
 
@@ -1234,7 +1238,8 @@ public class MainActivity extends Activity {
                     } else {
                         try (InputStream in = getContentResolver().openInputStream(target)) {
                             if (in == null) throw new Exception("File picker returned no input stream");
-                            count = LibraryBackup.read(in, getFilesDir());
+                            // Restore moves an article in before its images, so a retry publishing in between would lose its images.
+                            synchronized (deleting) { count = LibraryBackup.read(in, getFilesDir()); }
                         }
                     }
                     String items = count + (count == 1 ? " item" : " items");
