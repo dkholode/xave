@@ -165,12 +165,13 @@ final class ImageDownloads {
         String extension = extensionFor.apply(type);
         if (extension == null) throw new Exception("Unsupported image format");
         File file = new File(base + "." + extension);
-        // A stored file of the same name is a leftover no image names, which publishing moves this over, so its bytes
-        // stop counting.
-        long replaced = stored.getOrDefault(file.getName(), 0L);
-        if (!reserve(total, bytes.length - replaced)) throw new Exception("Image limit");
+        // A stored file of the same name is a leftover no image names, which publishing moves this over, so this needs
+        // only the room it adds. A smaller one frees none for other images, since the folder must stay within the limit
+        // at every step of publishing.
+        long added = Math.max(0, bytes.length - stored.getOrDefault(file.getName(), 0L));
+        if (!reserve(total, added)) throw new Exception("Image limit");
         try { Files.write(file.toPath(), bytes); }
-        catch (Exception e) { total.addAndGet(replaced - bytes.length); file.delete(); throw e; }
+        catch (Exception e) { total.addAndGet(-added); file.delete(); throw e; }
         return file.getName();
     }
 

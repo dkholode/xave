@@ -11,6 +11,8 @@ import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.nio.file.Files;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Rule;
@@ -88,11 +90,12 @@ public final class ImageDownloadsTest {
     }
 
     @Test public void aDownloadReplacingALeftoverFileDoesNotCountItTwice() throws Exception {
-        // A capture stopped by Android left the first image's file unnamed; downloading it again replaces that file.
+        // A capture stopped by Android left four 4 MB files unnamed; downloading the first image again replaces one.
         JSONObject doc = new JSONObject().put("blocks", new JSONArray()
             .put(new JSONObject().put("kind", "image").put("url", "data:image/png;base64,iVBORw==")));
-        ImageDownloads.save(doc, Collections.emptyMap(), "test", Collections.singletonMap("0.png", 16L * 1024 * 1024 - 2),
-            new File(folder.getRoot(), "staging"), (done, count) -> { });
+        Map<String, Long> stored = new HashMap<>();
+        for (int i=0; i<4; i++) stored.put(i + ".png", 4L * 1024 * 1024);
+        ImageDownloads.save(doc, Collections.emptyMap(), "test", stored, new File(folder.getRoot(), "staging"), (done, count) -> { });
         assertEquals("0.png", doc.getJSONArray("blocks").getJSONObject(0).getString("file"));
     }
 
