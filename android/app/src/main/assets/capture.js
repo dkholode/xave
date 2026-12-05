@@ -162,8 +162,10 @@
     const heading = isX ? document.querySelector('[data-testid="twitter-article-title"], [data-article-part="title"]')
       : substack ? document.querySelector('h1.post-title') : null;
     const title = clean(heading?.innerText || root.querySelector('h1')?.innerText || document.title);
+    // A blog can switch posts in place (a hash route or pushState), so its links follow the page as it is now.
+    const here = isX ? source : location.href;
     // Relative links resolve as the page resolves them, which a <base> element changes.
-    const base = document.querySelector('base[href]') ? document.baseURI : source;
+    const base = document.querySelector('base[href]') ? document.baseURI : here;
     const blocks = [];
     const excluded = 'nav,footer,aside,script,style,noscript,form,button,[role="navigation"],[hidden],[aria-hidden="true"]'
       + (substack ? ',.subscription-widget-wrap,.button-wrapper' : '');
@@ -209,9 +211,9 @@
         // naturalWidth stays 0 until a lazy image loads, so an unloaded one is judged by its layout width instead.
         flush(); if (node.naturalWidth >= 120 || node.naturalWidth === 0 && node.getBoundingClientRect().width >= 120) blocks.push(image(node)); return;
       }
-      if (tag === 'VIDEO') { flush(); blocks.push(media(node, source)); return; }
+      if (tag === 'VIDEO') { flush(); blocks.push(media(node, here)); return; }
       if (tag === 'IFRAME' || tag === 'AUDIO') {
-        flush(); blocks.push({kind:'text', text:'[Embedded media not saved offline — see original]', url: source}); return;
+        flush(); blocks.push({kind:'text', text:'[Embedded media not saved offline — see original]', url: here}); return;
       }
       if (tag === 'BR') { append('\n', marks, context); return; }
       if (tag === 'PRE') {

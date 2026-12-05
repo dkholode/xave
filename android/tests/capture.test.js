@@ -113,9 +113,11 @@ test('Relative links in a blog post follow its base element', () => {
   f.close();
 });
 test('A blog post shown by a route in its fragment keeps that route as its source', () => {
-  const f = fixture(`${feed}<article><h1>Two</h1><p>${paragraph}</p></article>`, 'https://example.org/#/one');
+  const f = fixture(`${feed}<article><h1>Two</h1><p>${paragraph}</p><iframe></iframe></article>`, 'https://example.org/#/one');
   f.location.href = 'https://example.org/#/two';
-  assert(f.capture().source === 'https://example.org/#/two', 'Saved the post under the previous route');
+  const result = f.capture();
+  assert(result.source === 'https://example.org/#/two', 'Saved the post under the previous route');
+  assert(result.blocks.some(b => b.url === 'https://example.org/#/two') && !JSON.stringify(result.blocks).includes('#/one'), 'Linked an embed to the previous route');
   f.close();
 });
 test('Notes Xave adds for unloaded embeds do not count as a blog post having loaded', () => {
