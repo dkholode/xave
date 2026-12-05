@@ -34,7 +34,9 @@ final class AutoSave {
         // Only scrolling loads a whole thread, so saving one on its own would keep just the first screen of it.
         boolean thread = !article && (found.optInt("posts") > 1 || importing && found.optBoolean("linked"));
         if (thread && !importing) return Step.THREAD;
-        String current = article ? "article " + found.optInt("articleLength") : thread ? "thread " + found.optInt("posts")
+        // A thread isn't still while its last loaded post runs past the screen, since the next post loads only once reached.
+        String current = article ? "article " + found.optInt("articleLength")
+            : thread ? found.optBoolean("below") ? null : "thread " + found.optInt("posts")
             : found.optBoolean("linked") ? "post" : null;
         steady = current != null && current.equals(shape) ? steady + 1 : 0;
         shape = current;

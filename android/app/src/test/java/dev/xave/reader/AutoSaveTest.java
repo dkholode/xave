@@ -46,6 +46,16 @@ public final class AutoSaveTest {
         assertEquals(AutoSave.Step.SAVE, auto.next(post(1, true), 4000));
     }
 
+    @Test public void anImportKeepsScrollingALongPostUntilItsEndIsOnScreen() throws Exception {
+        AutoSave auto = new AutoSave(0, true);
+        for (int second = 1; second <= 5; second++)
+            assertEquals(AutoSave.Step.SCROLL, auto.next(post(1, true).put("below", true), second * 1000));
+        assertEquals(AutoSave.Step.SCROLL, auto.next(post(2, true), 6000));
+        assertEquals(AutoSave.Step.SCROLL, auto.next(post(2, true), 7000));
+        assertEquals(AutoSave.Step.SCROLL, auto.next(post(2, true), 8000));
+        assertEquals(AutoSave.Step.SAVE, auto.next(post(2, true), 9000));
+    }
+
     @Test public void anImportSavesAThreadThatKeepsLoadingAtItsLongerDeadline() throws Exception {
         AutoSave auto = new AutoSave(0, true);
         for (int second = 1; second < 60; second++)

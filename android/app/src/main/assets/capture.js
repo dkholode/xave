@@ -15,6 +15,7 @@
   const isX = /(^|\.)(x|twitter)\.com$/i.test(location.hostname);
   const status = location.pathname.match(/^\/(?:([^/]+)|i\/web)\/status(?:es)?\/(\d+)/);
   const posts = new Map();
+  let last = null;
   let author = status && status[1] && !['i', 'web'].includes(status[1]) ? status[1].toLowerCase() : '';
   const clean = s => (s || '').replace(/\u00a0/g, ' ').trim();
   // display:contents wrappers have no boxes of their own but still show their children.
@@ -160,6 +161,7 @@
         body = kept;
       }
       posts.set(match[2], {id: match[2], blocks, body});
+      last = card;
     });
   }
 
@@ -266,11 +268,13 @@
   // Polled by the app so the capture screen can say how much of the thread has loaded, and so it can
   // save without a tap once the linked post or the Article's text stops changing.
   function summary() {
-    if (pageKey(location.href) !== key) return {article: false, status: false, posts: 0, linked: false, articleLength: 0};
+    if (pageKey(location.href) !== key) return {article: false, status: false, posts: 0, linked: false, articleLength: 0, below: false};
     scan();
     const view = isX && document.querySelector(articleView);
+    // A post taller than the screen can hide the start of the next one, which X loads only once it scrolls into view.
+    const below = !!last && last.isConnected && last.getBoundingClientRect().bottom > window.innerHeight;
     return {article: !!view, status: !!status, posts: posts.size, linked: !!status && posts.has(status[2]),
-      articleLength: view ? view.innerText.length : 0};
+      articleLength: view ? view.innerText.length : 0, below};
   }
 
   function capture() {

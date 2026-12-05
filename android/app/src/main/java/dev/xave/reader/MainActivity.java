@@ -138,7 +138,8 @@ public class MainActivity extends Activity {
     private TextView choose;
     // Oldest bookmark first, so the newest-first library ends up in X's order.
     private List<JSONObject> importing;
-    private int importAt, imported, importWriting;
+    // Saves outlive a stopped import, so each import's number keeps their results out of the next one's counts.
+    private int importAt, imported, importWriting, importRun;
     private boolean importEnding;
     private final List<JSONObject> importFailed = new ArrayList<>();
     private AutoSave importStep;
@@ -1070,6 +1071,7 @@ public class MainActivity extends Activity {
         layout("import"); document = null; currentFile = null;
         // The page has to stay on screen to load, so a screen that goes dark would stall the import.
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        importRun++;
         importing = queue; importAt = 0; imported = 0; importFailed.clear(); importWriting = 0; importEnding = false;
         LinearLayout top = bar();
         top.addView(icon("‹", "Stop importing", v -> finishImport()));
@@ -1154,7 +1156,9 @@ public class MainActivity extends Activity {
             String source = doc.optString("source");
             if (!doc.has("error") && Objects.equals(ReaderDocument.postKey(source), ReaderDocument.postKey(bookmark.optString("url")))) {
                 importWriting++;
+                int run = importRun;
                 save(doc, imageCookies(doc.optJSONArray("blocks"), source), userAgent, null, generation, stored -> {
+                    if (run != importRun) return;
                     importWriting--;
                     if (stored) imported++;
                     else addFailure(bookmark, "Xave couldn't store it. Check your free space.");

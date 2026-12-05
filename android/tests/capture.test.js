@@ -62,11 +62,20 @@ test('X retains exact snowflake IDs and excludes replies by other authors', () =
 });
 test('Loading status reports X Articles, loaded posts, and pages that are not posts', () => {
   const thread = fixture(post('alice', root, 'First post') + post('alice', reply, 'Second post') + post('bob', '20000000000000000003', 'Reply'), `https://x.com/alice/status/${root}`);
-  assert(JSON.stringify(thread.summary()) === '{"article":false,"status":true,"posts":2,"linked":true,"articleLength":0}', 'Wrong thread status: ' + JSON.stringify(thread.summary())); thread.close();
+  thread.doc.defaultView.frameElement.style.height = '1000px';
+  assert(JSON.stringify(thread.summary()) === '{"article":false,"status":true,"posts":2,"linked":true,"articleLength":0,"below":false}', 'Wrong thread status: ' + JSON.stringify(thread.summary())); thread.close();
   const article = fixture(`<article data-testid="twitterArticleReadView"><p>${paragraph}</p></article>`, `https://x.com/alice/status/${root}`);
   assert(article.summary().article === true, 'Did not recognize an X Article'); article.close();
   const profile = fixture(post('alice', root, 'Pinned post'), 'https://x.com/alice');
-  assert(JSON.stringify(profile.summary()) === '{"article":false,"status":false,"posts":0,"linked":false,"articleLength":0}', 'Treated a profile as a post'); profile.close();
+  assert(JSON.stringify(profile.summary()) === '{"article":false,"status":false,"posts":0,"linked":false,"articleLength":0,"below":false}', 'Treated a profile as a post'); profile.close();
+});
+test('Loading status says when the last loaded post runs past the screen', () => {
+  const f = fixture(post('alice', root, '<div style="height:600px">A long post</div>'), `https://x.com/alice/status/${root}`);
+  const frame = f.doc.defaultView.frameElement;
+  frame.style.height = '300px';
+  assert(f.summary().below === true, 'Missed a post running past the screen');
+  frame.style.height = '1000px';
+  assert(f.summary().below === false, 'Counted a post that fits as running past the screen'); f.close();
 });
 test('Loading status says when the linked post has loaded and how much Article text there is', () => {
   const f = fixture(post('alice', reply, 'A later post'), `https://x.com/alice/status/${root}`);
