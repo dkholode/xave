@@ -1,5 +1,9 @@
 package dev.xave.reader;
 
+import java.io.DataInputStream;
+import java.io.EOFException;
+import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -356,32 +360,54 @@ final class ReaderDocument {
         }
     }
 
-    /** Whether a stored GIF or WebP has more than one frame. Blogs save GIFs as images, unlike X's mp4 clips. */
-    static boolean animated(byte[] bytes) {
-        if (bytes.length > 20 && new String(bytes, 0, 4, StandardCharsets.ISO_8859_1).equals("RIFF")
-                && new String(bytes, 8, 8, StandardCharsets.ISO_8859_1).equals("WEBPVP8X")) {
-            return (bytes[20] & 0x02) != 0;
-        }
-        if (bytes.length < 13 || !new String(bytes, 0, 3, StandardCharsets.ISO_8859_1).equals("GIF")) return false;
-        int at = 13 + ((bytes[10] & 0x80) != 0 ? 3 << ((bytes[10] & 0x07) + 1) : 0);
-        int frames = 0;
-        while (at < bytes.length) {
-            int kind = bytes[at] & 0xff;
-            if (kind == 0x2C) {
-                if (++frames > 1) return true;
-                if (at + 10 > bytes.length) return false;
-                int flags = bytes[at + 9] & 0xff;
-                at += 10 + ((flags & 0x80) != 0 ? 3 << ((flags & 0x07) + 1) : 0) + 1;
-            } else if (kind == 0x21) {
-                at += 2;
-            } else {
-                return false;
+    /**
+     * Whether a stored GIF or WebP has more than one frame. Blogs save GIFs as images, unlike X's mp4 clips. It reads
+     * only as far as the second frame, skipping image data, so a large GIF never sits in memory whole.
+     */
+    static boolean animated(InputStream stream) throws IOException {
+        DataInputStream in = new DataInputStream(stream);
+        byte[] head = new byte[13];
+        try {
+            in.readFully(head);
+            if (new String(head, 0, 4, StandardCharsets.ISO_8859_1).equals("RIFF")) {
+                byte[] rest = new byte[8];
+                in.readFully(rest);
+                return new String(head, 8, 5, StandardCharsets.ISO_8859_1).equals("WEBPV")
+                    && new String(rest, 0, 3, StandardCharsets.ISO_8859_1).equals("P8X") && (rest[7] & 0x02) != 0;
             }
-            // Image data and extensions both end in sub-blocks, each led by its length, until a zero length.
-            while (at < bytes.length && (bytes[at] & 0xff) != 0) at += (bytes[at] & 0xff) + 1;
-            at++;
+            if (!new String(head, 0, 3, StandardCharsets.ISO_8859_1).equals("GIF")) return false;
+            skip(in, colorTable(head[10]));
+            int frames = 0;
+            for (int kind = in.read(); kind != -1; kind = in.read()) {
+                if (kind == 0x2C) {
+                    if (++frames > 1) return true;
+                    byte[] descriptor = new byte[9];
+                    in.readFully(descriptor);
+                    skip(in, colorTable(descriptor[8]) + 1);
+                } else if (kind == 0x21) {
+                    in.readUnsignedByte();
+                } else {
+                    return false;
+                }
+                // Image data and extensions both end in sub-blocks, each led by its length, until a zero length.
+                for (int length = in.readUnsignedByte(); length > 0; length = in.readUnsignedByte()) skip(in, length);
+            }
+            return false;
+        } catch (EOFException e) {
+            return false;
         }
-        return false;
+    }
+
+    private static int colorTable(byte flags) {
+        return (flags & 0x80) != 0 ? 3 << ((flags & 0x07) + 1) : 0;
+    }
+
+    private static void skip(DataInputStream in, int n) throws IOException {
+        while (n > 0) {
+            int skipped = in.skipBytes(n);
+            if (skipped <= 0) { in.readUnsignedByte(); skipped = 1; }
+            n -= skipped;
+        }
     }
 
     static String imageExtension(String contentType) {

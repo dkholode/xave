@@ -331,12 +331,12 @@ public final class ReaderDocumentTest {
         return bytes;
     }
 
-    @Test public void onlyImagesWithSeveralFramesCountAsAnimated() {
-        assertTrue("Missed an animated GIF", ReaderDocument.animated(gif(2)));
-        assertFalse("Treated a single-frame GIF as animated", ReaderDocument.animated(gif(1)));
-        assertTrue("Missed an animated WebP", ReaderDocument.animated(webp(0x02)));
-        assertFalse("Treated a still WebP with transparency as animated", ReaderDocument.animated(webp(0x10)));
-        assertFalse("Treated a PNG as animated", ReaderDocument.animated(new byte[]{(byte) 0x89, 'P', 'N', 'G', 13, 10, 26, 10, 0, 0, 0, 0, 0, 0}));
+    @Test public void onlyImagesWithSeveralFramesCountAsAnimated() throws Exception {
+        assertTrue("Missed an animated GIF", ReaderDocument.animated(new java.io.ByteArrayInputStream(gif(2))));
+        assertFalse("Treated a single-frame GIF as animated", ReaderDocument.animated(new java.io.ByteArrayInputStream(gif(1))));
+        assertTrue("Missed an animated WebP", ReaderDocument.animated(new java.io.ByteArrayInputStream(webp(0x02))));
+        assertFalse("Treated a still WebP with transparency as animated", ReaderDocument.animated(new java.io.ByteArrayInputStream(webp(0x10))));
+        assertFalse("Treated a PNG as animated", ReaderDocument.animated(new java.io.ByteArrayInputStream(new byte[]{(byte) 0x89, 'P', 'N', 'G', 13, 10, 26, 10, 0, 0, 0, 0, 0, 0})));
     }
 
     @Test public void animatedImagesShowTheirFirstFrameAndPlayWhenTapped() throws Exception {

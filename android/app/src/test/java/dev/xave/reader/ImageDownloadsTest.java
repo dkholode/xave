@@ -10,8 +10,11 @@ import static org.junit.Assert.fail;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -60,41 +63,41 @@ public final class ImageDownloadsTest {
     }
 
     @Test public void imagesAlreadySavedCountTowardTheSizeLimit() throws Exception {
-        // A capture keeps at most 16 MB of images, and this one already has all of it.
+        // A capture keeps at most 32 MB of images, and this one already has all of it.
         JSONObject doc = new JSONObject().put("blocks", new JSONArray()
             .put(new JSONObject().put("kind", "image").put("url", "http://example.org/a.jpg").put("file", "0.jpg"))
             .put(new JSONObject().put("kind", "image").put("url", "data:image/png;base64,iVBORw==")));
-        ImageDownloads.save(doc, Collections.emptyMap(), "test", Collections.singletonMap("0.jpg", 16L * 1024 * 1024),
+        ImageDownloads.save(doc, Collections.emptyMap(), "test", Collections.singletonMap("0.jpg", 32L * 1024 * 1024),
             new File(folder.getRoot(), "staging"), (done, count) -> { });
         assertFalse(doc.getJSONArray("blocks").getJSONObject(1).has("file"));
     }
 
     @Test public void aFileSharedByImagesCountsOnceTowardTheSizeLimit() throws Exception {
-        // Four images name one 4 MB file, which leaves 12 MB of the 16 MB limit.
+        // Eight images name one 4 MB file, which leaves 28 MB of the 32 MB limit.
         JSONArray blocks = new JSONArray();
-        for (int i=0; i<4; i++) blocks.put(new JSONObject().put("kind", "image").put("file", "0.jpg"));
+        for (int i=0; i<8; i++) blocks.put(new JSONObject().put("kind", "image").put("file", "0.jpg"));
         blocks.put(new JSONObject().put("kind", "image").put("url", "data:image/png;base64,iVBORw=="));
         JSONObject doc = new JSONObject().put("blocks", blocks);
         ImageDownloads.save(doc, Collections.emptyMap(), "test", Collections.singletonMap("0.jpg", 4L * 1024 * 1024),
             new File(folder.getRoot(), "staging"), (done, count) -> { });
-        assertTrue(doc.getJSONArray("blocks").getJSONObject(4).has("file"));
+        assertTrue(doc.getJSONArray("blocks").getJSONObject(8).has("file"));
     }
 
     @Test public void aStoredFileTheSaveDoesNotNameCountsTowardTheSizeLimit() throws Exception {
-        // A capture stopped by Android after writing 16 MB of images but before naming them in the save.
+        // A capture stopped by Android after writing 32 MB of images but before naming them in the save.
         JSONObject doc = new JSONObject().put("blocks", new JSONArray()
             .put(new JSONObject().put("kind", "image").put("url", "data:image/png;base64,iVBORw==")));
-        ImageDownloads.save(doc, Collections.emptyMap(), "test", Collections.singletonMap("7.jpg", 16L * 1024 * 1024),
+        ImageDownloads.save(doc, Collections.emptyMap(), "test", Collections.singletonMap("7.jpg", 32L * 1024 * 1024),
             new File(folder.getRoot(), "staging"), (done, count) -> { });
         assertFalse(doc.getJSONArray("blocks").getJSONObject(0).has("file"));
     }
 
     @Test public void aDownloadReplacingALeftoverFileDoesNotCountItTwice() throws Exception {
-        // A capture stopped by Android left four 4 MB files unnamed; downloading the first image again replaces one.
+        // A capture stopped by Android left eight 4 MB files unnamed; downloading the first image again replaces one.
         JSONObject doc = new JSONObject().put("blocks", new JSONArray()
             .put(new JSONObject().put("kind", "image").put("url", "data:image/png;base64,iVBORw==")));
         Map<String, Long> stored = new HashMap<>();
-        for (int i=0; i<4; i++) stored.put(i + ".png", 4L * 1024 * 1024);
+        for (int i=0; i<8; i++) stored.put(i + ".png", 4L * 1024 * 1024);
         ImageDownloads.save(doc, Collections.emptyMap(), "test", stored, new File(folder.getRoot(), "staging"), (done, count) -> { });
         assertEquals("0.png", doc.getJSONArray("blocks").getJSONObject(0).getString("file"));
     }
@@ -105,9 +108,63 @@ public final class ImageDownloadsTest {
         for (int i=0; i<3; i++) blocks.put(new JSONObject().put("kind", "image").put("url", "data:image/png;base64,iVBORw0K"));
         blocks.put(new JSONObject().put("kind", "image").put("url", "data:image/gif;base64,R0lG"));
         JSONObject doc = new JSONObject().put("blocks", blocks);
-        ImageDownloads.save(doc, Collections.emptyMap(), "test", Collections.singletonMap("0.jpg", 16L * 1024 * 1024 - 4),
+        ImageDownloads.save(doc, Collections.emptyMap(), "test", Collections.singletonMap("0.jpg", 32L * 1024 * 1024 - 4),
             new File(folder.getRoot(), "staging"), (done, count) -> { });
         assertTrue(doc.getJSONArray("blocks").getJSONObject(4).has("file"));
+    }
+
+    private static final int MB = 1024 * 1024;
+
+    // An inline GIF of the given size; only its length matters to the downloader.
+    private static JSONObject gifOf(int bytes) throws Exception {
+        byte[] data = new byte[bytes];
+        data[0] = 'G'; data[1] = 'I'; data[2] = 'F';
+        return new JSONObject().put("kind", "image").put("url", "data:image/gif;base64," + Base64.getEncoder().encodeToString(data));
+    }
+
+    @Test public void anImageUpToFifteenMegabytesSaves() throws Exception {
+        JSONObject doc = new JSONObject().put("blocks", new JSONArray().put(gifOf(15 * MB)));
+        File images = new File(folder.getRoot(), "images");
+        ImageDownloads.save(doc, Collections.emptyMap(), "test", Collections.emptyMap(), images, (done, count) -> { });
+        assertEquals(15 * MB, new File(images, doc.getJSONArray("blocks").getJSONObject(0).getString("file")).length());
+    }
+
+    @Test public void anImageOverFifteenMegabytesStaysMissingWithoutLeavingPartOfIt() throws Exception {
+        JSONObject doc = new JSONObject().put("blocks", new JSONArray().put(gifOf(15 * MB + 1)));
+        File images = new File(folder.getRoot(), "images");
+        ImageDownloads.save(doc, Collections.emptyMap(), "test", Collections.emptyMap(), images, (done, count) -> { });
+        assertFalse(doc.getJSONArray("blocks").getJSONObject(0).has("file"));
+        assertEquals(0, images.listFiles().length);
+    }
+
+    @Test public void ordinaryImagesSaveBeforeALargeOneTakesTheRoom() throws Exception {
+        // 29 MB are left. A GIF just over 4 MB comes first in the post, then seven images just under 4 MB: those fit,
+        // then the GIF doesn't. Saved in one round, the GIF would finish with the first of them and take a later one's room.
+        JSONArray blocks = new JSONArray().put(new JSONObject().put("kind", "image").put("file", "9.jpg")).put(gifOf(4 * MB + 1));
+        for (int i=0; i<7; i++) blocks.put(gifOf(4 * MB - 1024));
+        JSONObject doc = new JSONObject().put("blocks", blocks);
+        ImageDownloads.save(doc, Collections.emptyMap(), "test", Collections.singletonMap("9.jpg", 3L * MB),
+            new File(folder.getRoot(), "staging"), (done, count) -> { });
+        for (int i=2; i<9; i++) assertTrue("Image " + i + " lost its room", doc.getJSONArray("blocks").getJSONObject(i).has("file"));
+        assertFalse("The large image took room it didn't have", doc.getJSONArray("blocks").getJSONObject(1).has("file"));
+    }
+
+    @Test public void aLargeImageSavesWithTheRoomLeftAfterTheOthers() throws Exception {
+        JSONArray blocks = new JSONArray().put(gifOf(10 * MB));
+        for (int i=0; i<5; i++) blocks.put(gifOf(MB));
+        JSONObject doc = new JSONObject().put("blocks", blocks);
+        ImageDownloads.save(doc, Collections.emptyMap(), "test", Collections.emptyMap(), new File(folder.getRoot(), "staging"), (done, count) -> { });
+        for (int i=0; i<6; i++) assertTrue("Image " + i + " missing", doc.getJSONArray("blocks").getJSONObject(i).has("file"));
+    }
+
+    @Test public void progressCountsEachDownloadOnceIncludingOnesThatWaitForTheSecondRound() throws Exception {
+        JSONObject doc = new JSONObject().put("blocks", new JSONArray().put(gifOf(5 * MB)).put(gifOf(MB)).put(gifOf(16 * MB)));
+        List<int[]> calls = Collections.synchronizedList(new ArrayList<>());
+        ImageDownloads.save(doc, Collections.emptyMap(), "test", Collections.emptyMap(), new File(folder.getRoot(), "staging"),
+            (done, count) -> calls.add(new int[]{done, count}));
+        assertEquals(3, calls.size());
+        for (int[] call : calls) assertEquals(3, call[1]);
+        assertEquals(3, calls.stream().mapToInt(c -> c[0]).max().getAsInt());
     }
 
     @Test public void onlyMissingImagesWithALinkCanBeRetried() throws Exception {

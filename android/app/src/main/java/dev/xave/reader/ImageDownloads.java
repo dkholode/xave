@@ -1,17 +1,22 @@
 package dev.xave.reader;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -29,14 +34,17 @@ import org.json.JSONObject;
 /** Downloads a capture's images, and the clips of its GIFs, into its images folder so it reads offline. */
 final class ImageDownloads {
     private static final int MAX_IMAGES = 40;
-    static final int MAX_IMAGE_BYTES = 4 * 1024 * 1024;
-    private static final int MAX_TOTAL_BYTES = 16 * 1024 * 1024;
+    // Nearly every image is far smaller. A larger one waits for a second round, so it can't take room the others need.
+    private static final int FIRST_ROUND_BYTES = 4 * 1024 * 1024;
+    // X accepts GIFs of up to 15 MB, so any GIF shared there fits.
+    static final int MAX_IMAGE_BYTES = 15 * 1024 * 1024;
+    private static final int MAX_TOTAL_BYTES = 32 * 1024 * 1024;
     private static final long TIME_LIMIT_SECONDS = 45;
 
     /**
      * Saves each image in the folder; image blocks then refer to it by file name, and a GIF's block refers to its
-     * clip as well. Images that fail stay without a file and render as placeholders, and saving the same capture
-     * again downloads only those. stored maps the files the save already has to their sizes, all of which count toward
+     * clip as well. Files over 4 MB download after all the others, with the room left. Images that fail stay without
+     * a file and render as placeholders, and saving the same capture again downloads only those. stored maps the files the save already has to their sizes, all of which count toward
      * the size limit; new files are written to into. cookies maps an image link to the cookie it may be sent; other links get none. Returns the names of the
      * files this call saved, all in into.
      */
@@ -73,9 +81,7 @@ final class ImageDownloads {
             stems[n] = stem;
         }
         AtomicInteger done = new AtomicInteger();
-        ArrayList<Callable<String>> downloads = new ArrayList<>();
-        ArrayList<JSONObject> owners = new ArrayList<>();
-        ArrayList<String> fields = new ArrayList<>();
+        ArrayList<Download> downloads = new ArrayList<>();
         if (count > 0) into.mkdirs();
         // Clips are queued after every image and run as their own downloads, so a clip still running at the time
         // limit is cancelled without taking its already saved poster with it.
@@ -88,29 +94,64 @@ final class ImageDownloads {
                 String link = "file".equals(field) ? block.optString("url") : block.optString("video");
                 String cookie = "file".equals(field) ? cookies.get(link) : null;
                 Function<String, String> extension = "file".equals(field) ? ReaderDocument::imageExtension : ReaderDocument::clipExtension;
-                owners.add(block); fields.add(field);
-                downloads.add(() -> {
-                    try { return download(link, cookie, userAgent, base, stored, total, deadline, extension); }
-                    catch (Exception e) { return null; }
-                    finally { progress.accept(done.incrementAndGet(), downloads.size()); }
-                });
+                downloads.add(new Download(block, field, limit -> download(link, cookie, userAgent, base, stored, total, deadline, limit, extension)));
             }
         }
         ArrayList<String> written = new ArrayList<>();
+        Runnable finished = () -> progress.accept(done.incrementAndGet(), downloads.size());
         ExecutorService pool = Executors.newFixedThreadPool(3);
         try {
-            List<Future<String>> results = pool.invokeAll(downloads, TIME_LIMIT_SECONDS, TimeUnit.SECONDS);
-            for (int n=0; n<results.size(); n++) {
-                try {
-                    String name = results.get(n).get();
-                    if (name != null) { owners.get(n).put(fields.get(n), name); written.add(name); }
-                } catch (Exception ignored) { }
-            }
+            List<Download> large = round(pool, downloads, FIRST_ROUND_BYTES, deadline, written, finished);
+            round(pool, large, MAX_IMAGE_BYTES, deadline, written, finished);
         } catch (InterruptedException ignored) { }
         finally { pool.shutdownNow(); }
         // An inline image is now a file or a placeholder, so its payload need not stay in the article.
         for (int i : pictures) if (blocks.optJSONObject(i).optString("url").startsWith("data:")) blocks.optJSONObject(i).remove("url");
         return written;
+    }
+
+    /** One file to fetch, the block that names it once saved, and that block's field for it. */
+    private static final class Download {
+        final JSONObject owner;
+        final String field;
+        final Fetch fetch;
+
+        Download(JSONObject owner, String field, Fetch fetch) { this.owner = owner; this.field = field; this.fetch = fetch; }
+    }
+
+    private interface Fetch { String upTo(int limit) throws Exception; }
+
+    /** A file larger than the round's limit, which a later round with a higher one can still save. */
+    private static final class TooLarge extends Exception {
+        TooLarge() { super("Resource exceeds size limit"); }
+    }
+
+    /**
+     * Runs the downloads, each up to limit bytes, until the deadline, and names each saved file in its block. Returns
+     * the downloads that were larger than limit, which it doesn't count as finished.
+     */
+    private static List<Download> round(ExecutorService pool, List<Download> downloads, int limit, long deadline,
+                                        List<String> written, Runnable finished) throws InterruptedException {
+        List<Download> large = new ArrayList<>();
+        if (downloads.isEmpty()) return large;
+        ArrayList<Callable<String>> tasks = new ArrayList<>();
+        for (Download d : downloads) tasks.add(() -> {
+            boolean again = false;
+            try { return d.fetch.upTo(limit); }
+            catch (TooLarge e) { again = limit < MAX_IMAGE_BYTES; throw e; }
+            finally { if (!again) finished.run(); }
+        });
+        List<Future<String>> results = pool.invokeAll(tasks, Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+        for (int n=0; n<results.size(); n++) {
+            Download d = downloads.get(n);
+            try {
+                String name = results.get(n).get();
+                if (name != null) { d.owner.put(d.field, name); written.add(name); }
+            } catch (ExecutionException e) {
+                if (e.getCause() instanceof TooLarge && limit < MAX_IMAGE_BYTES) large.add(d);
+            } catch (Exception ignored) { }
+        }
+        return large;
     }
 
     /**
@@ -137,42 +178,71 @@ final class ImageDownloads {
 
     private static boolean web(String link) { return link.startsWith("https://") && ReaderDocument.webUrl(link); }
 
-    /** Returns the saved file name, which is the given base name plus the extension the type maps to. */
+    /**
+     * Returns the saved file name, which is the given base name plus the extension the type maps to. A file over limit
+     * throws TooLarge.
+     */
     private static String download(String link, String cookie, String userAgent, File base, Map<String, Long> stored,
-                                   AtomicLong total, long deadline, Function<String, String> extensionFor) throws Exception {
-        String type;
-        byte[] bytes;
+                                   AtomicLong total, long deadline, int limit, Function<String, String> extensionFor) throws Exception {
         Matcher inline = Pattern.compile("data:(image/[a-z]+);base64,([A-Za-z0-9+/=]+)").matcher(link);
         if (inline.matches()) {
-            type = inline.group(1);
-            bytes = Base64.getDecoder().decode(inline.group(2));
-            if (bytes.length > MAX_IMAGE_BYTES) throw new Exception("Resource exceeds size limit");
-        } else {
-            if (!ReaderDocument.webUrl(link) || !link.startsWith("https://")) throw new Exception("Unsupported image URL");
-            HttpURLConnection connection = (HttpURLConnection)new URL(link).openConnection();
-            try {
-                connection.setConnectTimeout(7000); connection.setReadTimeout(7000);
-                // Redirects fail visibly rather than forwarding site cookies to another host.
-                connection.setInstanceFollowRedirects(false);
-                connection.setRequestProperty("User-Agent", userAgent);
-                if (cookie != null) connection.setRequestProperty("Cookie", cookie);
-                if (connection.getResponseCode() != 200) throw new Exception("Image HTTP error");
-                type = connection.getContentType();
-                if (extensionFor.apply(type) == null) throw new Exception("Unsupported image format");
-                try (InputStream in = connection.getInputStream()) { bytes = readLimited(in, MAX_IMAGE_BYTES, deadline); }
-            } finally { connection.disconnect(); }
+            byte[] bytes = Base64.getDecoder().decode(inline.group(2));
+            if (bytes.length > limit) throw new TooLarge();
+            String extension = extensionFor.apply(inline.group(1));
+            if (extension == null) throw new Exception("Unsupported image format");
+            return write(new ByteArrayInputStream(bytes), base, extension, stored, total, deadline, limit);
         }
-        String extension = extensionFor.apply(type);
-        if (extension == null) throw new Exception("Unsupported image format");
+        if (!ReaderDocument.webUrl(link) || !link.startsWith("https://")) throw new Exception("Unsupported image URL");
+        HttpURLConnection connection = (HttpURLConnection)new URL(link).openConnection();
+        try {
+            connection.setConnectTimeout(7000); connection.setReadTimeout(7000);
+            // Redirects fail visibly rather than forwarding site cookies to another host.
+            connection.setInstanceFollowRedirects(false);
+            connection.setRequestProperty("User-Agent", userAgent);
+            if (cookie != null) connection.setRequestProperty("Cookie", cookie);
+            if (connection.getResponseCode() != 200) throw new Exception("Image HTTP error");
+            String extension = extensionFor.apply(connection.getContentType());
+            if (extension == null) throw new Exception("Unsupported image format");
+            // A stated length over the limit fails before any of the file is read.
+            if (connection.getContentLengthLong() > limit) throw new TooLarge();
+            try (InputStream in = connection.getInputStream()) { return write(in, base, extension, stored, total, deadline, limit); }
+        } finally { connection.disconnect(); }
+    }
+
+    /**
+     * Streams the file to disk as it arrives, so a large one never sits in memory whole, then claims its room in the
+     * save and moves it into place. A failure leaves neither the file nor its claim behind.
+     */
+    private static String write(InputStream in, File base, String extension, Map<String, Long> stored, AtomicLong total,
+                                long deadline, int limit) throws Exception {
         File file = new File(base + "." + extension);
+        File part = new File(base + "." + extension + ".part");
         // A stored file of the same name is a leftover no image names, which publishing moves this over, so this needs
         // only the room it adds. A smaller one frees none for other images, since the folder must stay within the limit
         // at every step of publishing.
-        long added = Math.max(0, bytes.length - stored.getOrDefault(file.getName(), 0L));
-        if (!reserve(total, added)) throw new Exception("Image limit");
-        try { Files.write(file.toPath(), bytes); }
-        catch (Exception e) { total.addAndGet(-added); file.delete(); throw e; }
-        return file.getName();
+        long credit = stored.getOrDefault(file.getName(), 0L);
+        long added = -1;
+        try {
+            long size = 0;
+            try (OutputStream out = new FileOutputStream(part)) {
+                byte[] buffer = new byte[8192];
+                for (int n; (n = in.read(buffer)) != -1; size += n) {
+                    if (size + n > limit) throw new TooLarge();
+                    if (Thread.interrupted() || System.nanoTime() > deadline) throw new Exception("Download stopped");
+                    // Stops early once the file can no longer fit, instead of finding out at the end.
+                    if (size + n - credit > MAX_TOTAL_BYTES - total.get()) throw new Exception("Image limit");
+                    out.write(buffer, 0, n);
+                }
+            }
+            added = Math.max(0, size - credit);
+            if (!reserve(total, added)) { added = -1; throw new Exception("Image limit"); }
+            Files.move(part.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            return file.getName();
+        } catch (Exception e) {
+            if (added >= 0) total.addAndGet(-added);
+            part.delete();
+            throw e;
+        }
     }
 
     /**

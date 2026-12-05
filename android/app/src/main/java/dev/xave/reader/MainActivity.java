@@ -45,6 +45,7 @@ import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.json.JSONTokener;
+import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -915,7 +916,9 @@ public class MainActivity extends Activity {
         Bitmap frame = null;
         // Without a frame the image shows as saved, moving, so a decode failure costs stillness, not the image.
         try {
-            if (!ReaderDocument.animated(Files.readAllBytes(new File(path).toPath()))) return null;
+            try (InputStream in = new BufferedInputStream(new FileInputStream(path))) {
+                if (!ReaderDocument.animated(in)) return null;
+            }
             BitmapFactory.Options sample = new BitmapFactory.Options();
             sample.inSampleSize = Integer.highestOneBit(Math.max(1, size.outWidth / 1200));
             frame = BitmapFactory.decodeFile(path, sample);
@@ -1159,6 +1162,9 @@ public class MainActivity extends Activity {
                 Map<String, Long> stored;
                 synchronized (deleting) {
                     read = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+                    // Part of a download Android stopped. Saves run one at a time on captures, so none is still writing it.
+                    File[] parts = images.listFiles((folder, name) -> name.endsWith(".part"));
+                    if (parts != null) for (File part : parts) part.delete();
                     stored = storedFiles(images);
                 }
                 JSONObject doc = new JSONObject(read);
