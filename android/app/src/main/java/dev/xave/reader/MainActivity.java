@@ -75,7 +75,7 @@ public class MainActivity extends Activity {
     private WebView browser;
     private TextView status;
     private TextView tip;
-    private static final String REVIEW_TIP = "Scroll the thread and expand long posts first. Replies aren't saved.";
+    private static final String REVIEW_TIP = "For a thread, scroll and expand long posts first. Replies aren't saved.";
     // Set while a link may still save without a tap; null once it saves, stops, or you take over.
     private AutoSave autoSave;
     // The saved item this capture replaces, when you went back to its own post to capture it again.
@@ -311,7 +311,7 @@ public class MainActivity extends Activity {
         top.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
         search = new EditText(this);
         top.addView(icon("⋮", "More options", v -> popup(v, new String[]{"Search", "Delete", "Auto-save", "Theme",
-                "Back up library", "Restore a backup", "Sign out of X", "About"}, which -> {
+                "Back up library", "Restore a backup", "Sign out of all sites", "About"}, which -> {
             if (which == 0) { search.setVisibility(View.VISIBLE); search.requestFocus(); }
             else if (which == 1) showSelection(null);
             else if (which == 2) chooseSaving();
@@ -325,7 +325,7 @@ public class MainActivity extends Activity {
         field.setBackground(outline(false)); field.setPadding(dp(16), dp(3), dp(3), dp(3));
         ((LinearLayout.LayoutParams)field.getLayoutParams()).setMargins(0, dp(10), 0, dp(4));
         EditText url = new EditText(this);
-        url.setTextSize(17); url.setSingleLine(true); url.setHint("Paste an X link to save it");
+        url.setTextSize(17); url.setSingleLine(true); url.setHint("Paste an X, Substack, or blog link to save it");
         url.setTextColor(fg()); url.setHintTextColor(muted()); url.setBackground(null);
         url.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
         url.setImeOptions(EditorInfo.IME_ACTION_GO);
@@ -359,7 +359,7 @@ public class MainActivity extends Activity {
         section(libraryEntries, filter.isEmpty() ? "Saved · " + files.length : "Matches · " + shown.size() + " of " + files.length);
         if (shown.isEmpty()) {
             TextView empty = label(files.length > 0 ? "Nothing saved matches \"" + filter + "\"."
-                : "Share a post from the X app and pick Xave, or paste its link above.\n\n"
+                : "Share a post from the X or Substack app and pick Xave, or paste its link above.\n\n"
                 + "A single post or an Article saves once its page loads. For a thread, scroll to load the posts you want, then tap Capture.", 17);
             empty.setTextColor(muted()); empty.setPadding(0, dp(8), 0, dp(8));
             libraryEntries.addView(empty);
@@ -540,6 +540,7 @@ public class MainActivity extends Activity {
         String link = ReaderDocument.sharedLink(input);
         String url = link != null ? link : input.trim();
         if (!url.contains("://")) url = "https://" + url;
+        url = ReaderDocument.loadable(url);
         String key = ReaderDocument.capturable(url) ? ReaderDocument.postKey(url) : null;
         if (key == null) { openOnline(url); return; }
         if (saving.contains(key)) {
@@ -556,7 +557,7 @@ public class MainActivity extends Activity {
                 if (token != generation || isFinishing()) return;
                 if (saved == null) { openOnline(target); return; }
                 load(saved);
-                Toast.makeText(this, "Already saved. To capture it again, use ⋮ > Open on X.", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "Already saved. To capture it again, use ⋮ > Open original.", Toast.LENGTH_LONG).show();
             });
         });
     }
@@ -587,8 +588,9 @@ public class MainActivity extends Activity {
     private void openOnline(String input, boolean review) {
         String url = input.trim();
         if (!url.contains("://")) url = "https://" + url;
+        url = ReaderDocument.loadable(url);
         if (!ReaderDocument.capturable(url)) {
-            error("Paste a link to an X post or Article, such as https://x.com/…/status/…"); return;
+            error("Paste an https link to an X post, Substack post, or blog post."); return;
         }
         File replaces = "reader".equals(mode) && document != null && url.equals(document.optString("source")) ? currentFile : null;
         WebView resumed = sourceBrowser != null && url.equals(sourceUrl) ? sourceBrowser : null;
@@ -651,7 +653,7 @@ public class MainActivity extends Activity {
                                 || autoSave == null || busy) return;
                             autoSave = null;
                             openSaved(saved);
-                            Toast.makeText(MainActivity.this, "Already saved. To capture it again, use ⋮ > Open on X.", Toast.LENGTH_LONG).show();
+                            Toast.makeText(MainActivity.this, "Already saved. To capture it again, use ⋮ > Open original.", Toast.LENGTH_LONG).show();
                         });
                     });
                 }
@@ -689,7 +691,7 @@ public class MainActivity extends Activity {
             try {
                 JSONObject found = new JSONObject(result);
                 int posts = found.getInt("posts");
-                status.setText(found.getBoolean("article") ? "X Article loaded"
+                status.setText(found.getBoolean("article") ? "Article loaded"
                     : posts > 0 ? posts + (posts == 1 ? " post loaded" : " posts loaded")
                     : found.getBoolean("status") ? "Loading posts…" : "Ready");
                 if (autoSave != null && !lookingUp) {
@@ -719,7 +721,7 @@ public class MainActivity extends Activity {
         browser.evaluateJavascript(collector + "\nwindow.__xaveCollector.capture();", encoded -> {
             boolean here = token == generation;
             if (!ReaderDocument.capturedFrom(page, page)) {
-                if (here) { busy = false; error("Xave saves X posts and Articles only. Open an x.com link to capture it."); }
+                if (here) { busy = false; error("Xave saves secure (https) pages only."); }
                 return;
             }
             try {
@@ -959,7 +961,7 @@ public class MainActivity extends Activity {
                 }
                 String link = request.getUrl().toString();
                 if (!ReaderDocument.webUrl(link)) return true;
-                // Xave can only capture X, so links elsewhere go to the device's browser.
+                // Links to X open in the capture screen; others go to the device's browser.
                 boolean x = link.startsWith("https://") && ReaderDocument.xHost(request.getUrl().getHost());
                 new AlertDialog.Builder(MainActivity.this)
                     .setMessage((x ? "Open this link online?\n" : "Open this link in your browser?\n") + link).setNegativeButton("Cancel", null)
@@ -1075,7 +1077,7 @@ public class MainActivity extends Activity {
     }
 
     private void readerOptions(View anchor) {
-        List<String> items = new ArrayList<>(Arrays.asList("Text size", "Find", "Theme", "Share link", "Export", "Open on X", "Delete"));
+        List<String> items = new ArrayList<>(Arrays.asList("Text size", "Find", "Theme", "Share link", "Export", "Open original", "Delete"));
         if (ImageDownloads.retryable(document, documentPictures::containsKey) > 0) items.add(items.size() - 1, "Retry missing images");
         popup(anchor, items.toArray(new String[0]), which -> {
             String item = items.get(which);
@@ -1097,7 +1099,7 @@ public class MainActivity extends Activity {
             else if ("Theme".equals(item)) chooseTheme();
             else if ("Share link".equals(item)) shareLink();
             else if ("Export".equals(item)) exportDocument();
-            else if ("Open on X".equals(item)) openOnline(document.optString("source"));
+            else if ("Open original".equals(item)) openOnline(document.optString("source"));
             else if ("Retry missing images".equals(item)) retryImages();
             else deleteCurrent();
         });
@@ -1302,13 +1304,13 @@ public class MainActivity extends Activity {
     }
 
     private void signOut() {
-        new AlertDialog.Builder(this).setMessage("Sign out of X? Xave forgets your X sign-in on this device. Your library stays.")
+        new AlertDialog.Builder(this).setMessage("Sign out of all sites? Xave forgets every sign-in in its browser on this device, including X and Substack. Your library stays.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Sign out", (d,w) -> {
                 CookieManager.getInstance().removeAllCookies(null);
                 CookieManager.getInstance().flush();
                 android.webkit.WebStorage.getInstance().deleteAllData();
-                Toast.makeText(this, "Signed out of X", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "Signed out of all sites", Toast.LENGTH_SHORT).show();
             }).show();
     }
 
@@ -1316,7 +1318,7 @@ public class MainActivity extends Activity {
         String version;
         try { version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { version = ""; }
         new AlertDialog.Builder(this).setTitle("Xave " + version)
-            .setMessage("Saves X posts, threads, and Articles to read offline.\n\nIf a capture comes out wrong, report it with the post's link.")
+            .setMessage("Saves X posts, threads, and Articles, plus Substack and blog posts, to read offline.\n\nIf a capture comes out wrong, report it with the post's link.")
             .setPositiveButton("Close", null)
             .setNeutralButton("How to use", (d,w) -> openInBrowser("https://github.com/dkholode/xave#use"))
             .setNegativeButton("Report a problem", (d,w) -> openInBrowser("https://github.com/dkholode/xave/issues/new?template=capture-problem.yml"))
