@@ -228,7 +228,7 @@ final class ReaderDocument {
                 return "x.com" + path.replaceAll("/+$", "");
             }
             String port = uri.getPort() == -1 || uri.getPort() == 443 ? "" : ":" + uri.getPort();
-            return uri.getHost().toLowerCase(Locale.ROOT) + port + uri.getRawPath().replaceAll("/+$", "") + query(uri.getRawQuery());
+            return uri.getHost().toLowerCase(Locale.ROOT).replaceFirst("^www\\.", "") + port + uri.getRawPath().replaceAll("/+$", "") + query(uri.getRawQuery());
         } catch (Exception ignored) {
             return null;
         }

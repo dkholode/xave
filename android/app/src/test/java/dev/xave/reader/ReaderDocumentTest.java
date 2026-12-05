@@ -221,6 +221,7 @@ public final class ReaderDocumentTest {
         assertEquals("status:124", ReaderDocument.postKey("https://x.com/alice/status/124"));
         assertEquals(ReaderDocument.postKey("https://example.org/a?q=1"), ReaderDocument.postKey("https://Example.org/a/?q=1"));
         assertEquals(ReaderDocument.postKey("https://example.org/?p=1"), ReaderDocument.postKey("https://example.org/?utm_source=feed&p=1&fbclid=x"));
+        assertEquals(ReaderDocument.postKey("https://example.org/a"), ReaderDocument.postKey("https://www.example.org/a"));
         assertNull(ReaderDocument.postKey("javascript:alert(1)"));
     }
 
