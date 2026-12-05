@@ -191,7 +191,7 @@ final class ImageDownloads {
         Matcher inline = Pattern.compile("data:(image/[a-z]+);base64,([A-Za-z0-9+/=]+)").matcher(link);
         if (inline.matches()) {
             String encoded = inline.group(2);
-            fits(encoded.length() / 4L * 3 - (encoded.endsWith("==") ? 2 : encoded.endsWith("=") ? 1 : 0), limit);
+            fits((encoded.length() - (encoded.endsWith("==") ? 2 : encoded.endsWith("=") ? 1 : 0)) * 6L / 8, limit);
             byte[] bytes = Base64.getDecoder().decode(encoded);
             String extension = extensionFor.apply(inline.group(1));
             if (extension == null) throw new Exception("Unsupported image format");
