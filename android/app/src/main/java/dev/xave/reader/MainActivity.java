@@ -596,9 +596,9 @@ public class MainActivity extends Activity {
         return null;
     }
 
-    /** The post key of every saved item, so a list of links can show which are already in the library. */
+    /** The post key of every saved item, and of every one still saving, so a list of links can't save a post twice. */
     private Set<String> savedKeys() {
-        Set<String> keys = new HashSet<>();
+        Set<String> keys = new HashSet<>(saving);
         for (File file : newestFirst(library())) {
             try { keys.add(ReaderDocument.postKey(savedSource(file))); } catch (Exception ignored) { }
         }
@@ -1089,7 +1089,7 @@ public class MainActivity extends Activity {
                 return !ReaderDocument.webUrl(link) || !link.startsWith("https://");
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError e) {
-                if (!request.isForMainFrame() || view != browser || !"import".equals(mode) || busy || importAt >= importing.size()) return;
+                if (!request.isForMainFrame() || view != browser || !"import".equals(mode) || busy || importEnding || importAt >= importing.size()) return;
                 // A load the next bookmark cut short can still report its error, so only this bookmark's own link counts.
                 if (!Objects.equals(ReaderDocument.postKey(request.getUrl().toString()), ReaderDocument.postKey(importing.get(importAt).optString("url")))) return;
                 skipBookmark("The page couldn't load. Check your internet connection.");
