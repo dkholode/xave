@@ -75,7 +75,7 @@ public class MainActivity extends Activity {
     private WebView browser;
     private TextView status;
     private TextView tip;
-    private static final String REVIEW_TIP = "Scroll the thread and expand long posts first. Replies aren't saved.";
+    private static final String REVIEW_TIP = "For a thread, scroll and expand long posts first. Replies aren't saved.";
     // Set while a link may still save without a tap; null once it saves, stops, or you take over.
     private AutoSave autoSave;
     // The saved item this capture replaces, when you went back to its own post to capture it again.

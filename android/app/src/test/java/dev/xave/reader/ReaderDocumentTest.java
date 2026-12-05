@@ -3,6 +3,7 @@ package dev.xave.reader;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -226,6 +227,7 @@ public final class ReaderDocumentTest {
     }
 
     @Test public void differentBlogPostsOnOneSiteKeepSeparateKeys() {
+        assertNotNull(ReaderDocument.postKey("https://example.org/?p=123"));
         assertNotEquals(ReaderDocument.postKey("https://example.org/?p=123"), ReaderDocument.postKey("https://example.org/?p=456"));
         assertNotEquals(ReaderDocument.postKey("https://example.org/?r=one"), ReaderDocument.postKey("https://example.org/?r=two"));
         assertNotEquals(ReaderDocument.postKey("https://example.org/?id=1&id=2"), ReaderDocument.postKey("https://example.org/?id=2&id=1"));
