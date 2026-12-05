@@ -334,6 +334,10 @@ public final class ReaderDocumentTest {
     @Test public void onlyImagesWithSeveralFramesCountAsAnimated() throws Exception {
         assertTrue("Missed an animated GIF", ReaderDocument.animated(new java.io.ByteArrayInputStream(gif(2))));
         assertFalse("Treated a single-frame GIF as animated", ReaderDocument.animated(new java.io.ByteArrayInputStream(gif(1))));
+        byte[] one = gif(1), cut = java.util.Arrays.copyOf(one, one.length + 13);
+        // The download stopped inside a second frame: its descriptor and part of its image data, with no end.
+        System.arraycopy(new byte[]{0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 1}, 0, cut, one.length - 1, 14);
+        assertFalse("Treated a GIF cut off in its second frame as animated", ReaderDocument.animated(new java.io.ByteArrayInputStream(cut)));
         assertTrue("Missed an animated WebP", ReaderDocument.animated(new java.io.ByteArrayInputStream(webp(0x02))));
         assertFalse("Treated a still WebP with transparency as animated", ReaderDocument.animated(new java.io.ByteArrayInputStream(webp(0x10))));
         assertFalse("Treated a PNG as animated", ReaderDocument.animated(new java.io.ByteArrayInputStream(new byte[]{(byte) 0x89, 'P', 'N', 'G', 13, 10, 26, 10, 0, 0, 0, 0, 0, 0})));

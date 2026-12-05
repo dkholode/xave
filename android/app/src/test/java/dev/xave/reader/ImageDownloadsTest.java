@@ -137,6 +137,15 @@ public final class ImageDownloadsTest {
         assertEquals(0, images.listFiles().length);
     }
 
+    @Test public void anImageThatOutgrowsTheRoomLeftStaysMissingWithoutLeavingPartOfIt() throws Exception {
+        // 1 MB is left, so the 2 MB image stops partway through writing.
+        JSONObject doc = new JSONObject().put("blocks", new JSONArray().put(new JSONObject().put("kind", "image").put("file", "0.jpg")).put(gifOf(2 * MB)));
+        File images = new File(folder.getRoot(), "images");
+        ImageDownloads.save(doc, Collections.emptyMap(), "test", Collections.singletonMap("0.jpg", 31L * MB), images, (done, count) -> { });
+        assertFalse(doc.getJSONArray("blocks").getJSONObject(1).has("file"));
+        assertEquals(0, images.listFiles().length);
+    }
+
     @Test public void ordinaryImagesSaveBeforeALargeOneTakesTheRoom() throws Exception {
         // 29 MB are left. A GIF just over 4 MB comes first in the post, then seven images just under 4 MB: those fit,
         // then the GIF doesn't. Saved in one round, the GIF would finish with the first of them and take a later one's room.

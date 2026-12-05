@@ -21,6 +21,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
@@ -115,6 +116,7 @@ final class ImageDownloads {
         final JSONObject owner;
         final String field;
         final Fetch fetch;
+        final AtomicBoolean reported = new AtomicBoolean();
 
         Download(JSONObject owner, String field, Fetch fetch) { this.owner = owner; this.field = field; this.fetch = fetch; }
     }
@@ -139,7 +141,7 @@ final class ImageDownloads {
             boolean again = false;
             try { return d.fetch.upTo(limit); }
             catch (TooLarge e) { again = limit < MAX_IMAGE_BYTES; throw e; }
-            finally { if (!again) finished.run(); }
+            finally { if (!again && d.reported.compareAndSet(false, true)) finished.run(); }
         });
         List<Future<String>> results = pool.invokeAll(tasks, Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
         for (int n=0; n<results.size(); n++) {
@@ -148,8 +150,10 @@ final class ImageDownloads {
                 String name = results.get(n).get();
                 if (name != null) { d.owner.put(d.field, name); written.add(name); }
             } catch (ExecutionException e) {
-                if (e.getCause() instanceof TooLarge && limit < MAX_IMAGE_BYTES) large.add(d);
+                if (e.getCause() instanceof TooLarge && limit < MAX_IMAGE_BYTES) { large.add(d); continue; }
             } catch (Exception ignored) { }
+            // A download cancelled before it started never reported itself.
+            if (d.reported.compareAndSet(false, true)) finished.run();
         }
         return large;
     }
@@ -186,8 +190,9 @@ final class ImageDownloads {
                                    AtomicLong total, long deadline, int limit, Function<String, String> extensionFor) throws Exception {
         Matcher inline = Pattern.compile("data:(image/[a-z]+);base64,([A-Za-z0-9+/=]+)").matcher(link);
         if (inline.matches()) {
-            byte[] bytes = Base64.getDecoder().decode(inline.group(2));
-            if (bytes.length > limit) throw new TooLarge();
+            String encoded = inline.group(2);
+            fits(encoded.length() / 4L * 3 - (encoded.endsWith("==") ? 2 : encoded.endsWith("=") ? 1 : 0), limit);
+            byte[] bytes = Base64.getDecoder().decode(encoded);
             String extension = extensionFor.apply(inline.group(1));
             if (extension == null) throw new Exception("Unsupported image format");
             return write(new ByteArrayInputStream(bytes), base, extension, stored, total, deadline, limit);
@@ -204,9 +209,15 @@ final class ImageDownloads {
             String extension = extensionFor.apply(connection.getContentType());
             if (extension == null) throw new Exception("Unsupported image format");
             // A stated length over the limit fails before any of the file is read.
-            if (connection.getContentLengthLong() > limit) throw new TooLarge();
+            fits(connection.getContentLengthLong(), limit);
             try (InputStream in = connection.getInputStream()) { return write(in, base, extension, stored, total, deadline, limit); }
         } finally { connection.disconnect(); }
+    }
+
+    /** Fails for a file over the image limit, and throws TooLarge for one only over this round's limit. */
+    private static void fits(long size, int limit) throws Exception {
+        if (size > MAX_IMAGE_BYTES) throw new Exception("Resource exceeds size limit");
+        if (size > limit) throw new TooLarge();
     }
 
     /**
@@ -226,9 +237,11 @@ final class ImageDownloads {
             long size = 0;
             try (OutputStream out = new FileOutputStream(part)) {
                 byte[] buffer = new byte[8192];
-                for (int n; (n = in.read(buffer)) != -1; size += n) {
-                    if (size + n > limit) throw new TooLarge();
+                for (int n; ; size += n) {
+                    n = in.read(buffer);
                     if (Thread.interrupted() || System.nanoTime() > deadline) throw new Exception("Download stopped");
+                    if (n == -1) break;
+                    if (size + n > limit) throw new TooLarge();
                     // Stops early once the file can no longer fit, instead of finding out at the end.
                     if (size + n - credit > MAX_TOTAL_BYTES - total.get()) throw new Exception("Image limit");
                     out.write(buffer, 0, n);

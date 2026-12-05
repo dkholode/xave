@@ -380,7 +380,6 @@ final class ReaderDocument {
             int frames = 0;
             for (int kind = in.read(); kind != -1; kind = in.read()) {
                 if (kind == 0x2C) {
-                    if (++frames > 1) return true;
                     byte[] descriptor = new byte[9];
                     in.readFully(descriptor);
                     skip(in, colorTable(descriptor[8]) + 1);
@@ -391,6 +390,7 @@ final class ReaderDocument {
                 }
                 // Image data and extensions both end in sub-blocks, each led by its length, until a zero length.
                 for (int length = in.readUnsignedByte(); length > 0; length = in.readUnsignedByte()) skip(in, length);
+                if (kind == 0x2C && ++frames > 1) return true;
             }
             return false;
         } catch (EOFException e) {
