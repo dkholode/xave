@@ -20,7 +20,10 @@ final class AutoSave {
 
     AutoSave(long now) { this(now, false); }
 
-    /** importing scrolls a thread to load its author's posts, since no one is there to scroll it, then saves it. */
+    /**
+     * importing scrolls any post's page until no more of its author's posts load, then saves it. No one is there to
+     * scroll, and a long first post can hide the rest of its thread below the screen.
+     */
     AutoSave(long now, boolean importing) {
         start = now;
         this.importing = importing;
@@ -29,7 +32,7 @@ final class AutoSave {
     Step next(JSONObject found, long now) {
         boolean article = found.optBoolean("article");
         // Only scrolling loads a whole thread, so saving one on its own would keep just the first screen of it.
-        boolean thread = !article && found.optInt("posts") > 1;
+        boolean thread = !article && (found.optInt("posts") > 1 || importing && found.optBoolean("linked"));
         if (thread && !importing) return Step.THREAD;
         String current = article ? "article " + found.optInt("articleLength") : thread ? "thread " + found.optInt("posts")
             : found.optBoolean("linked") ? "post" : null;

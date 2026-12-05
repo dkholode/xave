@@ -138,7 +138,8 @@ public class MainActivity extends Activity {
     private TextView choose;
     // Oldest bookmark first, so the newest-first library ends up in X's order.
     private List<JSONObject> importing;
-    private int importAt, imported;
+    private int importAt, imported, importWriting;
+    private boolean importEnding;
     private final List<JSONObject> importFailed = new ArrayList<>();
     private AutoSave importStep;
     // Counts bookmark loads, so a late callback from the previous bookmark's page can't act on the next one.
@@ -818,14 +819,16 @@ public class MainActivity extends Activity {
     }
 
     private void save(JSONObject doc, Map<String, String> cookies, String userAgent, File replaces, int token) {
-        save(doc, cookies, userAgent, replaces, token, true);
+        save(doc, cookies, userAgent, replaces, token, null);
     }
 
     /**
      * Downloads the images and writes the capture. It finishes even if you leave the screen, so no save is lost silently.
-     * Unless open is set, it saves in the background, as an import does, and only a failure says so.
+     * With written, it saves in the background, as an import does, and tells written whether the text was stored.
      */
-    private void save(JSONObject doc, Map<String, String> cookies, String userAgent, File replaces, int screenToken, boolean open) {
+    private void save(JSONObject doc, Map<String, String> cookies, String userAgent, File replaces, int screenToken,
+            java.util.function.Consumer<Boolean> written) {
+        boolean open = written == null;
         int token = open ? screenToken : -1;
         if (token == generation) status.setText("Downloading images for offline reading…");
         Context app = getApplicationContext();
@@ -839,10 +842,12 @@ public class MainActivity extends Activity {
                 try {
                     writeAtomic(file, doc.toString());
                     try { writeSummary(file, doc); } catch (Exception ignored) { }
+                    if (!open) runOnUiThread(() -> written.accept(true));
                 } catch (Exception e) {
                     try { DocumentFiles.delete(file); } catch (Exception ignored) { }
                     runOnUiThread(() -> {
-                        if (token == generation) { busy = false; error("Could not save this capture. Check available storage and retry."); }
+                        if (!open) written.accept(false);
+                        else if (token == generation) { busy = false; error("Could not save this capture. Check available storage and retry."); }
                         else Toast.makeText(app, "Could not save a capture. Check available storage and retry.", Toast.LENGTH_LONG).show();
                     });
                     return;
@@ -1062,7 +1067,7 @@ public class MainActivity extends Activity {
         layout("import"); document = null; currentFile = null;
         // The page has to stay on screen to load, so a screen that goes dark would stall the import.
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        importing = queue; importAt = 0; imported = 0; importFailed.clear();
+        importing = queue; importAt = 0; imported = 0; importFailed.clear(); importWriting = 0; importEnding = false;
         LinearLayout top = bar();
         top.addView(icon("‹", "Stop importing", v -> finishImport()));
         status = label("", 16); status.setTypeface(Typeface.DEFAULT_BOLD); status.setMaxLines(2);
@@ -1079,7 +1084,9 @@ public class MainActivity extends Activity {
                 return !ReaderDocument.webUrl(link) || !link.startsWith("https://");
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError e) {
-                if (!request.isForMainFrame() || view != browser || !"import".equals(mode) || busy) return;
+                if (!request.isForMainFrame() || view != browser || !"import".equals(mode) || busy || importAt >= importing.size()) return;
+                // A load the next bookmark cut short can still report its error, so only this bookmark's own link counts.
+                if (!Objects.equals(ReaderDocument.postKey(request.getUrl().toString()), ReaderDocument.postKey(importing.get(importAt).optString("url")))) return;
                 skipBookmark("The page couldn't load. Check your internet connection.");
             }
             @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
@@ -1093,6 +1100,7 @@ public class MainActivity extends Activity {
     private void importNext() {
         ui.removeCallbacks(poll);
         busy = false;
+        if (importEnding) return;
         if (importAt >= importing.size()) { finishImport(); return; }
         JSONObject bookmark = importing.get(importAt);
         importLoads++;
@@ -1142,8 +1150,13 @@ public class MainActivity extends Activity {
             JSONObject doc = captured(encoded, url == null ? "" : url);
             String source = doc.optString("source");
             if (!doc.has("error") && Objects.equals(ReaderDocument.postKey(source), ReaderDocument.postKey(bookmark.optString("url")))) {
-                save(doc, imageCookies(doc.optJSONArray("blocks"), source), userAgent, null, generation, false);
-                imported++;
+                importWriting++;
+                save(doc, imageCookies(doc.optJSONArray("blocks"), source), userAgent, null, generation, stored -> {
+                    importWriting--;
+                    if (stored) imported++;
+                    else addFailure(bookmark, "Xave couldn't store it. Check your free space.");
+                    if (importWriting == 0 && importEnding && !isDestroyed()) finishImport();
+                });
                 importAt++;
                 importNext();
             } else {
@@ -1157,14 +1170,29 @@ public class MainActivity extends Activity {
     }
 
     private void skipBookmark(String reason) {
-        try { importFailed.add(new JSONObject(importing.get(importAt).toString()).put("reason", reason)); } catch (Exception ignored) { }
+        addFailure(importing.get(importAt), reason);
         importAt++;
         importNext();
+    }
+
+    private void addFailure(JSONObject bookmark, String reason) {
+        try { importFailed.add(new JSONObject(bookmark.toString()).put("reason", reason)); } catch (Exception ignored) { }
     }
 
     /** Ends the import, when it's done or you stop it. Anything that didn't save is listed with the reason. */
     private void finishImport() {
         if (!"import".equals(mode)) return;
+        // A bookmark counts as saved once its text is stored, which waits behind the image downloads of the ones before it.
+        // Stopping again while that finishes leaves at once, and the saves finish in the background.
+        if (importWriting > 0 && !importEnding) {
+            importEnding = true;
+            importLoads++;
+            ui.removeCallbacks(poll);
+            if (browser != null) browser.stopLoading();
+            status.setText("Finishing saves…");
+            tip.setText("");
+            return;
+        }
         int tried = importAt, total = importing.size(), saved = imported;
         List<JSONObject> failed = new ArrayList<>(importFailed);
         String stopped = tried < total ? "Stopped after " + tried + " of " + total + ". " : "";

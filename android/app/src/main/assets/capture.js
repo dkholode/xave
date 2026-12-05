@@ -77,8 +77,9 @@
   function identify(card) {
     const own = selector => [...card.querySelectorAll(selector)].filter(el =>
       el.closest('article') === card && !el.closest('[data-testid="quoteTweet"]'));
-    // X's video player is marked for placement tracking too, so only a marker without a video means an ad.
-    if ([...card.querySelectorAll('[data-testid="placementTracking"]')].some(el => !el.querySelector('video, [data-testid="videoPlayer"]'))
+    // X's video player is marked for placement tracking too, so a marker means an ad unless it holds only a video.
+    if ([...card.querySelectorAll('[data-testid="placementTracking"]')].some(el => !el.querySelector('video, [data-testid="videoPlayer"]')
+        || el.querySelector('[data-testid="User-Name"], [data-testid="tweetText"]'))
       || /\b(Ad|Promoted)\b/.test(card.querySelector('[data-testid="socialContext"]')?.innerText || '')) return null;
     // A quoted post can show its own unlinked time first, so the post's time is the first one inside a status link.
     const linked = own('time').find(el => /\/status\/\d+/.test(el.closest('a')?.getAttribute('href') || ''));

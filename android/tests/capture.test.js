@@ -376,6 +376,15 @@ test('A post with a video and a quoted post saves, though X marks its player for
   assert(doc.blocks.some(b => b.kind === 'link' && b.text === '2026-12-04'), 'Dated the post by the quoted post: ' + JSON.stringify(doc.blocks));
   f.close();
 });
+test('A promoted post whose placement marker wraps its video is still left out', () => {
+  const ad = `<article data-testid="tweet"><div data-testid="placementTracking"><div data-testid="User-Name">shop</div><div data-testid="tweetText">Buy this</div>`
+    + `<div data-testid="videoPlayer"><video poster="https://pbs.twimg.com/ext_tw_video_thumb/2/pu/img/ad.jpg"></video></div>`
+    + `<a href="/alice/status/${reply}"><time datetime="2026-12-04">Ad</time></a></div></article>`;
+  const f = fixture(post('alice', root, 'First post') + ad, `https://x.com/alice/status/${root}`);
+  const doc = f.capture();
+  assert(doc.title === '@alice · 1 post' && !JSON.stringify(doc).includes('Buy this'), 'Kept the promoted post: ' + JSON.stringify(doc));
+  f.close();
+});
 test('The bookmarks page lists every author\'s posts and Articles in page order, without ads or quoted posts', () => {
   const ad = `<article data-testid="tweet"><div data-testid="placementTracking"></div><a href="https://x.com/shop/status/20000000000000000009"><time>Ad</time></a><div data-testid="tweetText">Buy this</div></article>`;
   const quoting = `<article data-testid="tweet"><a href="https://x.com/carol/status/20000000000000000004"><time>Now</time></a><div data-testid="tweetText">Look at this</div>`
