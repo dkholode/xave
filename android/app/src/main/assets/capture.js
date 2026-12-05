@@ -36,7 +36,9 @@
   // Substack and Ghost show these in place of the rest of a paid or members-only post.
   const paywall = '.paywall, [data-testid="paywall"], .gh-post-upgrade-cta, .post-access-cta';
   const signupWidgets = paywall + ', .kg-signup-card, .wp-block-jetpack-subscriptions, #mc_embed_signup';
-  const paywalled = () => [...document.querySelectorAll(paywall)].some(el => visible(el));
+  // Only a gate that shows text inside the post counts; Substack's sits beside the body, within the post's <article>.
+  const paywalled = post => [...(post.closest('article') || post).querySelectorAll(paywall)]
+    .some(el => el.getClientRects().length && el.innerText.trim());
   const status = isX && location.pathname.match(/^\/(?:([^/]+)|i\/web)\/status(?:es)?\/(\d+)/);
   const posts = new Map();
   let author = status && status[1] && !['i', 'web'].includes(status[1]) ? status[1].toLowerCase() : '';
@@ -181,7 +183,8 @@
     const excluded = 'nav,footer,aside,script,style,noscript,form,button,[role="navigation"],[hidden],[aria-hidden="true"]'
       + (isX ? '' : ',' + signupWidgets) + (substack ? ',.subscription-widget-wrap,.button-wrapper' : '');
     // Nested matches, such as .entry-content inside .post-content, are one body. A hidden or empty match is a theme's leftover.
-    const marked = isX || substack ? [] : [...root.querySelectorAll(blogBody)].filter(b => visible(b) && b.innerText.trim());
+    const shown = el => { const hidden = el.closest(excluded); return !(hidden && root.contains(hidden)) && visible(el) && el.innerText.trim(); };
+    const marked = isX || substack ? [] : [...root.querySelectorAll(blogBody)].filter(shown);
     const bodies = marked.filter(b => !marked.some(outer => outer !== b && outer.contains(b)));
     const body = bodies.length === 1 ? bodies[0] : null;
     let pending = [], pendingContext = {}, skippedTitle = false;
@@ -210,15 +213,19 @@
       if (last && ['bold','italic','code','url'].every(key => last[key] === marks[key])) last.text += text;
       else pending.push({...marks, text});
     }
+    const inNotes = node => !!(node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement)?.closest(endnotes);
     function walk(node, context = {kind:'text'}, marks = {}) {
+      // The header and cover image before the body stay; everything after it but endnotes goes.
+      if (body && !inNotes(node) && (body.compareDocumentPosition(node) & (Node.DOCUMENT_POSITION_FOLLOWING | Node.DOCUMENT_POSITION_CONTAINED_BY))
+          === Node.DOCUMENT_POSITION_FOLLOWING) {
+        if (node.nodeType === Node.ELEMENT_NODE && node.querySelector(endnotes)) node.childNodes.forEach(child => walk(child, context, marks));
+        return;
+      }
       if (node.nodeType === Node.TEXT_NODE) {
         append(marks.code ? node.textContent : node.textContent.replace(/\s+/g, ' '), marks, context);
         return;
       }
       if (node.nodeType !== Node.ELEMENT_NODE || node.matches(excluded) || !visible(node)) return;
-      // The header and cover image before the body stay; everything after it but endnotes goes.
-      if (body && !node.closest(endnotes) && (body.compareDocumentPosition(node) & (Node.DOCUMENT_POSITION_FOLLOWING | Node.DOCUMENT_POSITION_CONTAINED_BY))
-          === Node.DOCUMENT_POSITION_FOLLOWING) return;
       if (xArticle && (node.matches('[data-testid="twitter-article-title"]')
           || node.getAttribute('role') === 'group' && !xBody?.contains(node))) return;
       if (isX && node !== root && !node.contains(xBody) && node.matches('article, [data-testid="tweet"], [data-testid="quoteTweet"]')) { flush(); blocks.push(quotePlaceholder(node)); return; }
@@ -274,8 +281,9 @@
       if (cover && !root.contains(cover)) blocks.push(image(cover));
     }
     walk(root); flush();
-    // A blog post often ends with the author asking you to subscribe, as a paragraph whose link says so.
-    while (!isX && blocks[blocks.length-1]?.kind === 'text' && blocks[blocks.length-1].runs?.some(r => r.url && /subscrib/i.test(r.text))) blocks.pop();
+    // A blog post often ends with the author asking you to subscribe, as a paragraph whose link says so. "Subscriber"
+    // and "unsubscribe" don't count.
+    while (!isX && blocks[blocks.length-1]?.kind === 'text' && blocks[blocks.length-1].runs?.some(r => r.url && /\bsubscrib(e|ing)\b/i.test(r.text))) blocks.pop();
     return {title, blocks};
   }
 
@@ -298,7 +306,7 @@
       // Once a page off X has loaded, a missing feed or a list of posts won't change, so capture can say so now. A
       // page with a feed but no post yet may still render one, so it waits.
       refused: !isX && !post && document.readyState === 'complete' && (!hasFeed() || severalPosts()),
-      paywall: !!post && paywalled()};
+      paywall: !!post && paywalled(post)};
   }
 
   function capture() {
@@ -314,7 +322,7 @@
     }
     if (isX && !document.querySelector(articleView)) return JSON.stringify({error:'Open a post or an X Article, then try again.'});
     const result = article();
-    if (readable(result) < 100 && !isX && paywalled())
+    if (readable(result) < 100 && !isX && paywalled(blogPost()))
       return JSON.stringify({error:'This post is for paid subscribers. Sign in with the link on the page, then tap Capture.'});
     if (readable(result) < 100)
       return JSON.stringify({error:'Not enough readable text found. Wait for the article to load or open its full reading view, then try again.'});

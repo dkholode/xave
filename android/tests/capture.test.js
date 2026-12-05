@@ -155,6 +155,14 @@ test('A blog post keeps endnotes after its body and ignores a hidden or empty bo
   assert(text.includes('An article should remain readable') && text.includes('The first endnote.'), 'Dropped the post or its endnotes');
   assert(!text.includes('Related posts'), 'Kept what follows the body');
   f.close();
+  const wrapped = fixture(`${feed}<article><h1>Wrapped notes</h1><div class="post-body"><p>${paragraph}</p></div>Bare trailing text.<div><section class="footnotes"><p>A wrapped endnote.</p></section><p>Share this post</p></div></article>`);
+  const kept = JSON.stringify(wrapped.capture().blocks);
+  assert(kept.includes('A wrapped endnote.'), 'Dropped endnotes inside a wrapper');
+  assert(!kept.includes('Bare trailing text.') && !kept.includes('Share this post'), 'Kept text after the body');
+  wrapped.close();
+  const placeholder = fixture(`${feed}<article><h1>Placeholder</h1><div aria-hidden="true"><div class="post-content">Loading</div></div><p>${paragraph}</p></article>`);
+  assert(JSON.stringify(placeholder.capture().blocks).includes('An article should remain readable'), 'Took a hidden placeholder as the post body');
+  placeholder.close();
 });
 test('A blog post drops a closing linked subscribe paragraph and signup widgets but keeps other mentions', () => {
   const f = fixture(`${feed}<article><h1>Ending</h1><p>${paragraph}</p><p>I finally unsubscribed from every list.</p><div class="kg-signup-card"><p>Join the list below.</p></div><p><a href="https://example.org/newsletter">Subscribe to my weekly newsletter</a> to get posts like this.</p></article>`);
@@ -165,6 +173,9 @@ test('A blog post drops a closing linked subscribe paragraph and signup widgets 
   const ending = fixture(`${feed}<article><h1>Revenue</h1><p>${paragraph}</p><p>Subscriber revenue doubled, according to <a href="https://example.org/report">the annual report</a>.</p></article>`);
   assert(JSON.stringify(ending.capture().blocks).includes('Subscriber revenue doubled'), 'Dropped a closing paragraph whose link is not about subscribing');
   ending.close();
+  const growth = fixture(`${feed}<article><h1>Forecast</h1><p>${paragraph}</p><p>Our forecast depends on <a href="/report">subscriber growth</a> in December.</p></article>`);
+  assert(JSON.stringify(growth.capture().blocks).includes('Our forecast depends on'), 'Dropped a closing paragraph linking to subscriber figures');
+  growth.close();
 });
 test('A paid post shows that only its free part loaded and asks for sign-in when that part is too short', () => {
   const free = fixture(`${feed}<article><h1>Free part</h1><p>${paragraph}</p><aside class="gh-post-upgrade-cta"><p>This post is for paying subscribers only.</p></aside></article>`);
@@ -175,7 +186,7 @@ test('A paid post shows that only its free part loaded and asks for sign-in when
   const locked = fixture(`${feed}<article><h1 class="post-title">Locked</h1><div class="available-content"><div class="body markup"><p>One line.</p></div></div><div class="paywall" data-testid="paywall"><h2>This post is for paid subscribers</h2></div></article>`);
   assert(/Sign in/.test(locked.capture().error || ''), 'Did not ask for sign-in: ' + JSON.stringify(locked.capture()));
   locked.close();
-  const open = fixture(`${feed}<article><h1>Open</h1><p>${paragraph}</p><div class="paywall" hidden></div></article>`);
+  const open = fixture(`${feed}<article><h1>Open</h1><p>${paragraph}</p><div class="paywall" hidden>Subscribe</div><div class="paywall"></div></article><aside><div class="post-access-cta">Members get more</div></aside>`);
   assert(open.summary().paywall === false, 'Reported a paywall on a free post');
   open.close();
 });
