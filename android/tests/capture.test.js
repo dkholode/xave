@@ -142,6 +142,49 @@ test('A blog index page listing several posts is refused', () => {
   assert(!!f.capture().error && f.summary().article === false, 'Saved a list of posts as one');
   f.close();
 });
+test('A blog post keeps what comes before its body but drops the subscribe line and related posts after it', () => {
+  const f = fixture(`${feed}<article><header><h1>Body</h1><p class="lede">A short lede.</p></header><div class="post-body"><section><p>${paragraph}</p><p>Last real paragraph.</p></section></div><hr><p>If you liked this post, consider <a href="https://example.org/newsletter">subscribing</a>.</p><p>Here's a preview of a related post.</p><blockquote><p>Another post entirely.</p></blockquote></article>`);
+  const text = JSON.stringify(f.capture().blocks);
+  assert(text.includes('A short lede.') && text.includes('Last real paragraph.'), 'Lost part of the post');
+  assert(!text.includes('subscribing') && !text.includes('Another post entirely'), 'Kept what the site adds after the post');
+  f.close();
+});
+test('A blog post drops a closing linked subscribe paragraph and signup widgets but keeps other mentions', () => {
+  const f = fixture(`${feed}<article><h1>Ending</h1><p>${paragraph}</p><p>I finally unsubscribed from every list.</p><div class="kg-signup-card"><p>Join the list below.</p></div><p><a href="https://example.org/newsletter">Subscribe to my weekly newsletter</a> to get posts like this.</p></article>`);
+  const text = JSON.stringify(f.capture().blocks);
+  assert(text.includes('I finally unsubscribed from every list.'), 'Dropped a paragraph that only mentions subscribing');
+  assert(!text.includes('weekly newsletter') && !text.includes('Join the list'), 'Kept the subscribe ending or the signup card');
+  f.close();
+});
+test('A paid post shows that only its free part loaded and asks for sign-in when that part is too short', () => {
+  const free = fixture(`${feed}<article><h1>Free part</h1><p>${paragraph}</p><aside class="gh-post-upgrade-cta"><p>This post is for paying subscribers only.</p></aside></article>`);
+  const summary = free.summary();
+  assert(summary.paywall === true && summary.article === true, 'Did not report the paywall: ' + JSON.stringify(summary));
+  assert(!JSON.stringify(free.capture().blocks).includes('paying subscribers'), 'Saved the paywall notice');
+  free.close();
+  const locked = fixture(`${feed}<article><h1 class="post-title">Locked</h1><div class="available-content"><div class="body markup"><p>One line.</p></div></div><div class="paywall" data-testid="paywall"><h2>This post is for paid subscribers</h2></div></article>`);
+  assert(/Sign in/.test(locked.capture().error || ''), 'Did not ask for sign-in: ' + JSON.stringify(locked.capture()));
+  locked.close();
+  const open = fixture(`${feed}<article><h1>Open</h1><p>${paragraph}</p></article>`);
+  assert(open.summary().paywall === false, 'Reported a paywall on a free post');
+  open.close();
+});
+test('A loaded page without a feed or with several posts reports that capture will refuse it', () => {
+  const plain = fixture(`<article><h1>No feed</h1><p>${paragraph}</p></article>`);
+  assert(plain.summary().refused === true, 'Did not report a page without a feed');
+  Object.defineProperty(plain.doc, 'readyState', {value: 'interactive'});
+  assert(plain.summary().refused === false, 'Refused a page that was still loading');
+  plain.close();
+  const index = fixture(`${feed}<article><p>${paragraph}</p></article><article><p>${paragraph}</p></article>`);
+  assert(index.summary().refused === true, 'Did not report a list of posts');
+  index.close();
+  const blog = fixture(`${feed}<article><h1>Post</h1><p>${paragraph}</p></article>`);
+  assert(blog.summary().refused === false, 'Reported a blog post as refused');
+  blog.close();
+  const x = fixture('<main><h1>Home</h1></main>', 'https://x.com/home');
+  assert(x.summary().refused === false, 'Reported an X page as refused');
+  x.close();
+});
 test('X retains exact snowflake IDs and excludes replies by other authors', () => {
   const f = fixture(post('alice', reply, 'Second post') + post('bob', '20000000000000000003', 'Unrelated reply') + post('alice', root, 'First post'), `https://x.com/alice/status/${root}`);
   const doc = f.capture();
@@ -152,11 +195,11 @@ test('X retains exact snowflake IDs and excludes replies by other authors', () =
 });
 test('Loading status reports X Articles, loaded posts, and pages that are not posts', () => {
   const thread = fixture(post('alice', root, 'First post') + post('alice', reply, 'Second post') + post('bob', '20000000000000000003', 'Reply'), `https://x.com/alice/status/${root}`);
-  assert(JSON.stringify(thread.summary()) === '{"article":false,"status":true,"posts":2,"linked":true,"articleLength":0}', 'Wrong thread status: ' + JSON.stringify(thread.summary())); thread.close();
+  assert(JSON.stringify(thread.summary()) === '{"article":false,"status":true,"posts":2,"linked":true,"articleLength":0,"refused":false,"paywall":false}', 'Wrong thread status: ' + JSON.stringify(thread.summary())); thread.close();
   const article = fixture(`<article data-testid="twitterArticleReadView"><p>${paragraph}</p></article>`, `https://x.com/alice/status/${root}`);
   assert(article.summary().article === true, 'Did not recognize an X Article'); article.close();
   const profile = fixture(post('alice', root, 'Pinned post'), 'https://x.com/alice');
-  assert(JSON.stringify(profile.summary()) === '{"article":false,"status":false,"posts":0,"linked":false,"articleLength":0}', 'Treated a profile as a post'); profile.close();
+  assert(JSON.stringify(profile.summary()) === '{"article":false,"status":false,"posts":0,"linked":false,"articleLength":0,"refused":false,"paywall":false}', 'Treated a profile as a post'); profile.close();
 });
 test('Loading status says when the linked post has loaded and how much Article text there is', () => {
   const f = fixture(post('alice', reply, 'A later post'), `https://x.com/alice/status/${root}`);

@@ -697,6 +697,7 @@ public class MainActivity extends Activity {
                 if (autoSave != null && !lookingUp) {
                     AutoSave.Step step = autoSave.next(found, SystemClock.uptimeMillis());
                     if (step == AutoSave.Step.THREAD) stopAutoSave("This is a thread. Scroll to load the posts you want, then tap Capture. Replies aren't saved.");
+                    else if (step == AutoSave.Step.PAYWALL) stopAutoSave("Only the free part of this post is showing. Sign in with the link on the page to save all of it, or tap Capture to save this part.");
                     else if (step == AutoSave.Step.SAVE) { stopAutoSave(REVIEW_TIP); capture(); }
                 }
             } catch (Exception | StackOverflowError ignored) { }

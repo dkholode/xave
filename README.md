@@ -47,17 +47,20 @@ shows the version you have.
    post saves and opens by itself.
    If the post doesn't load, or the page can't load at all, Xave tells you and
    saves nothing. Tap **↻** to load the page again.
-3. A thread waits for you, because only scrolling loads all of its posts. Sign
+3. A paid Substack or Ghost post that shows only its free part waits for you:
+   sign in with the link on the page to save all of it, or tap **Capture** to
+   save the free part.
+4. A thread waits for you, because only scrolling loads all of its posts. Sign
    in to X if it asks, expand long posts, scroll to load the posts you want,
    then tap **Capture**. Touching the page before it saves also lets you do
    this. Replies from other accounts aren't saved. If signing in with Google or
    Apple doesn't work inside Xave, sign in with your X username and password.
-4. If something is missing, press Back to return to the loaded page, scroll
+5. If something is missing, press Back to return to the loaded page, scroll
    further, and capture again. The new capture replaces the old one, after
    asking if it has fewer posts or images. A different post you tapped through
    to is saved separately. **‹** returns to the library, and a save that is
    still downloading images finishes in the background.
-5. In the reader, the **⋮** menu has text size, find, theme, share link,
+6. In the reader, the **⋮** menu has text size, find, theme, share link,
    export, open original, and delete, plus retry missing images when a save
    is missing some. Your reading position is saved. Text starts at your system
    font size. Tap an image to open it full screen, where you can pinch to zoom.
@@ -65,10 +68,10 @@ shows the version you have.
    through the matches; tap the match count to stop.
    **Export** saves a self-contained HTML file or opens Android's
    Print / Save as PDF dialog, if a print service is installed.
-6. **⋮ > Search** in the library finds saved items by their first line or
+7. **⋮ > Search** in the library finds saved items by their first line or
    author, and Back closes it. To delete items, long-press one or use
    **⋮ > Delete**.
-7. To always look over the page and tap **Capture** yourself, choose
+8. To always look over the page and tap **Capture** yourself, choose
    **⋮ > Auto-save** in the library, then **Review the page, then tap Capture**.
 
 **Theme**, in the **⋮** menu, follows your system's dark mode by default. Choose
@@ -82,9 +85,9 @@ shows the version you have.
   layouts may capture incompletely.
 - A blog post's page must hold one post: one Substack post body, or on other
   blogs exactly one `<article>`, so a blog's home page that lists several
-  posts isn't saved. Text the site adds at the end of every post, such as a subscribe
-  line or related posts, may be saved with it. A paid Substack post saves only
-  what the page shows you, so sign in first.
+  posts isn't saved. Xave leaves out subscribe boxes and a closing subscribe
+  link, and, when the site marks its post body, whatever follows it, such as
+  related posts. Other text a site adds after every post may be saved with it.
 - Loaded images are saved within size and time limits. Missing images are
   marked, and the save message counts them. **⋮ > Retry missing images** in
   the reader downloads them again without reloading the page. GIFs are saved

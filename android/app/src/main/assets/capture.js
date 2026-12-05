@@ -26,6 +26,12 @@
     if (bodies.length) return bodies.length === 1 ? bodies[0] : null;
     return articles.length === 1 ? articles[0] : null;
   }
+  // Blogs mark their post body with these classes. What follows the body in the post, such as a subscribe line,
+  // related posts, or comments, is the site's, not the post's.
+  const blogBody = '[itemprop="articleBody"], .e-content, .entry-content, .post-content, .post-body, .article-content, .gh-content';
+  // Substack and Ghost show these in place of the rest of a paid or members-only post.
+  const paywall = '.paywall, [data-testid="paywall"], .gh-post-upgrade-cta, .post-access-cta';
+  const signupWidgets = paywall + ', .kg-signup-card, .wp-block-jetpack-subscriptions, #mc_embed_signup';
   const status = isX && location.pathname.match(/^\/(?:([^/]+)|i\/web)\/status(?:es)?\/(\d+)/);
   const posts = new Map();
   let author = status && status[1] && !['i', 'web'].includes(status[1]) ? status[1].toLowerCase() : '';
@@ -168,7 +174,10 @@
     const base = document.querySelector('base[href]') ? document.baseURI : here;
     const blocks = [];
     const excluded = 'nav,footer,aside,script,style,noscript,form,button,[role="navigation"],[hidden],[aria-hidden="true"]'
-      + (substack ? ',.subscription-widget-wrap,.button-wrapper' : '');
+      + (isX ? '' : ',' + signupWidgets) + (substack ? ',.subscription-widget-wrap,.button-wrapper' : '');
+    // Nested matches, such as .entry-content inside .post-content, are one body.
+    const bodies = isX || substack ? [] : [...root.querySelectorAll(blogBody)].filter(b => !b.parentElement.closest(blogBody));
+    const body = bodies.length === 1 ? bodies[0] : null;
     let pending = [], pendingContext = {}, skippedTitle = false;
     let lastListBlock = null, lastListContext = null;
     function flush() {
@@ -201,6 +210,9 @@
         return;
       }
       if (node.nodeType !== Node.ELEMENT_NODE || node.matches(excluded) || !visible(node)) return;
+      // The header and cover image before the body stay; everything after it goes.
+      if (body && (body.compareDocumentPosition(node) & (Node.DOCUMENT_POSITION_FOLLOWING | Node.DOCUMENT_POSITION_CONTAINED_BY))
+          === Node.DOCUMENT_POSITION_FOLLOWING) return;
       if (xArticle && (node.matches('[data-testid="twitter-article-title"]')
           || node.getAttribute('role') === 'group' && !xBody?.contains(node))) return;
       if (isX && node !== root && !node.contains(xBody) && node.matches('article, [data-testid="tweet"], [data-testid="quoteTweet"]')) { flush(); blocks.push(quotePlaceholder(node)); return; }
@@ -256,6 +268,8 @@
       if (cover && !root.contains(cover)) blocks.push(image(cover));
     }
     walk(root); flush();
+    // A blog post often ends with the author asking you to subscribe, as a linked paragraph.
+    while (!isX && blocks.length && blocks[blocks.length-1].runs?.some(r => r.url) && /subscrib/i.test(blocks[blocks.length-1].text)) blocks.pop();
     return {title, blocks};
   }
 
@@ -271,9 +285,13 @@
     scan();
     const view = isX && document.querySelector(articleView);
     // A blog post counts once it holds the text capture() needs, so auto-save waits for text that loads after the page.
-    const blogText = !isX && blogPost() ? readable(article()) : 0;
+    const post = !isX && blogPost();
+    const blogText = post ? readable(article()) : 0;
     return {article: !!view || blogText >= 100, status: !!status, posts: posts.size, linked: !!status && posts.has(status[2]),
-      articleLength: view ? view.innerText.length : blogText};
+      articleLength: view ? view.innerText.length : blogText,
+      // Once a page off X has loaded, a missing feed or a list of posts won't change, so capture can say so now.
+      refused: !isX && !post && document.readyState === 'complete',
+      paywall: !!post && !!document.querySelector(paywall)};
   }
 
   function capture() {
@@ -289,6 +307,8 @@
     }
     if (isX && !document.querySelector(articleView)) return JSON.stringify({error:'Open a post or an X Article, then try again.'});
     const result = article();
+    if (readable(result) < 100 && !isX && document.querySelector(paywall))
+      return JSON.stringify({error:'This post is for paid subscribers. Sign in with the link on the page, then tap Capture.'});
     if (readable(result) < 100)
       return JSON.stringify({error:'Not enough readable text found. Wait for the article to load or open its full reading view, then try again.'});
     // A blog keeps no state between polls, so its source is the page as it is now, including a route in its fragment.
