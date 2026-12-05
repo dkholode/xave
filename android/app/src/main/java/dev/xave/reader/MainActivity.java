@@ -240,9 +240,12 @@ public class MainActivity extends Activity {
         if (themeStale && !onX(nextMode)) { themeStale = false; recreate(); }
     }
 
-    /** The screens that show a loaded X page: capturing a link, listing your bookmarks, and importing them. */
+    /**
+     * The screens a theme change waits to leave, because recreating would drop what they hold: a loaded X page while you
+     * capture a link, list your bookmarks, or import them, and the list of bookmarks that didn't import.
+     */
     private static boolean onX(String mode) {
-        return "online".equals(mode) || "bookmarks".equals(mode) || "import".equals(mode);
+        return "online".equals(mode) || "bookmarks".equals(mode) || "import".equals(mode) || "imported".equals(mode);
     }
 
     private TextView label(String text, int size) {
@@ -705,7 +708,7 @@ public class MainActivity extends Activity {
     /** Shows how much of the page the collector has found, so you know when to stop scrolling. */
     private void pollStatus() {
         ui.removeCallbacks(poll);
-        if ("bookmarks".equals(mode) && browser != null) { pollBookmarks(); return; }
+        if ("bookmarks".equals(mode) && browser != null) { if (choices.getVisibility() != View.VISIBLE) pollBookmarks(); return; }
         if ("import".equals(mode) && browser != null) { pollImport(); return; }
         if (!"online".equals(mode) || browser == null) return;
         WebView page = browser;
