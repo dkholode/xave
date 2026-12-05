@@ -859,9 +859,10 @@ public class MainActivity extends Activity {
     /**
      * A new folder for one save's downloads, which move into the save only once it accepts them. Not the cache folder,
      * which Android may empty mid-download. Each save gets its own, because a download cancelled at the time limit can
-     * still finish writing after its save has ended.
+     * still finish writing after its save has ended. The folder keeps the name 0.5 gave it for retries, so clearing it
+     * also removes what a retry stopped by Android left there.
      */
-    private File staging() { return new File(new File(getFilesDir(), "downloads"), UUID.randomUUID().toString()); }
+    private File staging() { return new File(new File(getFilesDir(), "retry"), UUID.randomUUID().toString()); }
 
     /** Moves the named files from staging into images. Only what the downloads returned: one cancelled at the time limit can still leave a file in staging. */
     private static void moveIn(List<String> written, File staging, File images) throws IOException {

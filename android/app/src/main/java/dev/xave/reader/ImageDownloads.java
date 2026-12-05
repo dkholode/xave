@@ -32,7 +32,7 @@ import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Downloads a capture's images, and the clips of its GIFs, into its images folder so it reads offline. */
+/** Downloads a capture's images, and the clips of its GIFs, into a folder its save moves them in from, so it reads offline. */
 final class ImageDownloads {
     private static final int MAX_IMAGES = 40;
     // Nearly every image is far smaller. A larger one waits for a second round, so it can't take room the others need.
