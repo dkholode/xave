@@ -100,8 +100,8 @@ final class ReaderDocument {
         if (thread.matches()) {
             return new JSONObject().put("title", firstPost(document)).put("detail", thread.group()).put("source", document.optString("source"));
         }
-        String handle = handle(document.optString("source"));
-        return new JSONObject().put("title", document.optString("title")).put("detail", handle.isEmpty() ? "Article" : "@" + handle + " · Article").put("source", document.optString("source"));
+        String author = author(document.optString("source"));
+        return new JSONObject().put("title", document.optString("title")).put("detail", author.isEmpty() ? "Article" : author + " · Article").put("source", document.optString("source"));
     }
 
     /** The confirmation shown once a capture is saved, such as "Saved 6 posts by @demo_dev", plus a count of images whose download failed. */
@@ -111,8 +111,8 @@ final class ReaderDocument {
         if (thread.matches()) {
             message = "Saved " + thread.group(2) + (thread.group(2).equals("1") ? " post" : " posts") + " by @" + thread.group(1);
         } else {
-            String handle = handle(document.optString("source"));
-            message = handle.isEmpty() ? "Saved X Article" : "Saved X Article by @" + handle;
+            String source = document.optString("source"), handle = handle(source), site = site(source);
+            message = !site.isEmpty() ? "Saved article from " + site : handle.isEmpty() ? "Saved X Article" : "Saved X Article by @" + handle;
         }
         int missing = imagesNotSaved(document);
         return missing == 0 ? message : message + " · " + missing + (missing == 1 ? " image" : " images") + " not saved";
@@ -173,6 +173,22 @@ final class ReaderDocument {
         return "";
     }
 
+    /** A non-X link's host without www, or empty for X and links that don't parse. */
+    private static String site(String source) {
+        try {
+            String host = new URI(source).getHost();
+            return host == null || xHost(host) ? "" : host.toLowerCase(Locale.ROOT).replaceFirst("^www\\.", "");
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    /** Who a saved Article is by: @handle on X, the site elsewhere, or empty. */
+    private static String author(String source) {
+        String handle = handle(source);
+        return handle.isEmpty() ? site(source) : "@" + handle;
+    }
+
     /** X gives ISO times on signed-in pages and display text on anonymous ones; only the former needs formatting. */
     private static String postDate(String text) {
         try {
@@ -214,27 +230,25 @@ final class ReaderDocument {
         }
     }
 
-    /** Whether the capture screen may open a link: https to X, or an X short link that redirects there. */
+    /** Whether the capture screen may open a link: any https page. Whether it saves is up to capture.js once it loads. */
     static boolean capturable(String url) {
         if (!webUrl(url)) return false;
         try {
-            URI uri = new URI(url);
-            return "https".equalsIgnoreCase(uri.getScheme()) && (xHost(uri.getHost()) || "t.co".equalsIgnoreCase(uri.getHost()));
+            return "https".equalsIgnoreCase(new URI(url).getScheme());
         } catch (Exception ignored) {
             return false;
         }
     }
 
-    /** A page off X could otherwise claim any post, so a capture counts only from the X post its source names. */
+    /** A page could otherwise claim another post or page, so a capture counts only from the page its source names. */
     static boolean capturedFrom(String page, String source) {
         String key = postKey(page);
         if (key == null || !key.equals(postKey(source))) return false;
-        URI uri = URI.create(page);
-        return "https".equalsIgnoreCase(uri.getScheme()) && xHost(uri.getHost());
+        return "https".equalsIgnoreCase(URI.create(page).getScheme());
     }
 
     /**
-     * The link to open from shared text: its first X link, else its first t.co link, else its first web link, else null.
+     * The link to open from shared text: its first X link, else its first https link, else its first web link, else null.
      * A post shared with its text can carry a t.co link of its own before the post's link.
      */
     static String sharedLink(String text) {
@@ -344,7 +358,7 @@ final class ReaderDocument {
         boolean isThread = thread.matches();
         StringBuilder html = new StringBuilder("<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; img-src data: 'self'; media-src data: 'self'; style-src 'unsafe-inline'\"><title>" + escape(title) + "</title><style>" + STYLE + (export ? "" : ".print-info{display:none}@media print{.print-info{display:block}}") + (dark ? "@media screen{body{color:#eee;background:#000}a{color:#eee}hr{border-top-color:#eee}}" : "") + "</style></head><body>");
         String source = document.optString("source");
-        String open = webUrl(source) ? "<a href=\"" + escape(source) + "\">Open on X</a>" : "";
+        String open = webUrl(source) ? "<a href=\"" + escape(source) + "\">Open original</a>" : "";
         String byline;
         if (isThread) {
             html.append("<h1>@").append(thread.group(1)).append("</h1>");
@@ -352,8 +366,8 @@ final class ReaderDocument {
             if (!open.isEmpty()) byline += " · " + open;
         } else {
             html.append("<h1>").append(escape(title)).append("</h1>");
-            String handle = handle(source);
-            byline = handle.isEmpty() ? open : "@" + handle + (open.isEmpty() ? "" : " · " + open);
+            String author = author(source);
+            byline = author.isEmpty() ? open : author + (open.isEmpty() ? "" : " · " + open);
         }
         if (!byline.isEmpty()) html.append("<p class='byline'>").append(byline).append("</p>");
 

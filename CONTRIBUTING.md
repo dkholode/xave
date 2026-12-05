@@ -5,8 +5,8 @@ all welcome.
 
 ## Reporting a capture problem
 
-Most issues are X posts, threads, or Articles that capture badly. Please
-include:
+Most issues are X posts, threads, Articles, Substack posts, or blog posts that
+capture badly. Please include:
 
 - The post URL, if it is public
 - What was missing or wrong in the capture

@@ -132,6 +132,8 @@ public final class ReaderDocumentTest {
         assertEquals("Saved X Article by @bob", ReaderDocument.savedMessage(
             new JSONObject().put("title", "Why e-ink finally works").put("source", "https://x.com/bob/status/9")));
         assertEquals("Saved X Article", ReaderDocument.savedMessage(article()));
+        assertEquals("Saved article from seangoedecke.com", ReaderDocument.savedMessage(
+            new JSONObject().put("title", "AI mathematics").put("source", "https://www.seangoedecke.com/ai-mathematics/")));
     }
 
     @Test public void saveConfirmationCountsImagesThatDidNotDownload() throws Exception {
@@ -163,6 +165,8 @@ public final class ReaderDocumentTest {
         JSONObject articleRow = ReaderDocument.summary(new JSONObject().put("title", "Why e-ink finally works").put("source", "https://x.com/bob/status/9"));
         assertEquals("Why e-ink finally works", articleRow.getString("title"));
         assertEquals("@bob · Article", articleRow.getString("detail"));
+        JSONObject blogRow = ReaderDocument.summary(new JSONObject().put("title", "Productive friction").put("source", "https://writer.substack.com/p/productive-friction"));
+        assertEquals("writer.substack.com · Article", blogRow.getString("detail"));
     }
 
     @Test public void libraryRowsKeepTheSourceLink() throws Exception {
@@ -226,22 +230,22 @@ public final class ReaderDocumentTest {
         assertNull(ReaderDocument.sharedLink("no link here"));
     }
 
-    @Test public void onlySecureXAndShortLinksOpenForCapture() {
+    @Test public void onlySecureLinksOpenForCapture() {
         assertTrue(ReaderDocument.capturable("https://x.com/alice/status/1"));
-        assertTrue(ReaderDocument.capturable("https://mobile.twitter.com/a/status/1"));
-        assertTrue(ReaderDocument.capturable("https://t.co/AbC123"));
+        assertTrue(ReaderDocument.capturable("https://writer.substack.com/p/a-post"));
         assertFalse(ReaderDocument.capturable("http://x.com/alice/status/1"));
-        assertFalse(ReaderDocument.capturable("https://example.org/"));
-        assertFalse(ReaderDocument.capturable("https://t.co.evil.example/x"));
+        assertFalse(ReaderDocument.capturable("http://example.org/a-post"));
     }
 
-    @Test public void capturesAreAcceptedOnlyFromTheXPostTheyName() {
+    @Test public void capturesAreAcceptedOnlyFromThePageTheyName() {
         assertTrue(ReaderDocument.capturedFrom("https://x.com/alice/status/1?s=20", "https://x.com/alice/status/1"));
         assertTrue(ReaderDocument.capturedFrom("https://mobile.twitter.com/alice/status/1", "https://x.com/alice/status/1"));
         assertFalse("A page off X claimed a post", ReaderDocument.capturedFrom("https://evil.example/alice/status/1", "https://x.com/alice/status/1"));
         assertFalse(ReaderDocument.capturedFrom("https://x.com/alice/status/1", "https://x.com/alice/status/2"));
         assertFalse(ReaderDocument.capturedFrom("http://x.com/alice/status/1", "https://x.com/alice/status/1"));
         assertFalse(ReaderDocument.capturedFrom(null, "https://x.com/alice/status/1"));
+        assertTrue(ReaderDocument.capturedFrom("https://example.org/a-post", "https://example.org/a-post/"));
+        assertFalse(ReaderDocument.capturedFrom("https://example.org/a-post", "https://example.org/other-post"));
     }
 
     @Test public void storedImagesRenderByNameAndUnsafeNamesFallBackToPlaceholders() throws Exception {

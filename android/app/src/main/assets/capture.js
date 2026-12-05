@@ -13,6 +13,13 @@
   const source = location.href;
   const key = pageKey(source);
   const isX = /(^|\.)(x|twitter)\.com$/i.test(location.hostname);
+  // Off X, only blog posts save: the page must declare an RSS or Atom feed. Substack marks its post body;
+  // other blogs wrap a post page in one <article>, while their index pages list several.
+  function blogPost() {
+    if (isX || !document.querySelector('link[rel~="alternate"][type="application/rss+xml"], link[rel~="alternate"][type="application/atom+xml"]')) return null;
+    const articles = document.querySelectorAll('article');
+    return document.querySelector('.available-content .body.markup') || (articles.length === 1 ? articles[0] : null);
+  }
   const status = location.pathname.match(/^\/(?:([^/]+)|i\/web)\/status(?:es)?\/(\d+)/);
   const posts = new Map();
   let author = status && status[1] && !['i', 'web'].includes(status[1]) ? status[1].toLowerCase() : '';
@@ -143,11 +150,12 @@
     const xArticle = document.querySelector('[data-testid="twitterArticleReadView"]');
     // Anonymous status pages render the Article inline, marked by data-article-part instead of test IDs.
     const xBody = document.querySelector('[data-testid="twitterArticleRichTextView"], [data-article-part="body"]');
-    const root = xArticle || xBody;
-    const title = clean(document.querySelector('[data-testid="twitter-article-title"], [data-article-part="title"]')?.innerText
+    const root = xArticle || xBody || blogPost();
+    // Substack's title sits above its post body, outside root.
+    const title = clean(document.querySelector('[data-testid="twitter-article-title"], [data-article-part="title"], h1.post-title')?.innerText
       || root.querySelector('h1')?.innerText || document.title);
     const blocks = [];
-    const excluded = 'nav,footer,aside,script,style,noscript,form,button,[role="navigation"],[hidden],[aria-hidden="true"]';
+    const excluded = 'nav,footer,aside,script,style,noscript,form,button,[role="navigation"],[hidden],[aria-hidden="true"],.subscription-widget-wrap,.button-wrapper';
     let pending = [], pendingContext = {}, skippedTitle = false;
     let lastListBlock = null, lastListContext = null;
     function flush() {
@@ -244,14 +252,14 @@
   function summary() {
     if (pageKey(location.href) !== key) return {article: false, status: false, posts: 0, linked: false, articleLength: 0};
     scan();
-    const view = isX && document.querySelector(articleView);
+    const view = isX ? document.querySelector(articleView) : blogPost();
     return {article: !!view, status: !!status, posts: posts.size, linked: !!status && posts.has(status[2]),
       articleLength: view ? view.innerText.length : 0};
   }
 
   function capture() {
     if (pageKey(location.href) !== key) return JSON.stringify({error:'The page changed. Reload the page before capturing this link.'});
-    if (!isX) return JSON.stringify({error:'Xave saves X posts and Articles only. Open an x.com link to capture it.'});
+    if (!isX && !blogPost()) return JSON.stringify({error:'Xave saves X posts, Substack posts, and blog posts from sites with an RSS feed. Open one of those to capture it.'});
     scan();
     if (status && !document.querySelector(articleView)) {
       if (!posts.has(status[2])) return JSON.stringify({error: 'The linked post is not loaded. Sign in if needed, open the post, then try again.'});
@@ -260,7 +268,7 @@
       return JSON.stringify({title: '@' + author + ' · ' + ordered.length + (ordered.length === 1 ? ' post' : ' posts'),
         source, blocks: ordered.flatMap((p,i) => i ? [{kind:'divider'}, ...p.blocks] : p.blocks)});
     }
-    if (!document.querySelector(articleView)) return JSON.stringify({error:'Open a post or an X Article, then try again.'});
+    if (isX && !document.querySelector(articleView)) return JSON.stringify({error:'Open a post or an X Article, then try again.'});
     const result = article();
     if (result.blocks.filter(b => b.kind !== 'image').map(b => b.text || '').join('').length < 100)
       return JSON.stringify({error:'Not enough readable text found. Wait for the article to load or open its full reading view, then try again.'});

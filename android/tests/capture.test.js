@@ -46,11 +46,36 @@ test('X Articles use their article title and content instead of Conversation or 
   assert(!text.includes('Conversation') && !text.includes('Outer page clutter') && !text.includes('825K views'), 'Captured page controls');
   f.close();
 });
-test('Login pages and pages outside X produce an explicit capture error', () => {
+test('Login pages and pages outside X without a feed produce an explicit capture error', () => {
   const login = fixture('<main><h1>Sign in</h1><p>Please sign in first.</p></main>', 'https://x.com/i/flow/login');
   assert(!!login.capture().error, 'Login page was treated as an article'); login.close();
   const blog = fixture(`<article><h1>A blog post</h1><p>${paragraph}</p></article>`);
   assert(!!blog.capture().error, 'Captured a page outside X'); blog.close();
+});
+const feed = '<link rel="alternate" type="application/rss+xml" href="/rss.xml">';
+test('A blog post on a site with a feed saves its article without the footer or a repeated title', () => {
+  const f = fixture(`${feed}<main><article><header><h1>Brute force</h1></header><div class="post-body"><p>${paragraph}</p><h2>Evidence</h2><p>Closing paragraph.</p></div><footer><a href="/about">subscribe</a></footer></article></main>`);
+  assert(f.summary().article === true && f.summary().articleLength > 0, 'Did not report the blog post as loaded');
+  const doc = f.capture();
+  assert(doc.title === 'Brute force', 'Wrong title: ' + doc.title);
+  const text = JSON.stringify(doc.blocks);
+  assert(text.includes('Closing paragraph.') && text.includes('Evidence'), 'Lost post content');
+  assert(!text.includes('subscribe') && !text.includes('"Brute force"'), 'Captured the footer or repeated the title');
+  f.close();
+});
+test('A Substack post saves its body and title without subscribe widgets', () => {
+  const f = fixture(`${feed}<article><div class="post-header"><h1 class="post-title">Productive friction</h1></div><div class="available-content"><div class="body markup"><p>${paragraph}</p><div class="subscription-widget-wrap"><p>Thanks for reading! Subscribe for free.</p></div><p class="button-wrapper"><a class="button" href="https://example.org/subscribe">Subscribe now</a></p><p>Last paragraph.</p></div></div></article>`, 'https://writer.substack.com/p/productive-friction');
+  const doc = f.capture();
+  assert(doc.title === 'Productive friction', 'Wrong title: ' + doc.title);
+  const text = JSON.stringify(doc.blocks);
+  assert(text.includes('Last paragraph.'), 'Lost the post ending');
+  assert(!/Subscribe/.test(text), 'Captured a subscribe widget');
+  f.close();
+});
+test('A blog index page listing several posts is refused', () => {
+  const f = fixture(`${feed}<article><h2>First</h2><p>${paragraph}</p></article><article><h2>Second</h2><p>${paragraph}</p></article>`);
+  assert(!!f.capture().error && f.summary().article === false, 'Saved a list of posts as one');
+  f.close();
 });
 test('X retains exact snowflake IDs and excludes replies by other authors', () => {
   const f = fixture(post('alice', reply, 'Second post') + post('bob', '20000000000000000003', 'Unrelated reply') + post('alice', root, 'First post'), `https://x.com/alice/status/${root}`);
