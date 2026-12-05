@@ -28,6 +28,23 @@ public final class AutoSaveTest {
         assertEquals(AutoSave.Step.THREAD, auto.next(post(3, true), 2000));
     }
 
+    @Test public void anImportScrollsAThreadUntilNoMorePostsLoadThenSavesIt() throws Exception {
+        AutoSave auto = new AutoSave(0, true);
+        assertEquals(AutoSave.Step.WAIT, auto.next(post(1, true), 1000));
+        assertEquals(AutoSave.Step.SCROLL, auto.next(post(3, true), 2000));
+        assertEquals(AutoSave.Step.SCROLL, auto.next(post(5, true), 3000));
+        assertEquals(AutoSave.Step.SCROLL, auto.next(post(5, true), 4000));
+        assertEquals(AutoSave.Step.SCROLL, auto.next(post(5, true), 5000));
+        assertEquals(AutoSave.Step.SAVE, auto.next(post(5, true), 6000));
+    }
+
+    @Test public void anImportSavesAThreadThatKeepsLoadingAtItsLongerDeadline() throws Exception {
+        AutoSave auto = new AutoSave(0, true);
+        for (int second = 1; second < 60; second++)
+            assertEquals(AutoSave.Step.SCROLL, auto.next(post(second + 1, true), second * 1000));
+        assertEquals(AutoSave.Step.SAVE, auto.next(post(61, true), 60000));
+    }
+
     @Test public void anArticleSavesOnlyAfterItsTextStopsGrowing() throws Exception {
         AutoSave auto = new AutoSave(0);
         assertEquals(AutoSave.Step.WAIT, auto.next(article(400), 1000));

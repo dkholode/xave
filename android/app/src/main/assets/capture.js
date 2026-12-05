@@ -77,10 +77,14 @@
   function identify(card) {
     const own = selector => [...card.querySelectorAll(selector)].filter(el =>
       el.closest('article') === card && !el.closest('[data-testid="quoteTweet"]'));
-    if (card.querySelector('[data-testid="placementTracking"]') || /\b(Ad|Promoted)\b/.test(card.querySelector('[data-testid="socialContext"]')?.innerText || '')) return null;
-    const time = own('time')[0];
+    // X's video player is marked for placement tracking too, so only a marker without a video means an ad.
+    if ([...card.querySelectorAll('[data-testid="placementTracking"]')].some(el => !el.querySelector('video, [data-testid="videoPlayer"]'))
+      || /\b(Ad|Promoted)\b/.test(card.querySelector('[data-testid="socialContext"]')?.innerText || '')) return null;
+    // A quoted post can show its own unlinked time first, so the post's time is the first one inside a status link.
+    const linked = own('time').find(el => /\/status\/\d+/.test(el.closest('a')?.getAttribute('href') || ''));
+    const time = linked || own('time')[0];
     // Anonymous X pages use semantic articles and timestamp links, without test IDs.
-    const timestamp = time?.closest('a') || own('a[href*="ct=engagement_view_post"]')[0];
+    const timestamp = linked?.closest('a') || own('a[href*="ct=engagement_view_post"]')[0];
     const link = timestamp ? new URL(timestamp.getAttribute('href'), source).href : '';
     const match = link.match(/\/([^/]+)\/status\/(\d+)/);
     return match ? {card, own, time, timestamp, match} : null;
@@ -95,7 +99,26 @@
     return placeholder;
   }
 
+  // Your bookmarks page lists posts by many authors. Each is kept once, in page order, as X scrolls it away.
+  const listing = isX && /^\/i\/(?:bookmarks(?:\/\d+)?|history)\/?$/.test(location.pathname);
+  const bookmarks = new Map();
+  function scanBookmarks() {
+    // A quoted post can render as an article of its own inside the post that quotes it.
+    [...document.querySelectorAll('article')].filter(card => !card.parentElement?.closest('article')).map(identify).filter(Boolean)
+      .forEach(({own, match}) => {
+        // An X Article's card shows its cover, then its title as the first text outside the author's name.
+        const article = !!own('[data-testid="article-cover-image"]').length;
+        const title = article ? clean(own('[dir="auto"]').find(el => !el.closest('[data-testid="User-Name"], [data-testid="tweetText"]')
+          && clean(el.innerText))?.innerText) : '';
+        const text = title || clean(own('[data-testid="tweetText"], [dir="auto"].whitespace-pre-wrap')[0]?.innerText);
+        const kept = bookmarks.get(match[2]);
+        if (!kept || text.length > kept.text.length)
+          bookmarks.set(match[2], {url: 'https://x.com/' + match[1] + '/status/' + match[2], author: match[1], text, article});
+      });
+  }
+
   function scan() {
+    if (listing && pageKey(location.href) === key) { scanBookmarks(); return; }
     if (!isX || !status || pageKey(location.href) !== key) return;
     const found = [...document.querySelectorAll('article')].map(identify).filter(Boolean);
     // Right after navigating to another post, X still shows the previous one, so wait until this post is on the page.
@@ -269,5 +292,6 @@
   scan();
   const timer = setInterval(scan, 800);
   window.addEventListener('pagehide', () => clearInterval(timer), {once:true});
-  window.__xaveCollector = {capture, summary, source, key, stop: () => clearInterval(timer)};
+  const listed = () => { scan(); return JSON.stringify([...bookmarks.values()]); };
+  window.__xaveCollector = {capture, summary, bookmarks: listed, source, key, stop: () => clearInterval(timer)};
 })();

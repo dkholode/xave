@@ -60,6 +60,7 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -130,6 +131,18 @@ public class MainActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Runnable poll = this::pollStatus;
     private final Set<File> selected = new HashSet<>();
+    // Bookmarks by link in X's order, newest first, kept as X scrolls them off its page.
+    private final Map<String, JSONObject> listed = new LinkedHashMap<>();
+    private final Set<String> chosen = new HashSet<>();
+    private ScrollView choices;
+    private TextView choose;
+    // Oldest bookmark first, so the newest-first library ends up in X's order.
+    private List<JSONObject> importing;
+    private int importAt, imported;
+    private final List<JSONObject> importFailed = new ArrayList<>();
+    private AutoSave importStep;
+    // Counts bookmark loads, so a late callback from the previous bookmark's page can't act on the next one.
+    private int importLoads;
 
     @Override public void onCreate(Bundle state) {
         String theme = getPreferences(0).getString("theme", "system");
@@ -168,7 +181,7 @@ public class MainActivity extends Activity {
         boolean night = (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         if (night == dark) return;
         // Recreating would reload the loaded page and drop its scrolled-in posts, so a capture keeps its theme.
-        if ("online".equals(mode)) themeStale = true; else recreate();
+        if (onX(mode)) themeStale = true; else recreate();
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
@@ -222,7 +235,13 @@ public class MainActivity extends Activity {
         });
         screen.setBackgroundColor(bg());
         setContentView(screen);
-        if (themeStale && !"online".equals(nextMode)) { themeStale = false; recreate(); }
+        getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (themeStale && !onX(nextMode)) { themeStale = false; recreate(); }
+    }
+
+    /** The screens that show a loaded X page: capturing a link, listing your bookmarks, and importing them. */
+    private static boolean onX(String mode) {
+        return "online".equals(mode) || "bookmarks".equals(mode) || "import".equals(mode);
     }
 
     private TextView label(String text, int size) {
@@ -310,15 +329,16 @@ public class MainActivity extends Activity {
         TextView name = label("Xave", 28); name.setTypeface(Typeface.DEFAULT_BOLD); name.setPadding(0, 0, 0, 0);
         top.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
         search = new EditText(this);
-        top.addView(icon("⋮", "More options", v -> popup(v, new String[]{"Search", "Delete", "Auto-save", "Theme",
+        top.addView(icon("⋮", "More options", v -> popup(v, new String[]{"Search", "Delete", "Import X bookmarks", "Auto-save", "Theme",
                 "Back up library", "Restore a backup", "Sign out of X", "About"}, which -> {
             if (which == 0) { search.setVisibility(View.VISIBLE); search.requestFocus(); }
             else if (which == 1) showSelection(null);
-            else if (which == 2) chooseSaving();
-            else if (which == 3) chooseTheme();
-            else if (which == 4) backUp();
-            else if (which == 5) restore();
-            else if (which == 6) signOut();
+            else if (which == 2) showBookmarks();
+            else if (which == 3) chooseSaving();
+            else if (which == 4) chooseTheme();
+            else if (which == 5) backUp();
+            else if (which == 6) restore();
+            else if (which == 7) signOut();
             else about();
         })));
         LinearLayout field = bar();
@@ -565,20 +585,29 @@ public class MainActivity extends Activity {
     private File findSaved(String key) {
         for (File file : newestFirst(library())) {
             try {
-                File meta = new File(file + ".meta");
-                JSONObject summary = meta.isFile() ? new JSONObject(new String(Files.readAllBytes(meta.toPath()), StandardCharsets.UTF_8)) : null;
-                String source;
-                if (summary != null && summary.has("source")) source = summary.getString("source");
-                else {
-                    // Summaries written before they kept the source are rebuilt once from the saved article.
-                    JSONObject doc = readSavedDocument(file);
-                    source = doc.optString("source");
-                    try { writeSummary(file, doc); } catch (Exception ignored) { }
-                }
-                if (key.equals(ReaderDocument.postKey(source))) return file;
+                if (key.equals(ReaderDocument.postKey(savedSource(file)))) return file;
             } catch (Exception ignored) { }
         }
         return null;
+    }
+
+    /** The post key of every saved item, so a list of links can show which are already in the library. */
+    private Set<String> savedKeys() {
+        Set<String> keys = new HashSet<>();
+        for (File file : newestFirst(library())) {
+            try { keys.add(ReaderDocument.postKey(savedSource(file))); } catch (Exception ignored) { }
+        }
+        return keys;
+    }
+
+    private String savedSource(File file) throws Exception {
+        File meta = new File(file + ".meta");
+        JSONObject summary = meta.isFile() ? new JSONObject(new String(Files.readAllBytes(meta.toPath()), StandardCharsets.UTF_8)) : null;
+        if (summary != null && summary.has("source")) return summary.getString("source");
+        // Summaries written before they kept the source are rebuilt once from the saved article.
+        JSONObject doc = readSavedDocument(file);
+        try { writeSummary(file, doc); } catch (Exception ignored) { }
+        return doc.optString("source");
     }
 
     private void openOnline(String input) { openOnline(input, false); }
@@ -609,13 +638,7 @@ public class MainActivity extends Activity {
         browser = resumed == null ? new WebView(this) : resumed;
         syncTimers();
         pageFailed = false;
-        browser.setBackgroundColor(bg());
-        WebSettings s = browser.getSettings();
-        s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true);
-        s.setAllowFileAccess(false); s.setAllowContentAccess(false);
-        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        CookieManager.getInstance().setAcceptCookie(true);
-        CookieManager.getInstance().setAcceptThirdPartyCookies(browser, false);
+        configureOnline(browser);
         browser.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 String link = request.getUrl().toString();
@@ -681,6 +704,8 @@ public class MainActivity extends Activity {
     /** Shows how much of the page the collector has found, so you know when to stop scrolling. */
     private void pollStatus() {
         ui.removeCallbacks(poll);
+        if ("bookmarks".equals(mode) && browser != null) { pollBookmarks(); return; }
+        if ("import".equals(mode) && browser != null) { pollImport(); return; }
         if (!"online".equals(mode) || browser == null) return;
         WebView page = browser;
         // Injected on every poll so the count follows you to another post; on the same post the collector keeps its posts.
@@ -717,51 +742,58 @@ public class MainActivity extends Activity {
         status.setText("Capturing loaded content…");
         // evaluateJavascript returns data only; websites cannot call native app methods.
         browser.evaluateJavascript(collector + "\nwindow.__xaveCollector.capture();", encoded -> {
-            boolean here = token == generation;
-            if (!ReaderDocument.capturedFrom(page, page)) {
-                if (here) { busy = false; error("Xave saves X posts and Articles only. Open an x.com link to capture it."); }
-                return;
-            }
-            try {
-                Object decoded = new JSONTokener(encoded).nextValue();
-                JSONObject doc = new JSONObject((String)decoded);
-                if (doc.has("error")) { if (here) { busy = false; error(doc.getString("error")); } return; }
-                doc.put("title", ReaderDocument.savedTitle(doc));
-                doc.put("schemaVersion", 2);
-                doc.put("savedAt", DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(new Date()));
-                JSONArray blocks = doc.getJSONArray("blocks");
-                String source = doc.optString("source");
-                if (!ReaderDocument.capturedFrom(page, source)) {
-                    if (here) { busy = false; error("The page changed. Reload the page before capturing this link."); }
-                    return;
-                }
-                Map<String, String> cookies = imageCookies(blocks, source);
-                if (replaces == null) { save(doc, cookies, userAgent, null, token); return; }
-                // On captures, not io, because io stops when this screen closes and the recapture must still save.
-                captures.execute(() -> {
-                    JSONObject old;
-                    try { old = readSavedDocument(replaces); } catch (Exception e) { old = null; }
-                    JSONObject saved = old;
-                    runOnUiThread(() -> {
-                        // Tapping through to another post on X and capturing it saves that post alongside, never over, this one.
-                        if (saved == null || !Objects.equals(ReaderDocument.postKey(saved.optString("source")), ReaderDocument.postKey(source))) {
-                            save(doc, cookies, userAgent, null, token);
-                        } else if (ReaderDocument.postCount(doc) >= ReaderDocument.postCount(saved)
-                                && ReaderDocument.imageCount(doc) >= ReaderDocument.imageCount(saved)) {
-                            save(doc, cookies, userAgent, replaces, token);
-                        } else if (token != generation) {
-                            save(doc, cookies, userAgent, null, token);
-                        } else {
-                            new AlertDialog.Builder(this)
-                                .setMessage("Replace your saved copy? It has " + size(saved) + ". This capture has " + size(doc) + ".")
-                                .setNegativeButton("Keep both", (d,w) -> save(doc, cookies, userAgent, null, token))
-                                .setPositiveButton("Replace", (d,w) -> save(doc, cookies, userAgent, replaces, token))
-                                .setOnCancelListener(d -> busy = false).show();
-                        }
-                    });
+            JSONObject doc = captured(encoded, page);
+            if (doc.has("error")) { if (token == generation) { busy = false; error(doc.optString("error")); } return; }
+            String source = doc.optString("source");
+            Map<String, String> cookies = imageCookies(doc.optJSONArray("blocks"), source);
+            if (replaces == null) { save(doc, cookies, userAgent, null, token); return; }
+            // On captures, not io, because io stops when this screen closes and the recapture must still save.
+            captures.execute(() -> {
+                JSONObject old;
+                try { old = readSavedDocument(replaces); } catch (Exception e) { old = null; }
+                JSONObject saved = old;
+                runOnUiThread(() -> {
+                    // Tapping through to another post on X and capturing it saves that post alongside, never over, this one.
+                    if (saved == null || !Objects.equals(ReaderDocument.postKey(saved.optString("source")), ReaderDocument.postKey(source))) {
+                        save(doc, cookies, userAgent, null, token);
+                    } else if (ReaderDocument.postCount(doc) >= ReaderDocument.postCount(saved)
+                            && ReaderDocument.imageCount(doc) >= ReaderDocument.imageCount(saved)) {
+                        save(doc, cookies, userAgent, replaces, token);
+                    } else if (token != generation) {
+                        save(doc, cookies, userAgent, null, token);
+                    } else {
+                        new AlertDialog.Builder(this)
+                            .setMessage("Replace your saved copy? It has " + size(saved) + ". This capture has " + size(doc) + ".")
+                            .setNegativeButton("Keep both", (d,w) -> save(doc, cookies, userAgent, null, token))
+                            .setPositiveButton("Replace", (d,w) -> save(doc, cookies, userAgent, replaces, token))
+                            .setOnCancelListener(d -> busy = false).show();
+                    }
                 });
-            } catch (Exception | StackOverflowError e) { if (here) { busy = false; error("Could not capture this page. Wait for it to load, then retry."); } }
+            });
         });
+    }
+
+    /** The collector's capture of page, ready to save, or an object holding only the "error" to show. */
+    private static JSONObject captured(String encoded, String page) {
+        try {
+            if (!ReaderDocument.capturedFrom(page, page)) return failure("Xave saves X posts and Articles only. Open an x.com link to capture it.");
+            JSONObject doc = new JSONObject((String) new JSONTokener(encoded).nextValue());
+            if (doc.has("error")) return failure(doc.getString("error"));
+            doc.put("title", ReaderDocument.savedTitle(doc));
+            doc.put("schemaVersion", 2);
+            doc.put("savedAt", DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(new Date()));
+            doc.getJSONArray("blocks");
+            if (!ReaderDocument.capturedFrom(page, doc.optString("source"))) return failure("The page changed. Reload the page before capturing this link.");
+            return doc;
+        } catch (Exception | StackOverflowError e) {
+            return failure("Could not capture this page. Wait for it to load, then retry.");
+        }
+    }
+
+    private static JSONObject failure(String message) {
+        JSONObject failed = new JSONObject();
+        try { failed.put("error", message); } catch (org.json.JSONException ignored) { }
+        return failed;
     }
 
     /**
@@ -785,8 +817,16 @@ public class MainActivity extends Activity {
         return posts == 0 ? pictures : posts + (posts == 1 ? " post" : " posts") + " and " + pictures;
     }
 
-    /** Downloads the images and writes the capture. It finishes even if you leave the screen, so no save is lost silently. */
     private void save(JSONObject doc, Map<String, String> cookies, String userAgent, File replaces, int token) {
+        save(doc, cookies, userAgent, replaces, token, true);
+    }
+
+    /**
+     * Downloads the images and writes the capture. It finishes even if you leave the screen, so no save is lost silently.
+     * Unless open is set, it saves in the background, as an import does, and only a failure says so.
+     */
+    private void save(JSONObject doc, Map<String, String> cookies, String userAgent, File replaces, int screenToken, boolean open) {
+        int token = open ? screenToken : -1;
         if (token == generation) status.setText("Downloading images for offline reading…");
         Context app = getApplicationContext();
         String key = ReaderDocument.postKey(doc.optString("source"));
@@ -828,11 +868,11 @@ public class MainActivity extends Activity {
                     try { synchronized (deleting) { DocumentFiles.delete(replaces); } } catch (Exception ignored) { }
                     getPreferences(0).edit().remove("position:" + replaces.getName()).apply();
                 }
-                Map<String, ReaderDocument.Picture> pictures = pictures(doc, file, light);
+                Map<String, ReaderDocument.Picture> pictures = open ? pictures(doc, file, light) : null;
                 runOnUiThread(() -> {
                     if (token == generation && !isFinishing()) { showReader(doc, file, pictures, true); return; }
                     // You left the capture screen, so confirm the save wherever you are now.
-                    Toast.makeText(app, ReaderDocument.savedMessage(doc), Toast.LENGTH_SHORT).show();
+                    if (open) Toast.makeText(app, ReaderDocument.savedMessage(doc), Toast.LENGTH_SHORT).show();
                     MainActivity now = onScreen.get();
                     if (now != null && "library".equals(now.mode) && !now.isDestroyed()) now.fillLibrary();
                 });
@@ -840,6 +880,332 @@ public class MainActivity extends Activity {
                 if (key != null) saving.remove(key);
             }
         });
+    }
+
+    /** Settings for a browser showing X: its scripts and sign-in, but no device files, insecure content, or third-party cookies. */
+    private void configureOnline(WebView view) {
+        view.setBackgroundColor(bg());
+        WebSettings s = view.getSettings();
+        s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(false); s.setAllowContentAccess(false);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        CookieManager.getInstance().setAcceptCookie(true);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(view, false);
+    }
+
+    /** X's bookmarks page, where you scroll to list older bookmarks, then choose the ones to import. */
+    private void showBookmarks() {
+        destroySource();
+        layout("bookmarks"); document = null; currentFile = null;
+        listed.clear(); chosen.clear();
+        LinearLayout top = bar();
+        top.addView(icon("‹", "Back", v -> { if (choices.getVisibility() == View.VISIBLE) showBookmarkPage(); else showLibrary(); }));
+        status = label("Loading bookmarks…", 16); status.setTypeface(Typeface.DEFAULT_BOLD); status.setMaxLines(2);
+        top.addView(status, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView reload = icon("↻", "Reload page", v -> { if (browser != null) browser.reload(); });
+        reload.setTag("reload");
+        top.addView(reload);
+        choose = pill("Choose", true, () -> { if (choices.getVisibility() == View.VISIBLE) startImport(); else chooseBookmarks(); });
+        top.addView(choose);
+        tip = label("Sign in to X if it asks. Scroll down to list older bookmarks, then tap Choose.", 14);
+        tip.setTextColor(muted()); screen.addView(tip);
+        browser = new WebView(this);
+        syncTimers();
+        configureOnline(browser);
+        browser.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                String link = request.getUrl().toString();
+                if (!ReaderDocument.webUrl(link) || !link.startsWith("https://")) {
+                    error("This app opens secure web pages only."); return true;
+                }
+                return false;
+            }
+            @Override public void onPageFinished(WebView view, String url) {
+                if (!"bookmarks".equals(mode) || view != browser) return;
+                CookieManager.getInstance().flush();
+                pollStatus();
+            }
+            @Override public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError e) {
+                if (request.isForMainFrame() && view == browser) status.setText("Page could not load. Tap ↻ to retry.");
+            }
+            @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                return renderGone(view);
+            }
+        });
+        screen.addView(browser, new LinearLayout.LayoutParams(-1, 0, 1));
+        choices = new ScrollView(this);
+        choices.setVisibility(View.GONE);
+        screen.addView(choices, new LinearLayout.LayoutParams(-1, 0, 1));
+        browser.loadUrl("https://x.com/i/bookmarks");
+    }
+
+    /** Adds the bookmarks the page lists now to the ones it listed before, which X may have scrolled away. */
+    private void pollBookmarks() {
+        WebView page = browser;
+        page.evaluateJavascript(collector + "\nwindow.__xaveCollector.bookmarks()", result -> {
+            if (page != browser || choices.getVisibility() == View.VISIBLE) return;
+            try {
+                JSONArray found = new JSONArray((String) new JSONTokener(result).nextValue());
+                for (int i = 0; i < found.length(); i++) {
+                    JSONObject bookmark = found.getJSONObject(i);
+                    JSONObject kept = listed.get(bookmark.getString("url"));
+                    if (kept == null || bookmark.optString("text").length() > kept.optString("text").length()) listed.put(bookmark.getString("url"), bookmark);
+                }
+            } catch (Exception | StackOverflowError ignored) { }
+            int count = listed.size();
+            status.setText(count > 0 ? count + (count == 1 ? " bookmark listed" : " bookmarks listed")
+                : bookmarksPage(page.getUrl()) ? "Loading bookmarks…" : "Sign in to X to list your bookmarks");
+        });
+        ui.postDelayed(poll, 1000);
+    }
+
+    /** Whether a link is X's bookmarks page, which X now shows as the Bookmarks tab of its History page. */
+    private static boolean bookmarksPage(String url) {
+        if (url == null) return false;
+        Uri link = Uri.parse(url);
+        return ReaderDocument.xHost(link.getHost()) && String.valueOf(link.getPath()).matches("/i/(bookmarks(/\\d+)?|history)/?");
+    }
+
+    /** Swaps the page for a list of the bookmarks it listed, each marked when the library already has it. */
+    private void chooseBookmarks() {
+        if (listed.isEmpty()) {
+            Toast.makeText(this, "No bookmarks listed yet. Sign in to X and wait for them to load.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        List<JSONObject> shown = new ArrayList<>(listed.values());
+        int token = generation;
+        io.execute(() -> {
+            Set<String> saved = savedKeys();
+            runOnUiThread(() -> { if (token == generation && !isFinishing()) showChoices(shown, saved); });
+        });
+    }
+
+    private void showChoices(List<JSONObject> shown, Set<String> saved) {
+        browser.setVisibility(View.GONE); tip.setVisibility(View.GONE); screen.findViewWithTag("reload").setVisibility(View.GONE);
+        choices.setVisibility(View.VISIBLE); choices.removeAllViews();
+        LinearLayout entries = new LinearLayout(this); entries.setOrientation(LinearLayout.VERTICAL);
+        choices.addView(entries);
+        Map<String, CheckBox> boxes = new LinkedHashMap<>();
+        int have = 0;
+        for (JSONObject bookmark : shown) if (saved.contains(ReaderDocument.postKey(bookmark.optString("url")))) have++;
+        chosen.removeIf(url -> saved.contains(ReaderDocument.postKey(url)));
+        status.setText("Choose bookmarks");
+        LinearLayout head = new LinearLayout(this); head.setGravity(Gravity.BOTTOM);
+        entries.addView(head);
+        section(head, shown.size() + " listed" + (have > 0 ? " · " + have + " already saved" : ""));
+        head.getChildAt(0).setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        TextView all = label("Select all", 15);
+        all.setTypeface(Typeface.DEFAULT_BOLD); all.setPadding(dp(12), dp(18), 0, dp(4));
+        announceAsButton(all);
+        head.addView(all);
+        for (JSONObject bookmark : shown) {
+            String url = bookmark.optString("url");
+            boolean done = saved.contains(ReaderDocument.postKey(url));
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL); row.setPadding(0, dp(12), 0, dp(12));
+            CheckBox box = new CheckBox(this);
+            box.setClickable(false); box.setButtonTintList(ColorStateList.valueOf(fg()));
+            box.setChecked(chosen.contains(url)); box.setEnabled(!done);
+            row.addView(box);
+            LinearLayout text = new LinearLayout(this); text.setOrientation(LinearLayout.VERTICAL);
+            TextView item = label(headline(bookmark), 18);
+            item.setPadding(0, 0, 0, 0); item.setMaxLines(2); item.setEllipsize(TextUtils.TruncateAt.END);
+            TextView detail = label("@" + bookmark.optString("author") + (bookmark.optBoolean("article") ? " · Article" : "")
+                + (done ? " · Already saved" : ""), 14);
+            detail.setPadding(0, dp(3), 0, 0); detail.setTextColor(muted());
+            text.addView(item); text.addView(detail);
+            row.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
+            if (done) row.setAlpha(0.5f);
+            else {
+                boxes.put(url, box);
+                row.setOnClickListener(v -> {
+                    box.setChecked(!box.isChecked());
+                    if (box.isChecked()) chosen.add(url); else chosen.remove(url);
+                    updateChoice(all, boxes.size());
+                });
+            }
+            entries.addView(row);
+            divider(entries);
+        }
+        all.setOnClickListener(v -> {
+            boolean select = chosen.size() < boxes.size();
+            for (Map.Entry<String, CheckBox> entry : boxes.entrySet()) {
+                entry.getValue().setChecked(select);
+                if (select) chosen.add(entry.getKey()); else chosen.remove(entry.getKey());
+            }
+            updateChoice(all, boxes.size());
+        });
+        updateChoice(all, boxes.size());
+    }
+
+    private void updateChoice(TextView all, int choosable) {
+        all.setText(choosable > 0 && chosen.size() == choosable ? "Select none" : "Select all");
+        all.setVisibility(choosable > 0 ? View.VISIBLE : View.GONE);
+        choose.setText("Import" + (chosen.isEmpty() ? "" : " " + chosen.size()));
+        choose.setEnabled(!chosen.isEmpty()); choose.setAlpha(chosen.isEmpty() ? 0.35f : 1);
+    }
+
+    /** Back from the list to the bookmarks page, to list more of them. */
+    private void showBookmarkPage() {
+        choices.setVisibility(View.GONE);
+        browser.setVisibility(View.VISIBLE); tip.setVisibility(View.VISIBLE); screen.findViewWithTag("reload").setVisibility(View.VISIBLE);
+        choose.setText("Choose"); choose.setEnabled(true); choose.setAlpha(1);
+        pollStatus();
+    }
+
+    /** Saves each chosen bookmark in turn, the way a link saves on load, scrolling a thread to load its posts. */
+    private void startImport() {
+        List<JSONObject> queue = new ArrayList<>();
+        List<JSONObject> shown = new ArrayList<>(listed.values());
+        for (int i = shown.size() - 1; i >= 0; i--) if (chosen.contains(shown.get(i).optString("url"))) queue.add(shown.get(i));
+        if (queue.isEmpty()) return;
+        layout("import"); document = null; currentFile = null;
+        // The page has to stay on screen to load, so a screen that goes dark would stall the import.
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        importing = queue; importAt = 0; imported = 0; importFailed.clear();
+        LinearLayout top = bar();
+        top.addView(icon("‹", "Stop importing", v -> finishImport()));
+        status = label("", 16); status.setTypeface(Typeface.DEFAULT_BOLD); status.setMaxLines(2);
+        top.addView(status, new LinearLayout.LayoutParams(0, -2, 1));
+        top.addView(pill("Stop", false, this::finishImport));
+        tip = label("", 14); tip.setTextColor(muted()); tip.setMaxLines(2); tip.setEllipsize(TextUtils.TruncateAt.END);
+        screen.addView(tip);
+        browser = new WebView(this);
+        syncTimers();
+        configureOnline(browser);
+        browser.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                String link = request.getUrl().toString();
+                return !ReaderDocument.webUrl(link) || !link.startsWith("https://");
+            }
+            @Override public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError e) {
+                if (!request.isForMainFrame() || view != browser || !"import".equals(mode) || busy) return;
+                skipBookmark("The page couldn't load. Check your internet connection.");
+            }
+            @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                return renderGone(view);
+            }
+        });
+        screen.addView(browser, new LinearLayout.LayoutParams(-1, 0, 1));
+        importNext();
+    }
+
+    private void importNext() {
+        ui.removeCallbacks(poll);
+        busy = false;
+        if (importAt >= importing.size()) { finishImport(); return; }
+        JSONObject bookmark = importing.get(importAt);
+        importLoads++;
+        importStep = new AutoSave(SystemClock.uptimeMillis(), true);
+        status.setText("Saving " + (importAt + 1) + " of " + importing.size());
+        tip.setText("@" + bookmark.optString("author") + ": " + headline(bookmark));
+        browser.loadUrl(bookmark.optString("url"));
+        ui.postDelayed(poll, 1000);
+    }
+
+    /** A bookmark's text or Article title on one line, or its author when X showed neither. */
+    private static String headline(JSONObject bookmark) {
+        String words = bookmark.optString("text").replaceAll("\\s+", " ").trim();
+        return words.isEmpty() ? "Post by @" + bookmark.optString("author") : words;
+    }
+
+    private void pollImport() {
+        WebView page = browser;
+        int load = importLoads;
+        String key = ReaderDocument.postKey(importing.get(importAt).optString("url"));
+        // Away from Xave the page stops loading, so the bookmark's time to load starts over on return.
+        if (!foreground) importStep = new AutoSave(SystemClock.uptimeMillis(), true);
+        else if (!busy) page.evaluateJavascript(collector + "\nwindow.__xaveCollector.summary()", result -> {
+            if (page != browser || load != importLoads || busy) return;
+            JSONObject found;
+            try { found = new JSONObject(result); } catch (Exception | StackOverflowError e) { found = new JSONObject(); }
+            // Until the bookmark's own page loads, the summary describes the page before it.
+            boolean opened = Objects.equals(key, ReaderDocument.postKey(page.getUrl()));
+            if (!opened) found = new JSONObject();
+            AutoSave.Step step = importStep.next(found, SystemClock.uptimeMillis());
+            if (step == AutoSave.Step.SCROLL) page.evaluateJavascript("window.scrollBy(0, innerHeight)", null);
+            else if (step == AutoSave.Step.SAVE) importCapture(found, opened);
+        });
+        ui.postDelayed(poll, 1000);
+    }
+
+    /** found is the page's last summary, which says why a capture failed better than the collector's advice to retry. */
+    private void importCapture(JSONObject found, boolean opened) {
+        busy = true;
+        WebView page = browser;
+        int load = importLoads;
+        JSONObject bookmark = importing.get(importAt);
+        String url = page.getUrl();
+        String userAgent = page.getSettings().getUserAgentString();
+        page.evaluateJavascript(collector + "\nwindow.__xaveCollector.capture();", encoded -> {
+            if (page != browser || load != importLoads) return;
+            JSONObject doc = captured(encoded, url == null ? "" : url);
+            String source = doc.optString("source");
+            if (!doc.has("error") && Objects.equals(ReaderDocument.postKey(source), ReaderDocument.postKey(bookmark.optString("url")))) {
+                save(doc, imageCookies(doc.optJSONArray("blocks"), source), userAgent, null, generation, false);
+                imported++;
+                importAt++;
+                importNext();
+            } else {
+                // X shows its own error page, without test IDs, when its data doesn't load, so a lost connection can look like a missing post.
+                skipBookmark(!opened ? "X opened a different page instead of this post."
+                    : found.optBoolean("article") ? "The Article's text didn't load."
+                    : !found.optBoolean("linked") ? "X didn't show this post. It may be deleted or private, or the connection dropped."
+                    : "Xave couldn't read this post.");
+            }
+        });
+    }
+
+    private void skipBookmark(String reason) {
+        try { importFailed.add(new JSONObject(importing.get(importAt).toString()).put("reason", reason)); } catch (Exception ignored) { }
+        importAt++;
+        importNext();
+    }
+
+    /** Ends the import, when it's done or you stop it. Anything that didn't save is listed with the reason. */
+    private void finishImport() {
+        if (!"import".equals(mode)) return;
+        int tried = importAt, total = importing.size(), saved = imported;
+        List<JSONObject> failed = new ArrayList<>(importFailed);
+        String stopped = tried < total ? "Stopped after " + tried + " of " + total + ". " : "";
+        if (failed.isEmpty()) {
+            showLibrary();
+            Toast.makeText(this, stopped + "Saved " + saved + (saved == 1 ? " bookmark" : " bookmarks"), Toast.LENGTH_LONG).show();
+            return;
+        }
+        layout("imported"); document = null; currentFile = null;
+        LinearLayout top = bar();
+        top.addView(icon("‹", "Back to library", v -> showLibrary()));
+        TextView heading = label("Saved " + saved + " of " + tried, 19);
+        heading.setTypeface(Typeface.DEFAULT_BOLD);
+        top.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+        top.addView(pill("Done", true, this::showLibrary));
+        divider(screen);
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout entries = new LinearLayout(this); entries.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(entries); screen.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        if (!stopped.isEmpty()) {
+            TextView note = label(stopped.trim(), 15); note.setTextColor(muted()); note.setPadding(0, dp(12), 0, 0);
+            entries.addView(note);
+        }
+        section(entries, "Didn't save · " + failed.size());
+        TextView hint = label("Tap one to open it on X, where you can see what's wrong and capture it yourself.", 15);
+        hint.setTextColor(muted()); hint.setPadding(0, 0, 0, dp(4));
+        entries.addView(hint);
+        for (JSONObject bookmark : failed) {
+            LinearLayout row = new LinearLayout(this); row.setOrientation(LinearLayout.VERTICAL);
+            row.setPadding(0, dp(12), 0, dp(12));
+            TextView item = label(headline(bookmark), 18);
+            item.setPadding(0, 0, 0, 0); item.setMaxLines(2); item.setEllipsize(TextUtils.TruncateAt.END);
+            TextView author = label("@" + bookmark.optString("author"), 14);
+            author.setPadding(0, dp(3), 0, 0); author.setTextColor(muted());
+            TextView reason = label(bookmark.optString("reason"), 15);
+            reason.setPadding(0, dp(6), 0, 0); reason.setTypeface(Typeface.DEFAULT_BOLD);
+            row.addView(item); row.addView(author); row.addView(reason);
+            row.setOnClickListener(v -> openOnline(bookmark.optString("url"), true));
+            entries.addView(row);
+            divider(entries);
+        }
     }
 
     /** Without this, a crashed or memory-killed page renderer would take the whole app down with it. */
@@ -1433,6 +1799,9 @@ public class MainActivity extends Activity {
         // Only the capture just made keeps its loaded page, so Back from it returns there.
         if ("reader".equals(mode) && sourceBrowser != null) openOnline(document.optString("source"));
         else if ("online".equals(mode) && browser != null && browser.canGoBack()) browser.goBack();
+        else if ("import".equals(mode)) finishImport();
+        else if ("bookmarks".equals(mode) && choices.getVisibility() == View.VISIBLE) showBookmarkPage();
+        else if ("bookmarks".equals(mode) && browser != null && browser.canGoBack() && !bookmarksPage(browser.getUrl())) browser.goBack();
         else if ("library".equals(mode) && search.getVisibility() == View.VISIBLE) { search.setText(""); search.setVisibility(View.GONE); }
         else if (!"library".equals(mode)) showLibrary();
         else super.onBackPressed();

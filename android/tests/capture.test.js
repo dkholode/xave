@@ -363,6 +363,45 @@ test('Styled spans retain emphasis without copying source styles or inventing an
   assert(block.runs.some(r => r.italic && r.text === 'italic'), 'Lost CSS-based italics');
   assert(!block.runs.some(r => r.url), 'Invented a URL for a named anchor'); f.close();
 });
+test('A post with a video and a quoted post saves, though X marks its player for placement tracking', () => {
+  // As X renders it: the quote is an unlabeled link box whose unlinked time comes before the post's own.
+  const page = `<article data-testid="tweet"><div data-testid="User-Name">Christian</div><div data-testid="tweetText">Agents with SQL work well.</div>`
+    + `<div data-testid="placementTracking"><div data-testid="videoPlayer"><video poster="https://pbs.twimg.com/ext_tw_video_thumb/1/pu/img/talk.jpg"></video></div></div>`
+    + `<div role="link" tabindex="0"><div data-testid="User-Name">june <time datetime="2026-12-02">Dec 2</time></div><div data-testid="tweetText">Quoted words</div></div>`
+    + `<a href="/heyglassy/status/${root}"><time datetime="2026-12-04">12:10 PM · Dec 4, 2026</time></a></article>`;
+  const f = fixture(page, `https://x.com/heyglassy/status/${root}`);
+  const doc = f.capture();
+  assert(doc.title === '@heyglassy · 1 post', 'Refused the post: ' + JSON.stringify(doc));
+  assert(doc.blocks.some(b => b.kind === 'image' && b.url.endsWith('talk.jpg')), 'Lost the video frame: ' + JSON.stringify(doc.blocks));
+  assert(doc.blocks.some(b => b.kind === 'link' && b.text === '2026-12-04'), 'Dated the post by the quoted post: ' + JSON.stringify(doc.blocks));
+  f.close();
+});
+test('The bookmarks page lists every author\'s posts and Articles in page order, without ads or quoted posts', () => {
+  const ad = `<article data-testid="tweet"><div data-testid="placementTracking"></div><a href="https://x.com/shop/status/20000000000000000009"><time>Ad</time></a><div data-testid="tweetText">Buy this</div></article>`;
+  const quoting = `<article data-testid="tweet"><a href="https://x.com/carol/status/20000000000000000004"><time>Now</time></a><div data-testid="tweetText">Look at this</div>`
+    + `<article><a href="https://x.com/dave/status/20000000000000000005"><time>Then</time></a><div>Quoted words</div></article></article>`;
+  const article = `<article data-testid="tweet"><div data-testid="User-Name"><div dir="ltr">Erin</div><div dir="auto">@erin</div></div><a href="https://x.com/erin/status/20000000000000000006"><time>Sep 23</time></a>`
+    + `<div data-testid="article-cover-image"><img src="https://pbs.twimg.com/media/cover.jpg"></div><div dir="ltr">Article</div><div dir="auto">How to train a classifier</div><div dir="auto">TLDR: the opening.</div></article>`;
+  const f = fixture(post('bob', reply, 'Newest bookmark') + ad + post('alice', root, 'Older bookmark') + quoting + article, 'https://x.com/i/history');
+  const listed = JSON.parse(f.doc.defaultView.__xaveCollector.bookmarks());
+  assert(JSON.stringify(listed) === JSON.stringify([
+    {url: `https://x.com/bob/status/${reply}`, author: 'bob', text: 'Newest bookmark', article: false},
+    {url: `https://x.com/alice/status/${root}`, author: 'alice', text: 'Older bookmark', article: false},
+    {url: 'https://x.com/carol/status/20000000000000000004', author: 'carol', text: 'Look at this', article: false},
+    {url: 'https://x.com/erin/status/20000000000000000006', author: 'erin', text: 'How to train a classifier', article: true}]), 'Wrong bookmarks: ' + JSON.stringify(listed));
+  f.close();
+});
+test('Bookmarks X scrolls away stay listed once, in their place, with their longest text', () => {
+  const f = fixture(post('alice', root, 'Full first post') + post('bob', reply, 'Second'), 'https://x.com/i/bookmarks');
+  const list = () => JSON.parse(f.doc.defaultView.__xaveCollector.bookmarks());
+  list();
+  f.doc.body.innerHTML = post('alice', root, 'Full…') + post('bob', reply, 'Second, expanded') + post('carol', '20000000000000000004', 'Third');
+  list();
+  f.doc.body.innerHTML = post('carol', '20000000000000000004', 'Third');
+  const listed = list();
+  assert(listed.map(b => b.text).join('|') === 'Full first post|Second, expanded|Third', 'Wrong bookmarks: ' + JSON.stringify(listed));
+  f.close();
+});
 document.getElementById('results').textContent = results.join('\n');
 document.title = 'Xave capture: ' + results.filter(x => x.startsWith('PASS')).length + '/' + results.length + ' passed' + (results.some(x => x.startsWith('FAIL')) ? ' FAILED' : '');
 document.getElementById('summary').textContent = results.filter(x => x.startsWith('PASS')).length + '/' + results.length + ' passed';
