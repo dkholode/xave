@@ -49,6 +49,7 @@ import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.ref.WeakReference;
@@ -800,6 +801,7 @@ public class MainActivity extends Activity {
         String key = ReaderDocument.postKey(doc.optString("source"));
         if (key != null) saving.add(key);
         boolean light = !dark;
+        File staging = staging();
         captures.execute(() -> {
             try {
                 File file = new File(library(), UUID.randomUUID() + ".json");
@@ -815,7 +817,9 @@ public class MainActivity extends Activity {
                     });
                     return;
                 }
-                ImageDownloads.save(doc, cookies, userAgent, Collections.emptyMap(), DocumentFiles.images(file),
+                // Folders earlier downloads left behind, when the app was killed or a late download wrote into one.
+                clear(staging.getParentFile());
+                List<String> written = ImageDownloads.save(doc, cookies, userAgent, Collections.emptyMap(), staging,
                     (finished, count) -> runOnUiThread(() -> {
                         if (token == generation) status.setText("Downloading images for offline reading · " + finished + "/" + count);
                     }));
@@ -823,6 +827,7 @@ public class MainActivity extends Activity {
                     synchronized (deleting) {
                         // Deleted while its images downloaded; rewriting it would bring it back.
                         if (!file.exists()) return;
+                        moveIn(written, staging, DocumentFiles.images(file));
                         writeAtomic(file, doc.toString());
                     }
                 } catch (Exception e) {
@@ -845,9 +850,25 @@ public class MainActivity extends Activity {
                     if (now != null && "library".equals(now.mode) && !now.isDestroyed()) now.fillLibrary();
                 });
             } finally {
+                clear(staging);
                 if (key != null) saving.remove(key);
             }
         });
+    }
+
+    /**
+     * A new folder for one save's downloads, which move into the save only once it accepts them. Not the cache folder,
+     * which Android may empty mid-download. Each save gets its own, because a download cancelled at the time limit can
+     * still finish writing after its save has ended.
+     */
+    private File staging() { return new File(new File(getFilesDir(), "downloads"), UUID.randomUUID().toString()); }
+
+    /** Moves the named files from staging into images. Only what the downloads returned: one cancelled at the time limit can still leave a file in staging. */
+    private static void moveIn(List<String> written, File staging, File images) throws IOException {
+        for (String name : written) {
+            images.mkdirs();
+            Files.move(new File(staging, name).toPath(), new File(images, name).toPath(), StandardCopyOption.REPLACE_EXISTING);
+        }
     }
 
     /** Without this, a crashed or memory-killed page renderer would take the whole app down with it. */
@@ -1147,24 +1168,18 @@ public class MainActivity extends Activity {
         Context app = getApplicationContext();
         File images = DocumentFiles.images(file);
         // Downloads wait here and move in only if the save is unchanged, so a backup restored meanwhile keeps its images.
-        // Not the cache folder, which Android may empty mid-download. Each retry gets its own, because a download
-        // cancelled at the time limit can still finish writing after its retry has ended.
-        File retries = new File(getFilesDir(), "retry");
-        File staging = new File(retries, UUID.randomUUID().toString());
+        File staging = staging();
         Toast.makeText(this, "Downloading missing images…", Toast.LENGTH_SHORT).show();
         // On captures, not io, because io stops when this screen closes and the download must still finish.
         captures.execute(() -> {
             try {
-                // Folders earlier retries left behind, when the app was killed or a late download wrote into one.
-                clear(retries);
+                // Folders earlier downloads left behind, when the app was killed or a late download wrote into one.
+                clear(staging.getParentFile());
                 // One snapshot of the save, taken where a restore can't be halfway through, decides what to download.
                 String read;
                 Map<String, Long> stored;
                 synchronized (deleting) {
                     read = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
-                    // Part of a download Android stopped. Saves run one at a time on captures, so none is still writing it.
-                    File[] parts = images.listFiles((folder, name) -> name.endsWith(".part"));
-                    if (parts != null) for (File part : parts) part.delete();
                     stored = storedFiles(images);
                 }
                 JSONObject doc = new JSONObject(read);
@@ -1176,12 +1191,7 @@ public class MainActivity extends Activity {
                     // or its image files; writing would undo that.
                     if (!file.exists() || !read.equals(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8))
                             || !stored.equals(storedFiles(images))) return;
-                    // Only what the downloads returned: one cancelled at the time limit, or cut short by a failed write,
-                    // can still leave a file here.
-                    for (String name : written) {
-                        images.mkdirs();
-                        Files.move(new File(staging, name).toPath(), new File(images, name).toPath(), StandardCopyOption.REPLACE_EXISTING);
-                    }
+                    moveIn(written, staging, images);
                     long saved = file.lastModified();
                     writeAtomic(file, doc.toString());
                     // The library dates and orders items by this time, so finishing a save's images doesn't make it new.
