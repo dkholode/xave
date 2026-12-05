@@ -48,8 +48,8 @@ shows the version you have.
    If the post doesn't load, or the page can't load at all, Xave tells you and
    saves nothing. Tap **↻** to load the page again.
 3. A paid Substack or Ghost post that shows only its free part waits for you:
-   sign in with the link on the page to save all of it, or tap **Capture** to
-   save the free part.
+   sign in with the link on the page to save all of it. If the free part is
+   long enough to save, you can tap **Capture** to save just that.
 4. A thread waits for you, because only scrolling loads all of its posts. Sign
    in to X if it asks, expand long posts, scroll to load the posts you want,
    then tap **Capture**. Touching the page before it saves also lets you do

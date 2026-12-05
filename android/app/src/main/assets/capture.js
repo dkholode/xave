@@ -19,19 +19,24 @@
   const substackBody = '.available-content .body.markup';
   // Off X, only blog posts save: the page must declare an RSS or Atom feed. Substack marks its post body;
   // other blogs wrap a post page in one <article>, while their index pages list several.
+  const hasFeed = () => !!document.querySelector('link[rel~="alternate"][href][type^="application/rss+xml"], link[rel~="alternate"][href][type^="application/atom+xml"]');
+  const severalPosts = () => document.querySelectorAll(substackBody).length > 1
+    || !document.querySelector(substackBody) && document.querySelectorAll('article').length > 1;
   function blogPost() {
-    if (isX || !document.querySelector('link[rel~="alternate"][href][type^="application/rss+xml"], link[rel~="alternate"][href][type^="application/atom+xml"]')) return null;
+    if (isX || !hasFeed()) return null;
     const articles = document.querySelectorAll('article');
     const bodies = document.querySelectorAll(substackBody);
     if (bodies.length) return bodies.length === 1 ? bodies[0] : null;
     return articles.length === 1 ? articles[0] : null;
   }
   // Blogs mark their post body with these classes. What follows the body in the post, such as a subscribe line,
-  // related posts, or comments, is the site's, not the post's.
+  // related posts, or comments, is the site's, not the post's, except for endnotes.
   const blogBody = '[itemprop="articleBody"], .e-content, .entry-content, .post-content, .post-body, .article-content, .gh-content';
+  const endnotes = '[role="doc-endnotes"], .footnotes, #footnotes';
   // Substack and Ghost show these in place of the rest of a paid or members-only post.
   const paywall = '.paywall, [data-testid="paywall"], .gh-post-upgrade-cta, .post-access-cta';
   const signupWidgets = paywall + ', .kg-signup-card, .wp-block-jetpack-subscriptions, #mc_embed_signup';
+  const paywalled = () => [...document.querySelectorAll(paywall)].some(el => visible(el));
   const status = isX && location.pathname.match(/^\/(?:([^/]+)|i\/web)\/status(?:es)?\/(\d+)/);
   const posts = new Map();
   let author = status && status[1] && !['i', 'web'].includes(status[1]) ? status[1].toLowerCase() : '';
@@ -175,8 +180,9 @@
     const blocks = [];
     const excluded = 'nav,footer,aside,script,style,noscript,form,button,[role="navigation"],[hidden],[aria-hidden="true"]'
       + (isX ? '' : ',' + signupWidgets) + (substack ? ',.subscription-widget-wrap,.button-wrapper' : '');
-    // Nested matches, such as .entry-content inside .post-content, are one body.
-    const bodies = isX || substack ? [] : [...root.querySelectorAll(blogBody)].filter(b => !b.parentElement.closest(blogBody));
+    // Nested matches, such as .entry-content inside .post-content, are one body. A hidden or empty match is a theme's leftover.
+    const marked = isX || substack ? [] : [...root.querySelectorAll(blogBody)].filter(b => visible(b) && b.innerText.trim());
+    const bodies = marked.filter(b => !marked.some(outer => outer !== b && outer.contains(b)));
     const body = bodies.length === 1 ? bodies[0] : null;
     let pending = [], pendingContext = {}, skippedTitle = false;
     let lastListBlock = null, lastListContext = null;
@@ -210,8 +216,8 @@
         return;
       }
       if (node.nodeType !== Node.ELEMENT_NODE || node.matches(excluded) || !visible(node)) return;
-      // The header and cover image before the body stay; everything after it goes.
-      if (body && (body.compareDocumentPosition(node) & (Node.DOCUMENT_POSITION_FOLLOWING | Node.DOCUMENT_POSITION_CONTAINED_BY))
+      // The header and cover image before the body stay; everything after it but endnotes goes.
+      if (body && !node.closest(endnotes) && (body.compareDocumentPosition(node) & (Node.DOCUMENT_POSITION_FOLLOWING | Node.DOCUMENT_POSITION_CONTAINED_BY))
           === Node.DOCUMENT_POSITION_FOLLOWING) return;
       if (xArticle && (node.matches('[data-testid="twitter-article-title"]')
           || node.getAttribute('role') === 'group' && !xBody?.contains(node))) return;
@@ -268,8 +274,8 @@
       if (cover && !root.contains(cover)) blocks.push(image(cover));
     }
     walk(root); flush();
-    // A blog post often ends with the author asking you to subscribe, as a linked paragraph.
-    while (!isX && blocks.length && blocks[blocks.length-1].runs?.some(r => r.url) && /subscrib/i.test(blocks[blocks.length-1].text)) blocks.pop();
+    // A blog post often ends with the author asking you to subscribe, as a paragraph whose link says so.
+    while (!isX && blocks[blocks.length-1]?.kind === 'text' && blocks[blocks.length-1].runs?.some(r => r.url && /subscrib/i.test(r.text))) blocks.pop();
     return {title, blocks};
   }
 
@@ -289,9 +295,10 @@
     const blogText = post ? readable(article()) : 0;
     return {article: !!view || blogText >= 100, status: !!status, posts: posts.size, linked: !!status && posts.has(status[2]),
       articleLength: view ? view.innerText.length : blogText,
-      // Once a page off X has loaded, a missing feed or a list of posts won't change, so capture can say so now.
-      refused: !isX && !post && document.readyState === 'complete',
-      paywall: !!post && !!document.querySelector(paywall)};
+      // Once a page off X has loaded, a missing feed or a list of posts won't change, so capture can say so now. A
+      // page with a feed but no post yet may still render one, so it waits.
+      refused: !isX && !post && document.readyState === 'complete' && (!hasFeed() || severalPosts()),
+      paywall: !!post && paywalled()};
   }
 
   function capture() {
@@ -307,7 +314,7 @@
     }
     if (isX && !document.querySelector(articleView)) return JSON.stringify({error:'Open a post or an X Article, then try again.'});
     const result = article();
-    if (readable(result) < 100 && !isX && document.querySelector(paywall))
+    if (readable(result) < 100 && !isX && paywalled())
       return JSON.stringify({error:'This post is for paid subscribers. Sign in with the link on the page, then tap Capture.'});
     if (readable(result) < 100)
       return JSON.stringify({error:'Not enough readable text found. Wait for the article to load or open its full reading view, then try again.'});
