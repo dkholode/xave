@@ -80,8 +80,9 @@ shows the version you have.
   verify reply relationships or guarantee a complete thread. Check each capture.
 - Open the full reading view before capturing an X Article. Unusual Article
   layouts may capture incompletely.
-- A blog post's page must have exactly one `<article>`, so a blog's home page
-  that lists several posts isn't saved. Text the site adds at the end of every post, such as a subscribe
+- A blog post's page must hold one post: one Substack post body, or on other
+  blogs exactly one `<article>`, so a blog's home page that lists several
+  posts isn't saved. Text the site adds at the end of every post, such as a subscribe
   line or related posts, may be saved with it. A paid Substack post saves only
   what the page shows you, so sign in first.
 - Loaded images are saved within size and time limits. Missing images are
