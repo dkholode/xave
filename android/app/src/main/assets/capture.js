@@ -22,7 +22,9 @@
   function blogPost() {
     if (isX || !document.querySelector('link[rel~="alternate"][href][type^="application/rss+xml"], link[rel~="alternate"][href][type^="application/atom+xml"]')) return null;
     const articles = document.querySelectorAll('article');
-    return document.querySelector(substackBody) || (articles.length === 1 ? articles[0] : null);
+    const bodies = document.querySelectorAll(substackBody);
+    if (bodies.length) return bodies.length === 1 ? bodies[0] : null;
+    return articles.length === 1 ? articles[0] : null;
   }
   const status = isX && location.pathname.match(/^\/(?:([^/]+)|i\/web)\/status(?:es)?\/(\d+)/);
   const posts = new Map();
@@ -199,7 +201,7 @@
       if (node.nodeType !== Node.ELEMENT_NODE || node.matches(excluded) || !visible(node)) return;
       if (xArticle && (node.matches('[data-testid="twitter-article-title"]')
           || node.getAttribute('role') === 'group' && !xBody?.contains(node))) return;
-      if (node !== root && !node.contains(xBody) && node.matches('article, [data-testid="tweet"], [data-testid="quoteTweet"]')) { flush(); blocks.push(quotePlaceholder(node)); return; }
+      if (isX && node !== root && !node.contains(xBody) && node.matches('article, [data-testid="tweet"], [data-testid="quoteTweet"]')) { flush(); blocks.push(quotePlaceholder(node)); return; }
       const tag = node.tagName;
       if (/^H[1-6]$/.test(tag) && !skippedTitle && clean(node.innerText) === title) { skippedTitle = true; return; }
       if (tag === 'IMG') {
@@ -256,10 +258,12 @@
   }
 
   const articleView = '[data-testid="twitterArticleReadView"], [data-testid="twitterArticleRichTextView"], [data-article-part="body"]';
+  // Text capture keeps, without titles, page clutter, or images, so loading and saving judge the same thing. Off X the
+  // notes Xave adds for embeds don't count either, so a post of unloaded embeds waits for its text.
+  const readable = result => result.blocks.filter(b => isX ? b.kind !== 'image' : b.kind === 'code' || b.runs)
+    .map(b => b.text || '').join('').length;
   // Polled by the app so the capture screen can say how much of the thread has loaded, and so it can
   // save without a tap once the linked post or the Article's text stops changing.
-  // Text capture keeps, without titles, page clutter, or images, so loading and saving judge the same thing.
-  const readable = result => result.blocks.filter(b => b.kind !== 'image').map(b => b.text || '').join('').length;
   function summary() {
     if (pageKey(location.href) !== key) return {article: false, status: false, posts: 0, linked: false, articleLength: 0};
     scan();

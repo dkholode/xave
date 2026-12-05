@@ -118,6 +118,23 @@ test('A blog post shown by a route in its fragment keeps that route as its sourc
   assert(f.capture().source === 'https://example.org/#/two', 'Saved the post under the previous route');
   f.close();
 });
+test('Notes Xave adds for unloaded embeds do not count as a blog post having loaded', () => {
+  const f = fixture(`${feed}<article><h1>Embeds</h1><iframe></iframe><iframe></iframe><iframe></iframe></article>`);
+  assert(f.summary().article === false, 'Counted embed notes as the post text');
+  f.close();
+});
+test('A page holding several Substack post bodies is refused', () => {
+  const body = title => `<article><h1 class="post-title">${title}</h1><div class="available-content"><div class="body markup"><p>${paragraph}</p></div></div></article>`;
+  const f = fixture(feed + body('First') + body('Second'));
+  assert(!!f.capture().error, 'Saved one post from a page of several');
+  f.close();
+});
+test('A blog post keeps text inside elements marked up like X posts', () => {
+  const f = fixture(`${feed}<article><h1>Wrapped</h1><p>${paragraph}</p><div data-testid="tweet"><p>Text in a wrapper.</p></div></article>`);
+  const text = JSON.stringify(f.capture().blocks);
+  assert(text.includes('Text in a wrapper.') && !text.includes('Quoted post'), 'Replaced blog text with a quoted-post note');
+  f.close();
+});
 test('A blog index page listing several posts is refused', () => {
   const f = fixture(`${feed}<article><h2>First</h2><p>${paragraph}</p></article><article><h2>Second</h2><p>${paragraph}</p></article>`);
   assert(!!f.capture().error && f.summary().article === false, 'Saved a list of posts as one');

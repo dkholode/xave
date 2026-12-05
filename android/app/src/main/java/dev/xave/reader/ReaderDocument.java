@@ -25,7 +25,6 @@ final class ReaderDocument {
     private static final Pattern SHARED_LINK = Pattern.compile("https?://[^\\s<>]+", Pattern.CASE_INSENSITIVE);
     // Shares of one post carry different tracking values. Only names no site uses to pick a page are dropped.
     private static final Pattern TRACKING_PARAM = Pattern.compile("utm_.*|fbclid|gclid");
-    private static final Pattern WELCOME_PARAM = Pattern.compile("([?&])showWelcomeOnShare=[^&#]*&?");
 
     /** Reading styles shared by the screen, print, and exported files. */
     private static final String STYLE = ""
@@ -228,7 +227,10 @@ final class ReaderDocument {
                 return "x.com" + path.replaceAll("/+$", "");
             }
             String port = uri.getPort() == -1 || uri.getPort() == 443 ? "" : ":" + uri.getPort();
-            return uri.getHost().toLowerCase(Locale.ROOT).replaceFirst("^www\\.", "") + port + uri.getRawPath().replaceAll("/+$", "") + query(uri.getRawQuery());
+            // A fragment is usually an anchor in the page, but #/ and #!/ name a route to another post.
+            String fragment = uri.getRawFragment();
+            String route = fragment != null && (fragment.startsWith("/") || fragment.startsWith("!/")) ? "#" + fragment : "";
+            return uri.getHost().toLowerCase(Locale.ROOT) + port + uri.getRawPath().replaceAll("/+$", "") + query(uri.getRawQuery()) + route;
         } catch (Exception ignored) {
             return null;
         }
@@ -246,7 +248,20 @@ final class ReaderDocument {
 
     /** The link to load: Substack shows a subscribe page in place of the post when a share link asks it to welcome you. */
     static String loadable(String url) {
-        return WELCOME_PARAM.matcher(url).replaceAll("$1").replaceAll("[?&](?=#|$)", "");
+        try {
+            URI uri = new URI(url);
+            String raw = uri.getRawQuery();
+            if (raw == null) return url;
+            List<String> kept = new ArrayList<>();
+            for (String param : raw.split("&")) if (!param.split("=", 2)[0].equals("showWelcomeOnShare")) kept.add(param);
+            if (kept.size() == raw.split("&").length) return url;
+            String fragment = uri.getRawFragment();
+            // A path can't hold "?", so the first one starts the query.
+            return url.substring(0, url.indexOf('?')) + (kept.isEmpty() ? "" : "?" + String.join("&", kept))
+                + (fragment == null ? "" : "#" + fragment);
+        } catch (Exception ignored) {
+            return url;
+        }
     }
 
     /** Whether the capture screen may open a link: any https page. Whether it saves is up to capture.js once it loads. */

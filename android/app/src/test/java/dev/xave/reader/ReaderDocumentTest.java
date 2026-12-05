@@ -221,7 +221,7 @@ public final class ReaderDocumentTest {
         assertEquals("status:124", ReaderDocument.postKey("https://x.com/alice/status/124"));
         assertEquals(ReaderDocument.postKey("https://example.org/a?q=1"), ReaderDocument.postKey("https://Example.org/a/?q=1"));
         assertEquals(ReaderDocument.postKey("https://example.org/?p=1"), ReaderDocument.postKey("https://example.org/?utm_source=feed&p=1&fbclid=x"));
-        assertEquals(ReaderDocument.postKey("https://example.org/a"), ReaderDocument.postKey("https://www.example.org/a"));
+        assertEquals(ReaderDocument.postKey("https://example.org/a"), ReaderDocument.postKey("https://example.org/a#fn-1"));
         assertNull(ReaderDocument.postKey("javascript:alert(1)"));
     }
 
@@ -231,6 +231,9 @@ public final class ReaderDocumentTest {
         assertNotEquals(ReaderDocument.postKey("https://example.org/?id=1&id=2"), ReaderDocument.postKey("https://example.org/?id=2&id=1"));
         assertNotEquals(ReaderDocument.postKey("https://example.org/a%3Fp=1"), ReaderDocument.postKey("https://example.org/a?p=1"));
         assertNotEquals(ReaderDocument.postKey("https://example.org:8443/a"), ReaderDocument.postKey("https://example.org/a"));
+        assertNotEquals(ReaderDocument.postKey("https://www.example.org/a"), ReaderDocument.postKey("https://example.org/a"));
+        assertNotEquals(ReaderDocument.postKey("https://example.org/#/one"), ReaderDocument.postKey("https://example.org/#/two"));
+        assertNotEquals(ReaderDocument.postKey("https://example.org/#!/one"), ReaderDocument.postKey("https://example.org/#!/two"));
     }
 
     @Test public void substackShareLinksLoadWithoutItsWelcomePage() {
@@ -239,6 +242,10 @@ public final class ReaderDocumentTest {
         assertEquals("https://w.substack.com/p/a?r=2x", ReaderDocument.loadable("https://w.substack.com/p/a?r=2x&showWelcomeOnShare=true"));
         assertEquals("https://w.substack.com/p/a", ReaderDocument.loadable("https://w.substack.com/p/a?showWelcomeOnShare=false"));
         assertEquals("https://example.org/a?p=1", ReaderDocument.loadable("https://example.org/a?p=1"));
+        assertEquals("https://example.org/research/r&", ReaderDocument.loadable("https://example.org/research/r&"));
+        assertEquals("https://example.org/go?next=/post?showWelcomeOnShare=false&id=7",
+            ReaderDocument.loadable("https://example.org/go?next=/post?showWelcomeOnShare=false&id=7"));
+        assertEquals("https://w.substack.com/p/a?r=2x#comments", ReaderDocument.loadable("https://w.substack.com/p/a?r=2x&showWelcomeOnShare=false#comments"));
     }
 
     @Test public void sharedTextOpensItsXLinkEvenAfterAnotherLink() {
