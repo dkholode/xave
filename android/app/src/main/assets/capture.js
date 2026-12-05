@@ -37,8 +37,12 @@
   const paywall = '.paywall, [data-testid="paywall"], .gh-post-upgrade-cta, .post-access-cta';
   const signupWidgets = paywall + ', .kg-signup-card, .wp-block-jetpack-subscriptions, #mc_embed_signup';
   // Only a gate that shows text inside the post counts; Substack's sits beside the body, within the post's <article>.
-  const paywalled = post => [...(post.closest('article') || post).querySelectorAll(paywall)]
-    .some(el => el.getClientRects().length && el.innerText.trim());
+  // A theme may keep a gate in place but faded out or hidden from screen readers until it applies.
+  const shownGate = el => {
+    for (let e = el; e; e = e.parentElement) if (e.getAttribute('aria-hidden') === 'true' || getComputedStyle(e).opacity === '0') return false;
+    return el.getClientRects().length > 0 && !!el.innerText.trim();
+  };
+  const paywalled = post => [...(post.closest('article') || post).querySelectorAll(paywall)].some(shownGate);
   const status = isX && location.pathname.match(/^\/(?:([^/]+)|i\/web)\/status(?:es)?\/(\d+)/);
   const posts = new Map();
   let author = status && status[1] && !['i', 'web'].includes(status[1]) ? status[1].toLowerCase() : '';
@@ -281,9 +285,10 @@
       if (cover && !root.contains(cover)) blocks.push(image(cover));
     }
     walk(root); flush();
-    // A blog post often ends with the author asking you to subscribe, as a paragraph whose link says so. "Subscriber"
-    // and "unsubscribe" don't count.
-    while (!isX && blocks[blocks.length-1]?.kind === 'text' && blocks[blocks.length-1].runs?.some(r => r.url && /\bsubscrib(e|ing)\b/i.test(r.text))) blocks.pop();
+    // A blog post often ends with the author asking you to subscribe, as a paragraph whose link starts with the invitation,
+    // as in "Subscribe to my newsletter". "Subscriber growth" and code such as PushManager.subscribe() don't count.
+    while (!isX && blocks[blocks.length-1]?.kind === 'text'
+        && blocks[blocks.length-1].runs?.some(r => r.url && !r.code && /^subscrib(e|ing)\b/i.test(r.text.trim()))) blocks.pop();
     return {title, blocks};
   }
 

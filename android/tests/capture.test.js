@@ -176,6 +176,9 @@ test('A blog post drops a closing linked subscribe paragraph and signup widgets 
   const growth = fixture(`${feed}<article><h1>Forecast</h1><p>${paragraph}</p><p>Our forecast depends on <a href="/report">subscriber growth</a> in December.</p></article>`);
   assert(JSON.stringify(growth.capture().blocks).includes('Our forecast depends on'), 'Dropped a closing paragraph linking to subscriber figures');
   growth.close();
+  const api = fixture(`${feed}<article><h1>Push</h1><p>${paragraph}</p><p>Call <a href="https://developer.mozilla.org/"><code>PushManager.subscribe()</code></a> after a click.</p></article>`);
+  assert(JSON.stringify(api.capture().blocks).includes('after a click'), 'Dropped a closing paragraph linking to an API');
+  api.close();
 });
 test('A paid post shows that only its free part loaded and asks for sign-in when that part is too short', () => {
   const free = fixture(`${feed}<article><h1>Free part</h1><p>${paragraph}</p><aside class="gh-post-upgrade-cta"><p>This post is for paying subscribers only.</p></aside></article>`);
@@ -188,6 +191,12 @@ test('A paid post shows that only its free part loaded and asks for sign-in when
   locked.close();
   const open = fixture(`${feed}<article><h1>Open</h1><p>${paragraph}</p><div class="paywall" hidden>Subscribe</div><div class="paywall"></div></article><aside><div class="post-access-cta">Members get more</div></aside>`);
   assert(open.summary().paywall === false, 'Reported a paywall on a free post');
+  const gate = open.doc.createElement('div');
+  gate.className = 'gh-post-upgrade-cta'; gate.textContent = 'Members only from here'; gate.style.opacity = '0'; gate.setAttribute('aria-hidden', 'true');
+  open.doc.querySelector('article').append(gate);
+  assert(open.summary().paywall === false, 'Reported a faded-out gate as a paywall');
+  gate.style.opacity = '1'; gate.removeAttribute('aria-hidden');
+  assert(open.summary().paywall === true, 'Missed the gate once it showed');
   open.close();
 });
 test('A loaded page without a feed or with several posts reports that capture will refuse it', () => {
