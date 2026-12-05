@@ -45,6 +45,7 @@ import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.json.JSONTokener;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
@@ -56,6 +57,7 @@ import java.nio.file.StandardCopyOption;
 import java.text.DateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
@@ -864,8 +866,9 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Each stored image's pixel size and, when light is set, the factor that whitens its off-white paper, plus the
-     * address of each stored GIF clip. It decodes image files, so it runs off the UI thread.
+     * Each stored image's pixel size, the first frame of an animated one, and, when light is set, the factor that
+     * whitens its off-white paper, plus the address of each stored GIF clip. It decodes image files, so it runs off the
+     * UI thread.
      */
     private static Map<String, ReaderDocument.Picture> pictures(JSONObject doc, File file, boolean light) {
         Map<String, ReaderDocument.Picture> pictures = new HashMap<>();
@@ -901,9 +904,30 @@ public class MainActivity extends Activity {
                     if (small != null) small.recycle();
                 }
             }
-            pictures.put(name, new ReaderDocument.Picture("images/" + name, size.outWidth, size.outHeight, lift));
+            String still = name.endsWith(".gif") || name.endsWith(".webp") ? stillFrame(path, size) : null;
+            pictures.put(name, new ReaderDocument.Picture("images/" + name, size.outWidth, size.outHeight, lift, still));
         }
         return pictures;
+    }
+
+    /** An animated image's first frame as a PNG address, at most about 1200 pixels wide, or null for a still image. */
+    private static String stillFrame(String path, BitmapFactory.Options size) {
+        Bitmap frame = null;
+        // Without a frame the image shows as saved, moving, so a decode failure costs stillness, not the image.
+        try {
+            if (!ReaderDocument.animated(Files.readAllBytes(new File(path).toPath()))) return null;
+            BitmapFactory.Options sample = new BitmapFactory.Options();
+            sample.inSampleSize = Integer.highestOneBit(Math.max(1, size.outWidth / 1200));
+            frame = BitmapFactory.decodeFile(path, sample);
+            if (frame == null) return null;
+            ByteArrayOutputStream png = new ByteArrayOutputStream();
+            frame.compress(Bitmap.CompressFormat.PNG, 100, png);
+            return "data:image/png;base64," + Base64.getEncoder().encodeToString(png.toByteArray());
+        } catch (Exception | OutOfMemoryError e) {
+            return null;
+        } finally {
+            if (frame != null) frame.recycle();
+        }
     }
 
     /** The stored image or GIF clip a reader address names, or null for any other address. */

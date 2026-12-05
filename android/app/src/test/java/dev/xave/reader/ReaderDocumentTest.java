@@ -307,6 +307,48 @@ public final class ReaderDocumentTest {
         assertTrue("Saved clips are blocked", shown.contains("media-src data: 'self'"));
     }
 
+    // A 1x1 GIF89a with a two-color table, a looping extension, and the given number of frames.
+    private static byte[] gif(int frames) {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        out.writeBytes("GIF89a".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+        out.writeBytes(new byte[]{1, 0, 1, 0, (byte) 0x80, 0, 0, 0, 0, 0, (byte) 0xff, (byte) 0xff, (byte) 0xff});
+        out.writeBytes(new byte[]{0x21, (byte) 0xff, 11});
+        out.writeBytes("NETSCAPE2.0".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+        out.writeBytes(new byte[]{3, 1, 0, 0, 0});
+        for (int i = 0; i < frames; i++) {
+            out.writeBytes(new byte[]{0x21, (byte) 0xf9, 4, 0, 10, 0, 0, 0});
+            out.writeBytes(new byte[]{0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 1, 0});
+        }
+        out.write(0x3b);
+        return out.toByteArray();
+    }
+
+    // A WebP header with an extended chunk whose flags are given; animated WebPs set bit 1.
+    private static byte[] webp(int flags) {
+        byte[] head = "RIFF\0\0\0\0WEBPVP8X\12\0\0\0".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+        byte[] bytes = java.util.Arrays.copyOf(head, 30);
+        bytes[20] = (byte) flags;
+        return bytes;
+    }
+
+    @Test public void onlyImagesWithSeveralFramesCountAsAnimated() {
+        assertTrue("Missed an animated GIF", ReaderDocument.animated(gif(2)));
+        assertFalse("Treated a single-frame GIF as animated", ReaderDocument.animated(gif(1)));
+        assertTrue("Missed an animated WebP", ReaderDocument.animated(webp(0x02)));
+        assertFalse("Treated a still WebP with transparency as animated", ReaderDocument.animated(webp(0x10)));
+        assertFalse("Treated a PNG as animated", ReaderDocument.animated(new byte[]{(byte) 0x89, 'P', 'N', 'G', 13, 10, 26, 10, 0, 0, 0, 0, 0, 0}));
+    }
+
+    @Test public void animatedImagesShowTheirFirstFrameAndPlayWhenTapped() throws Exception {
+        JSONObject pictured = new JSONObject().put("blocks", new JSONArray()
+            .put(new JSONObject().put("kind", "image").put("file", "0.gif").put("text", "Image"))
+            .put(new JSONObject().put("kind", "image").put("file", "1.webp").put("text", "A cat")));
+        String shown = ReaderDocument.html(pictured, false, name -> new ReaderDocument.Picture("images/" + name, 0, 0, 1, "data:image/png;base64,AA=="));
+        assertTrue("Animated image not replaced by its first frame", shown.contains("<a href=\"images/0.gif\"><img src=\"data:image/png;base64,AA==\" alt=\"Image\"></a>"));
+        assertTrue("No hint that a tap plays it", shown.contains("<figcaption>GIF, tap to play</figcaption>") && shown.contains("<figcaption>A cat · GIF, tap to play</figcaption>"));
+        assertFalse("The moving image still shows in the page", shown.contains("src=\"images/"));
+    }
+
     @Test public void offWhitePaperBrightensOnlyWhereThePictureAsksAndExportsDoNotLinkImages() throws Exception {
         JSONObject pictured = new JSONObject().put("blocks", new JSONArray()
             .put(new JSONObject().put("kind", "image").put("file", "0.jpg"))

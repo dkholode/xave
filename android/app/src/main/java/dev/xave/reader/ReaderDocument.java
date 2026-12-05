@@ -1,6 +1,7 @@
 package dev.xave.reader;
 
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -51,14 +52,21 @@ final class ReaderDocument {
         + "figure{margin:16px 0}"
         + ".print-info{font:11px/1.4 sans-serif;margin-top:32px}";
 
-    /** A stored image as the page shows it. lift above 1 brightens it on screen, never in print. */
+    /**
+     * A stored image as the page shows it. lift above 1 brightens it on screen, never in print. still, when set, is the
+     * first frame of an animated image, shown in its place so an e-ink screen stays still until the reader taps it.
+     */
     static final class Picture {
-        final String src;
+        final String src, still;
         final int width, height;
         final float lift;
 
         Picture(String src, int width, int height, float lift) {
-            this.src = src; this.width = width; this.height = height; this.lift = lift;
+            this(src, width, height, lift, null);
+        }
+
+        Picture(String src, int width, int height, float lift, String still) {
+            this.src = src; this.width = width; this.height = height; this.lift = lift; this.still = still;
         }
     }
 
@@ -348,6 +356,34 @@ final class ReaderDocument {
         }
     }
 
+    /** Whether a stored GIF or WebP has more than one frame. Blogs save GIFs as images, unlike X's mp4 clips. */
+    static boolean animated(byte[] bytes) {
+        if (bytes.length > 20 && new String(bytes, 0, 4, StandardCharsets.ISO_8859_1).equals("RIFF")
+                && new String(bytes, 8, 8, StandardCharsets.ISO_8859_1).equals("WEBPVP8X")) {
+            return (bytes[20] & 0x02) != 0;
+        }
+        if (bytes.length < 13 || !new String(bytes, 0, 3, StandardCharsets.ISO_8859_1).equals("GIF")) return false;
+        int at = 13 + ((bytes[10] & 0x80) != 0 ? 3 << ((bytes[10] & 0x07) + 1) : 0);
+        int frames = 0;
+        while (at < bytes.length) {
+            int kind = bytes[at] & 0xff;
+            if (kind == 0x2C) {
+                if (++frames > 1) return true;
+                if (at + 10 > bytes.length) return false;
+                int flags = bytes[at + 9] & 0xff;
+                at += 10 + ((flags & 0x80) != 0 ? 3 << ((flags & 0x07) + 1) : 0) + 1;
+            } else if (kind == 0x21) {
+                at += 2;
+            } else {
+                return false;
+            }
+            // Image data and extensions both end in sub-blocks, each led by its length, until a zero length.
+            while (at < bytes.length && (bytes[at] & 0xff) != 0) at += (bytes[at] & 0xff) + 1;
+            at++;
+        }
+        return false;
+    }
+
     static String imageExtension(String contentType) {
         String type = contentType == null ? "" : contentType.split(";")[0].trim().toLowerCase(Locale.ROOT);
         switch (type) {
@@ -518,13 +554,14 @@ final class ReaderDocument {
                     html.append(" controls loop muted playsinline preload=\"metadata\" aria-label=\"").append(text).append("\"></video></figure>");
                 } else if (picture != null) {
                     // Width and height reserve the image's space before it loads, so the page doesn't shift under the reader.
-                    String img = "<img src=\"" + picture.src + "\" alt=\"" + text + "\""
+                    String img = "<img src=\"" + (picture.still != null ? picture.still : picture.src) + "\" alt=\"" + text + "\""
                         + (picture.width > 0 && picture.height > 0 ? " width=\"" + picture.width + "\" height=\"" + picture.height + "\"" : "")
                         + (picture.lift > 1 ? " style=\"--lift:" + String.format(Locale.ROOT, "%.3f", picture.lift) + "\"" : "") + ">";
                     html.append("<figure>").append(zoom ? "<a href=\"" + picture.src + "\">" + img + "</a>" : img);
-                    if (!text.isEmpty() && !"Image".equals(text)) {
-                        html.append("<figcaption>").append(caption).append("</figcaption>");
-                    }
+                    String label = !text.isEmpty() && !"Image".equals(text) ? caption : "";
+                    // Tapping opens the image full size, which plays an animated one.
+                    if (picture.still != null && zoom) label += (label.isEmpty() ? "" : " · ") + "GIF, tap to play";
+                    if (!label.isEmpty()) html.append("<figcaption>").append(label).append("</figcaption>");
 
                     html.append("</figure>");
                 } else {
