@@ -81,7 +81,7 @@ shows the version you have.
 - Open the full reading view before capturing an X Article. Unusual Article
   layouts may capture incompletely.
 - A blog post's page must have exactly one `<article>`, so a blog's home page
-  isn't saved. Text the site adds at the end of every post, such as a subscribe
+  that lists several posts isn't saved. Text the site adds at the end of every post, such as a subscribe
   line or related posts, may be saved with it. A paid Substack post saves only
   what the page shows you, so sign in first.
 - Loaded images are saved within size and time limits. Missing images are
@@ -98,13 +98,13 @@ shows the version you have.
 
 ## Privacy
 
-Your library and X sign-in stay on your device. Xave has no account, server,
+Your library and sign-ins stay on your device. Xave has no account, server,
 analytics, or ads, and it doesn't use cloud backup. On Android 12 and later,
 Android's transfer to a new phone copies your library but not your sign-in.
 Uninstalling the app or clearing its data deletes the library. **⋮ > Back up
 library** saves it to one zip file, and **⋮ > Restore a backup** adds it back on
-this or another device. **⋮ > Sign out of X** removes your X sign-in and keeps
-the library.
+this or another device. **⋮ > Sign out of all sites** removes every sign-in,
+including X and Substack, and keeps the library.
 
 Xave saves pages you can already open in your own browser, for your personal
 reading. Respect content owners' rights and X's terms.

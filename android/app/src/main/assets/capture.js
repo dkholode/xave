@@ -1,8 +1,11 @@
 /* Runs only in the online browser. No native JS bridge is exposed to websites. */
 (() => {
+  const xSite = host => /(^|\.)(x|twitter)\.com$/i.test(host);
   // Same post, same collector: photo overlays and query changes keep posts that X has scrolled out of the page.
+  // Off X the query can name the post, as in WordPress's /?p=123.
   const pageKey = href => {
     const url = new URL(href);
+    if (!xSite(url.hostname)) return url.origin + url.pathname + url.search;
     const match = url.pathname.match(/^\/(?:[^/]+|i\/web)\/status(?:es)?\/(\d+)/);
     return match ? 'status:' + match[1] : url.origin + url.pathname;
   };
@@ -12,15 +15,16 @@
   }
   const source = location.href;
   const key = pageKey(source);
-  const isX = /(^|\.)(x|twitter)\.com$/i.test(location.hostname);
+  const isX = xSite(location.hostname);
+  const substackBody = '.available-content .body.markup';
   // Off X, only blog posts save: the page must declare an RSS or Atom feed. Substack marks its post body;
   // other blogs wrap a post page in one <article>, while their index pages list several.
   function blogPost() {
-    if (isX || !document.querySelector('link[rel~="alternate"][type="application/rss+xml"], link[rel~="alternate"][type="application/atom+xml"]')) return null;
+    if (isX || !document.querySelector('link[rel~="alternate"][type^="application/rss+xml"], link[rel~="alternate"][type^="application/atom+xml"]')) return null;
     const articles = document.querySelectorAll('article');
-    return document.querySelector('.available-content .body.markup') || (articles.length === 1 ? articles[0] : null);
+    return document.querySelector(substackBody) || (articles.length === 1 ? articles[0] : null);
   }
-  const status = location.pathname.match(/^\/(?:([^/]+)|i\/web)\/status(?:es)?\/(\d+)/);
+  const status = isX && location.pathname.match(/^\/(?:([^/]+)|i\/web)\/status(?:es)?\/(\d+)/);
   const posts = new Map();
   let author = status && status[1] && !['i', 'web'].includes(status[1]) ? status[1].toLowerCase() : '';
   const clean = s => (s || '').replace(/\u00a0/g, ' ').trim();
@@ -151,11 +155,13 @@
     // Anonymous status pages render the Article inline, marked by data-article-part instead of test IDs.
     const xBody = document.querySelector('[data-testid="twitterArticleRichTextView"], [data-article-part="body"]');
     const root = xArticle || xBody || blogPost();
+    const substack = root.matches(substackBody);
     // Substack's title sits above its post body, outside root.
-    const title = clean(document.querySelector('[data-testid="twitter-article-title"], [data-article-part="title"], h1.post-title')?.innerText
+    const title = clean(document.querySelector(substack ? 'h1.post-title' : '[data-testid="twitter-article-title"], [data-article-part="title"]')?.innerText
       || root.querySelector('h1')?.innerText || document.title);
     const blocks = [];
-    const excluded = 'nav,footer,aside,script,style,noscript,form,button,[role="navigation"],[hidden],[aria-hidden="true"],.subscription-widget-wrap,.button-wrapper';
+    const excluded = 'nav,footer,aside,script,style,noscript,form,button,[role="navigation"],[hidden],[aria-hidden="true"]'
+      + (substack ? ',.subscription-widget-wrap,.button-wrapper' : '');
     let pending = [], pendingContext = {}, skippedTitle = false;
     let lastListBlock = null, lastListContext = null;
     function flush() {
@@ -252,7 +258,9 @@
   function summary() {
     if (pageKey(location.href) !== key) return {article: false, status: false, posts: 0, linked: false, articleLength: 0};
     scan();
-    const view = isX ? document.querySelector(articleView) : blogPost();
+    const blog = !isX && blogPost();
+    // A blog body counts once it holds the text capture() needs, so auto-save waits for text that loads after the page.
+    const view = isX ? document.querySelector(articleView) : blog && blog.innerText.trim().length >= 100 ? blog : null;
     return {article: !!view, status: !!status, posts: posts.size, linked: !!status && posts.has(status[2]),
       articleLength: view ? view.innerText.length : 0};
   }

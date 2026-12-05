@@ -7,6 +7,7 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.time.format.FormatStyle;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.Function;
@@ -23,6 +24,8 @@ final class ReaderDocument {
     private static final Pattern STATUS_PATH = Pattern.compile("/(?:[^/]+|i/web)/status(?:es)?/(\\d+)");
     private static final Pattern ARTICLE_PATH = Pattern.compile("/(?:i|[^/]+)/article/(\\d+)");
     private static final Pattern SHARED_LINK = Pattern.compile("https?://[^\\s<>]+", Pattern.CASE_INSENSITIVE);
+    // Shares of one post carry different tracking values, and Substack rewrites some while its page loads.
+    private static final Pattern TRACKING_PARAM = Pattern.compile("utm_.*|fbclid|gclid|ref|r|showWelcomeOnShare|triedRedirect");
 
     /** Reading styles shared by the screen, print, and exported files. */
     private static final String STYLE = ""
@@ -224,10 +227,22 @@ final class ReaderDocument {
                 if (article.lookingAt()) return "article:" + article.group(1);
                 return "x.com" + path.replaceAll("/+$", "");
             }
-            return uri.getHost().toLowerCase(Locale.ROOT) + path.replaceAll("/+$", "");
+            String port = uri.getPort() == -1 || uri.getPort() == 443 ? "" : ":" + uri.getPort();
+            return uri.getHost().toLowerCase(Locale.ROOT) + port + path.replaceAll("/+$", "") + query(uri.getRawQuery());
         } catch (Exception ignored) {
             return null;
         }
+    }
+
+    /** A query's parameters other than tracking ones, sorted, since off X the query can name the post, as in /?p=123. */
+    private static String query(String raw) {
+        if (raw == null) return "";
+        List<String> kept = new ArrayList<>();
+        for (String param : raw.split("&")) {
+            if (!param.isEmpty() && !TRACKING_PARAM.matcher(param.split("=", 2)[0]).matches()) kept.add(param);
+        }
+        Collections.sort(kept);
+        return kept.isEmpty() ? "" : "?" + String.join("&", kept);
     }
 
     /** Whether the capture screen may open a link: any https page. Whether it saves is up to capture.js once it loads. */
@@ -244,11 +259,12 @@ final class ReaderDocument {
     static boolean capturedFrom(String page, String source) {
         String key = postKey(page);
         if (key == null || !key.equals(postKey(source))) return false;
-        return "https".equalsIgnoreCase(URI.create(page).getScheme());
+        return "https".equalsIgnoreCase(URI.create(page).getScheme()) && "https".equalsIgnoreCase(URI.create(source).getScheme());
     }
 
     /**
-     * The link to open from shared text: its first X link, else its first https link, else its first web link, else null.
+     * The link to open from shared text: its first X link, else its first t.co link, else its first https link, else its
+     * first web link, else null.
      * A post shared with its text can carry a t.co link of its own before the post's link.
      */
     static String sharedLink(String text) {
@@ -258,6 +274,9 @@ final class ReaderDocument {
         while (match.find()) links.add(match.group().replaceAll("[)\\],.]+$", ""));
         for (String link : links) {
             if (capturable(link) && xHost(URI.create(link).getHost())) return link;
+        }
+        for (String link : links) {
+            if (capturable(link) && "t.co".equalsIgnoreCase(URI.create(link).getHost())) return link;
         }
         for (String link : links) {
             if (capturable(link)) return link;

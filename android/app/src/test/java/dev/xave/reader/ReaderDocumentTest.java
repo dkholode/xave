@@ -2,6 +2,7 @@ package dev.xave.reader;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -218,8 +219,15 @@ public final class ReaderDocumentTest {
         assertEquals("status:123", ReaderDocument.postKey("https://x.com/i/web/status/123"));
         assertEquals("article:55", ReaderDocument.postKey("https://x.com/i/article/55"));
         assertEquals("status:124", ReaderDocument.postKey("https://x.com/alice/status/124"));
-        assertEquals("example.org/a", ReaderDocument.postKey("https://Example.org/a/?q=1"));
+        assertEquals("example.org/a?q=1", ReaderDocument.postKey("https://Example.org/a/?q=1"));
+        assertEquals("writer.substack.com/p/a", ReaderDocument.postKey("https://writer.substack.com/p/a?r=2x&utm_campaign=post&showWelcomeOnShare=false"));
+        assertEquals("example.org?b=2&p=1", ReaderDocument.postKey("https://example.org/?utm_source=feed&p=1&b=2"));
+        assertEquals("example.org:8443/a", ReaderDocument.postKey("https://example.org:8443/a"));
         assertNull(ReaderDocument.postKey("javascript:alert(1)"));
+    }
+
+    @Test public void blogPostsNamedByTheirQueryKeepSeparateKeys() {
+        assertNotEquals(ReaderDocument.postKey("https://example.org/?p=123"), ReaderDocument.postKey("https://example.org/?p=456"));
     }
 
     @Test public void sharedTextOpensItsXLinkEvenAfterAnotherLink() {
@@ -227,6 +235,7 @@ public final class ReaderDocumentTest {
         assertEquals("https://t.co/AbC123", ReaderDocument.sharedLink("via https://t.co/AbC123)"));
         assertEquals("https://x.com/alice/status/9", ReaderDocument.sharedLink("Worth it https://t.co/AbC123\n\nhttps://x.com/alice/status/9"));
         assertEquals("https://example.org/a", ReaderDocument.sharedLink("only https://example.org/a"));
+        assertEquals("https://t.co/Post123", ReaderDocument.sharedLink("Read https://example.org/story then https://t.co/Post123"));
         assertNull(ReaderDocument.sharedLink("no link here"));
     }
 
@@ -246,6 +255,8 @@ public final class ReaderDocumentTest {
         assertFalse(ReaderDocument.capturedFrom(null, "https://x.com/alice/status/1"));
         assertTrue(ReaderDocument.capturedFrom("https://example.org/a-post", "https://example.org/a-post/"));
         assertFalse(ReaderDocument.capturedFrom("https://example.org/a-post", "https://example.org/other-post"));
+        assertFalse(ReaderDocument.capturedFrom("https://example.org/?p=1", "https://example.org/?p=2"));
+        assertFalse(ReaderDocument.capturedFrom("https://example.org/a-post", "http://example.org/a-post"));
     }
 
     @Test public void storedImagesRenderByNameAndUnsafeNamesFallBackToPlaceholders() throws Exception {

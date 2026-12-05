@@ -311,7 +311,7 @@ public class MainActivity extends Activity {
         top.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
         search = new EditText(this);
         top.addView(icon("⋮", "More options", v -> popup(v, new String[]{"Search", "Delete", "Auto-save", "Theme",
-                "Back up library", "Restore a backup", "Sign out of X", "About"}, which -> {
+                "Back up library", "Restore a backup", "Sign out of all sites", "About"}, which -> {
             if (which == 0) { search.setVisibility(View.VISIBLE); search.requestFocus(); }
             else if (which == 1) showSelection(null);
             else if (which == 2) chooseSaving();
@@ -1302,13 +1302,13 @@ public class MainActivity extends Activity {
     }
 
     private void signOut() {
-        new AlertDialog.Builder(this).setMessage("Sign out of X? Xave forgets your X sign-in on this device. Your library stays.")
+        new AlertDialog.Builder(this).setMessage("Sign out of all sites? Xave forgets every sign-in in its browser on this device, including X and Substack. Your library stays.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Sign out", (d,w) -> {
                 CookieManager.getInstance().removeAllCookies(null);
                 CookieManager.getInstance().flush();
                 android.webkit.WebStorage.getInstance().deleteAllData();
-                Toast.makeText(this, "Signed out of X", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "Signed out of all sites", Toast.LENGTH_SHORT).show();
             }).show();
     }
 

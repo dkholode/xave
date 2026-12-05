@@ -72,6 +72,30 @@ test('A Substack post saves its body and title without subscribe widgets', () =>
   assert(!/Subscribe/.test(text), 'Captured a subscribe widget');
   f.close();
 });
+test('A blog post whose text loads after the page does not count as loaded until it has text', () => {
+  const f = fixture(`${feed}<article><h1>Late post</h1><div class="body"></div></article>`);
+  assert(f.summary().article === false, 'Counted an empty post body as loaded');
+  f.doc.querySelector('.body').innerHTML = `<p>${paragraph}</p>`;
+  assert(f.summary().article === true, 'Missed the post body once its text arrived');
+  f.close();
+});
+test('Substack widget rules do not remove text from other blogs', () => {
+  const f = fixture(`${feed}<article><h1>Course notes</h1><p>${paragraph}</p><p class="button-wrapper">Download the course notes.</p></article>`);
+  assert(JSON.stringify(f.capture().blocks).includes('Download the course notes.'), 'Dropped a paragraph with a Substack class name');
+  f.close();
+});
+test('A blog post at a path shaped like an X post saves as a blog post', () => {
+  const f = fixture(`<link rel="alternate" type="application/rss+xml; charset=utf-8" href="/feed"><article><h1>Status report</h1><p>${paragraph}</p></article>`, 'https://example.org/team/status/7');
+  const doc = f.capture();
+  assert(!doc.error && doc.title === 'Status report', 'Not saved as a blog post: ' + JSON.stringify(doc));
+  f.close();
+});
+test('Moving to another post by its query starts over with the new link', () => {
+  const f = fixture(`${feed}<article><h1>A post</h1><p>${paragraph}</p></article>`, 'https://example.org/?p=1');
+  f.location.href = 'https://example.org/?p=2'; f.install();
+  assert(f.capture().source === 'https://example.org/?p=2', 'Kept the previous post as the source');
+  f.close();
+});
 test('A blog index page listing several posts is refused', () => {
   const f = fixture(`${feed}<article><h2>First</h2><p>${paragraph}</p></article><article><h2>Second</h2><p>${paragraph}</p></article>`);
   assert(!!f.capture().error && f.summary().article === false, 'Saved a list of posts as one');
