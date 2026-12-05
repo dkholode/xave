@@ -96,6 +96,28 @@ test('Moving to another post by its query starts over with the new link', () => 
   assert(f.capture().source === 'https://example.org/?p=2', 'Kept the previous post as the source');
   f.close();
 });
+test('Only text a blog post saves counts toward it having loaded', () => {
+  const f = fixture(`${feed}<article><h1>A title long enough to look like text on its own when counted</h1><div class="body"></div><footer>${paragraph}</footer></article>`);
+  assert(f.summary().article === false, 'Counted the title and footer as the post body');
+  f.close();
+});
+test('A blog post saves its own body, not an element marked up like an X Article inside it', () => {
+  const f = fixture(`${feed}<article><h1>Outer post</h1><p>${paragraph}</p><blockquote data-article-part="body"><p>A quoted excerpt.</p></blockquote></article>`);
+  const text = JSON.stringify(f.capture().blocks);
+  assert(text.includes('An article should remain readable') && text.includes('A quoted excerpt.'), 'Saved only part of the post');
+  f.close();
+});
+test('Relative links in a blog post follow its base element', () => {
+  const f = fixture(`<base href="https://example.org/archive/">${feed}<article><h1>Linked</h1><p>${paragraph}<a href="further">More</a></p></article>`, 'https://example.org/posts/current');
+  assert(JSON.stringify(f.capture().blocks).includes('https://example.org/archive/further'), 'Resolved a relative link against the page instead of its base');
+  f.close();
+});
+test('A blog post shown by a route in its fragment keeps that route as its source', () => {
+  const f = fixture(`${feed}<article><h1>Two</h1><p>${paragraph}</p></article>`, 'https://example.org/#/one');
+  f.location.href = 'https://example.org/#/two';
+  assert(f.capture().source === 'https://example.org/#/two', 'Saved the post under the previous route');
+  f.close();
+});
 test('A blog index page listing several posts is refused', () => {
   const f = fixture(`${feed}<article><h2>First</h2><p>${paragraph}</p></article><article><h2>Second</h2><p>${paragraph}</p></article>`);
   assert(!!f.capture().error && f.summary().article === false, 'Saved a list of posts as one');

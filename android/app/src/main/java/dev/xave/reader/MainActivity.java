@@ -540,6 +540,7 @@ public class MainActivity extends Activity {
         String link = ReaderDocument.sharedLink(input);
         String url = link != null ? link : input.trim();
         if (!url.contains("://")) url = "https://" + url;
+        url = ReaderDocument.loadable(url);
         String key = ReaderDocument.capturable(url) ? ReaderDocument.postKey(url) : null;
         if (key == null) { openOnline(url); return; }
         if (saving.contains(key)) {
@@ -587,6 +588,7 @@ public class MainActivity extends Activity {
     private void openOnline(String input, boolean review) {
         String url = input.trim();
         if (!url.contains("://")) url = "https://" + url;
+        url = ReaderDocument.loadable(url);
         if (!ReaderDocument.capturable(url)) {
             error("Paste an https link to an X post, Substack post, or blog post."); return;
         }

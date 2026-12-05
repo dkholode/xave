@@ -7,7 +7,6 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.time.format.FormatStyle;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.Function;
@@ -24,8 +23,9 @@ final class ReaderDocument {
     private static final Pattern STATUS_PATH = Pattern.compile("/(?:[^/]+|i/web)/status(?:es)?/(\\d+)");
     private static final Pattern ARTICLE_PATH = Pattern.compile("/(?:i|[^/]+)/article/(\\d+)");
     private static final Pattern SHARED_LINK = Pattern.compile("https?://[^\\s<>]+", Pattern.CASE_INSENSITIVE);
-    // Shares of one post carry different tracking values, and Substack rewrites some while its page loads.
-    private static final Pattern TRACKING_PARAM = Pattern.compile("utm_.*|fbclid|gclid|ref|r|showWelcomeOnShare|triedRedirect");
+    // Shares of one post carry different tracking values. Only names no site uses to pick a page are dropped.
+    private static final Pattern TRACKING_PARAM = Pattern.compile("utm_.*|fbclid|gclid");
+    private static final Pattern WELCOME_PARAM = Pattern.compile("([?&])showWelcomeOnShare=[^&#]*&?");
 
     /** Reading styles shared by the screen, print, and exported files. */
     private static final String STYLE = ""
@@ -228,21 +228,25 @@ final class ReaderDocument {
                 return "x.com" + path.replaceAll("/+$", "");
             }
             String port = uri.getPort() == -1 || uri.getPort() == 443 ? "" : ":" + uri.getPort();
-            return uri.getHost().toLowerCase(Locale.ROOT) + port + path.replaceAll("/+$", "") + query(uri.getRawQuery());
+            return uri.getHost().toLowerCase(Locale.ROOT) + port + uri.getRawPath().replaceAll("/+$", "") + query(uri.getRawQuery());
         } catch (Exception ignored) {
             return null;
         }
     }
 
-    /** A query's parameters other than tracking ones, sorted, since off X the query can name the post, as in /?p=123. */
+    /** A query's parameters other than tracking ones, in order, since off X the query can name the post, as in /?p=123. */
     private static String query(String raw) {
         if (raw == null) return "";
         List<String> kept = new ArrayList<>();
         for (String param : raw.split("&")) {
             if (!param.isEmpty() && !TRACKING_PARAM.matcher(param.split("=", 2)[0]).matches()) kept.add(param);
         }
-        Collections.sort(kept);
         return kept.isEmpty() ? "" : "?" + String.join("&", kept);
+    }
+
+    /** The link to load: Substack shows a subscribe page in place of the post when a share link asks it to welcome you. */
+    static String loadable(String url) {
+        return WELCOME_PARAM.matcher(url).replaceAll("$1").replaceAll("[?&](?=#|$)", "");
     }
 
     /** Whether the capture screen may open a link: any https page. Whether it saves is up to capture.js once it loads. */

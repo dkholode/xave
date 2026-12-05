@@ -20,7 +20,7 @@
   // Off X, only blog posts save: the page must declare an RSS or Atom feed. Substack marks its post body;
   // other blogs wrap a post page in one <article>, while their index pages list several.
   function blogPost() {
-    if (isX || !document.querySelector('link[rel~="alternate"][type^="application/rss+xml"], link[rel~="alternate"][type^="application/atom+xml"]')) return null;
+    if (isX || !document.querySelector('link[rel~="alternate"][href][type^="application/rss+xml"], link[rel~="alternate"][href][type^="application/atom+xml"]')) return null;
     const articles = document.querySelectorAll('article');
     return document.querySelector(substackBody) || (articles.length === 1 ? articles[0] : null);
   }
@@ -151,14 +151,17 @@
   }
 
   function article() {
-    const xArticle = document.querySelector('[data-testid="twitterArticleReadView"]');
+    const xArticle = isX ? document.querySelector('[data-testid="twitterArticleReadView"]') : null;
     // Anonymous status pages render the Article inline, marked by data-article-part instead of test IDs.
-    const xBody = document.querySelector('[data-testid="twitterArticleRichTextView"], [data-article-part="body"]');
-    const root = xArticle || xBody || blogPost();
+    const xBody = isX ? document.querySelector('[data-testid="twitterArticleRichTextView"], [data-article-part="body"]') : null;
+    const root = isX ? xArticle || xBody : blogPost();
     const substack = root.matches(substackBody);
     // Substack's title sits above its post body, outside root.
-    const title = clean(document.querySelector(substack ? 'h1.post-title' : '[data-testid="twitter-article-title"], [data-article-part="title"]')?.innerText
-      || root.querySelector('h1')?.innerText || document.title);
+    const heading = isX ? document.querySelector('[data-testid="twitter-article-title"], [data-article-part="title"]')
+      : substack ? document.querySelector('h1.post-title') : null;
+    const title = clean(heading?.innerText || root.querySelector('h1')?.innerText || document.title);
+    // Relative links resolve as the page resolves them, which a <base> element changes.
+    const base = document.querySelector('base[href]') ? document.baseURI : source;
     const blocks = [];
     const excluded = 'nav,footer,aside,script,style,noscript,form,button,[role="navigation"],[hidden],[aria-hidden="true"]'
       + (substack ? ',.subscription-widget-wrap,.button-wrapper' : '');
@@ -238,13 +241,13 @@
       if (tag === 'EM' || tag === 'I') style.italic = true;
       if (tag === 'CODE') style.code = true;
       if (tag === 'A' && node.hasAttribute('href')) try {
-        const link = new URL(node.getAttribute('href'), source);
+        const link = new URL(node.getAttribute('href'), base);
         if (/^https?:$/.test(link.protocol) && !link.username && !link.password) style.url = link.href;
       } catch (_) { }
       node.childNodes.forEach(child => walk(child, next, style));
       if (boundary) flush();
     }
-    if (!xArticle) {
+    if (isX && !xArticle) {
       const cover = document.querySelector('[data-article-part="cover"] img');
       if (cover && !root.contains(cover)) blocks.push(image(cover));
     }
@@ -255,14 +258,16 @@
   const articleView = '[data-testid="twitterArticleReadView"], [data-testid="twitterArticleRichTextView"], [data-article-part="body"]';
   // Polled by the app so the capture screen can say how much of the thread has loaded, and so it can
   // save without a tap once the linked post or the Article's text stops changing.
+  // Text capture keeps, without titles, page clutter, or images, so loading and saving judge the same thing.
+  const readable = result => result.blocks.filter(b => b.kind !== 'image').map(b => b.text || '').join('').length;
   function summary() {
     if (pageKey(location.href) !== key) return {article: false, status: false, posts: 0, linked: false, articleLength: 0};
     scan();
-    const blog = !isX && blogPost();
-    // A blog body counts once it holds the text capture() needs, so auto-save waits for text that loads after the page.
-    const view = isX ? document.querySelector(articleView) : blog && blog.innerText.trim().length >= 100 ? blog : null;
-    return {article: !!view, status: !!status, posts: posts.size, linked: !!status && posts.has(status[2]),
-      articleLength: view ? view.innerText.length : 0};
+    const view = isX && document.querySelector(articleView);
+    // A blog post counts once it holds the text capture() needs, so auto-save waits for text that loads after the page.
+    const blogText = !isX && blogPost() ? readable(article()) : 0;
+    return {article: !!view || blogText >= 100, status: !!status, posts: posts.size, linked: !!status && posts.has(status[2]),
+      articleLength: view ? view.innerText.length : blogText};
   }
 
   function capture() {
@@ -278,9 +283,10 @@
     }
     if (isX && !document.querySelector(articleView)) return JSON.stringify({error:'Open a post or an X Article, then try again.'});
     const result = article();
-    if (result.blocks.filter(b => b.kind !== 'image').map(b => b.text || '').join('').length < 100)
+    if (readable(result) < 100)
       return JSON.stringify({error:'Not enough readable text found. Wait for the article to load or open its full reading view, then try again.'});
-    return JSON.stringify({...result, source});
+    // A blog keeps no state between polls, so its source is the page as it is now, including a route in its fragment.
+    return JSON.stringify({...result, source: isX ? source : location.href});
   }
   scan();
   const timer = setInterval(scan, 800);
