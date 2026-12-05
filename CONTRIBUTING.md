@@ -33,8 +33,8 @@ Please discuss adding one in an issue first.
 
 ## Security-sensitive code
 
-The capture script runs inside X's pages, and the reader displays content
-from them. Keep these properties intact:
+The capture script runs inside the pages Xave saves from, and the reader
+displays content from them. Keep these properties intact:
 
 - Websites never get a JavaScript bridge into the app.
 - Saved reading runs without JavaScript or network access.
