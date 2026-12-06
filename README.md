@@ -10,8 +10,8 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/dkholode/xave" alt="License"></a>
 </p>
 
-Xave is an Android app for saving X posts, threads, and Articles to read
-offline. Open a post in its built-in browser, capture what it loaded, and keep a
+Xave is an Android app for saving X posts, threads, and Articles, plus
+Substack and blog posts, to read offline. Open a post in its built-in browser, capture what it loaded, and keep a
 clean, script-free copy on your device. It runs on Android 8 or later, including
 phones, tablets, and e-ink devices such as the Boox Palma.
 
@@ -40,35 +40,40 @@ shows the version you have.
 
 ## Use
 
-1. Paste a link to an X post or Article, or use Share in the X app and pick Xave.
-   A link you already saved opens your saved copy.
-2. Let the page load. A single post or an X Article saves and opens by itself.
+1. Paste a link to an X post or Article, a Substack post, or a blog post, or use
+   Share in the X or Substack app and pick Xave. A blog post saves only if its
+   site has an RSS or Atom feed. A link you already saved opens your saved copy.
+2. Let the page load. A single post, an X Article, a Substack post, or a blog
+   post saves and opens by itself.
    If the post doesn't load, or the page can't load at all, Xave tells you and
    saves nothing. Tap **↻** to load the page again.
-3. A thread waits for you, because only scrolling loads all of its posts. Sign
+3. A paid Substack or Ghost post that shows only its free part waits for you:
+   sign in with the link on the page to save all of it. If the free part is
+   long enough to save, you can tap **Capture** to save just that.
+4. A thread waits for you, because only scrolling loads all of its posts. Sign
    in to X if it asks, expand long posts, scroll to load the posts you want,
    then tap **Capture**. Touching the page before it saves also lets you do
    this. Replies from other accounts aren't saved. If signing in with Google or
    Apple doesn't work inside Xave, sign in with your X username and password.
-4. If something is missing, press Back to return to the loaded page, scroll
+5. If something is missing, press Back to return to the loaded page, scroll
    further, and capture again. The new capture replaces the old one, after
    asking if it has fewer posts or images. A different post you tapped through
    to is saved separately. **‹** returns to the library, and a save that is
    still downloading images finishes in the background.
-5. In the reader, the **⋮** menu has text size, find, theme, share link,
-   export, the post on X, and delete, plus retry missing images when a save
+6. In the reader, the **⋮** menu has text size, find, theme, share link,
+   export, open original, and delete, plus retry missing images when a save
    is missing some. Your reading position is saved. Text starts at your system
    font size. Tap an image to open it full screen, where you can pinch to zoom.
    After **Find**, **Prev / Next** step
    through the matches; tap the match count to stop.
    **Export** saves a self-contained HTML file or opens Android's
    Print / Save as PDF dialog, if a print service is installed.
-6. **⋮ > Search** in the library finds saved items by their first line or
+7. **⋮ > Search** in the library finds saved items by their first line or
    author, and Back closes it. To delete items, long-press one or use
    **⋮ > Delete**.
-7. To always look over the page and tap **Capture** yourself, choose
+8. To always look over the page and tap **Capture** yourself, choose
    **⋮ > Auto-save** in the library, then **Review the page, then tap Capture**.
-8. To save your X bookmarks in one go, choose **⋮ > Import X bookmarks** in the
+9. To save your X bookmarks in one go, choose **⋮ > Import X bookmarks** in the
    library. Sign in to X if it asks, scroll down to list older bookmarks, then
    tap **Choose**. Check the ones you want and tap **Import**. Bookmarks
    already in your library are marked and can't be checked. Xave saves the
@@ -86,6 +91,11 @@ shows the version you have.
   verify reply relationships or guarantee a complete thread. Check each capture.
 - Open the full reading view before capturing an X Article. Unusual Article
   layouts may capture incompletely.
+- A blog post's page must hold one post: one Substack post body, or on other
+  blogs exactly one `<article>`, so a blog's home page that lists several
+  posts isn't saved. Xave leaves out subscribe boxes and a closing subscribe
+  link, and, when the site marks its post body, whatever follows it, such as
+  related posts. Other text a site adds after every post may be saved with it.
 - Loaded images are saved within size and time limits. Missing images are
   marked, and the save message counts them. **⋮ > Retry missing images** in
   the reader downloads them again without reloading the page. GIFs are saved
@@ -100,13 +110,13 @@ shows the version you have.
 
 ## Privacy
 
-Your library and X sign-in stay on your device. Xave has no account, server,
+Your library and sign-ins stay on your device. Xave has no account, server,
 analytics, or ads, and it doesn't use cloud backup. On Android 12 and later,
 Android's transfer to a new phone copies your library but not your sign-in.
 Uninstalling the app or clearing its data deletes the library. **⋮ > Back up
 library** saves it to one zip file, and **⋮ > Restore a backup** adds it back on
-this or another device. **⋮ > Sign out of X** removes your X sign-in and keeps
-the library.
+this or another device. **⋮ > Sign out of all sites** removes every sign-in,
+including X and Substack, and keeps the library.
 
 Xave saves pages you can already open in your own browser, for your personal
 reading. Respect content owners' rights and X's terms.

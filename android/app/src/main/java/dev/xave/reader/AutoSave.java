@@ -4,7 +4,7 @@ import org.json.JSONObject;
 
 /** Decides, from the capture screen's polled page summary, when a link can save without a tap. */
 final class AutoSave {
-    enum Step { WAIT, SAVE, THREAD, SCROLL }
+    enum Step { WAIT, SAVE, THREAD, SCROLL, PAYWALL }
 
     // Polls run once a second, so two unchanged polls in a row mean the page has been still for about two seconds.
     private static final int STEADY_POLLS = 2;
@@ -34,8 +34,12 @@ final class AutoSave {
         // Only scrolling loads a whole thread, so saving one on its own would keep just the first screen of it.
         boolean thread = !article && (found.optInt("posts") > 1 || importing && found.optBoolean("linked"));
         if (thread && !importing) return Step.THREAD;
-        // A thread isn't still while its last loaded post runs past the screen, since the next post loads only once reached.
-        String current = article ? "article " + found.optInt("articleLength")
+        // Saving now would keep only the free part, so you decide whether to sign in first.
+        if (found.optBoolean("paywall")) return Step.PAYWALL;
+        // A page that capture would refuse is captured once it stays that way as long as a post must stay loaded, so its
+        // error shows without waiting for the deadline. A thread isn't still while its last loaded post runs past the
+        // screen, since the next post loads only once reached.
+        String current = found.optBoolean("refused") ? "refused" : article ? "article " + found.optInt("articleLength")
             : thread ? found.optBoolean("below") ? null : "thread " + found.optInt("posts")
             : found.optBoolean("linked") ? "post" : null;
         steady = current != null && current.equals(shape) ? steady + 1 : 0;

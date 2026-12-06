@@ -1,6 +1,11 @@
 package dev.xave.reader;
 
+import java.io.DataInputStream;
+import java.io.EOFException;
+import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -23,6 +28,8 @@ final class ReaderDocument {
     private static final Pattern STATUS_PATH = Pattern.compile("/(?:[^/]+|i/web)/status(?:es)?/(\\d+)");
     private static final Pattern ARTICLE_PATH = Pattern.compile("/(?:i|[^/]+)/article/(\\d+)");
     private static final Pattern SHARED_LINK = Pattern.compile("https?://[^\\s<>]+", Pattern.CASE_INSENSITIVE);
+    // Shares of one post carry different tracking values. Only names no site uses to pick a page are dropped.
+    private static final Pattern TRACKING_PARAM = Pattern.compile("utm_.*|fbclid|gclid");
 
     /** Reading styles shared by the screen, print, and exported files. */
     private static final String STYLE = ""
@@ -49,14 +56,21 @@ final class ReaderDocument {
         + "figure{margin:16px 0}"
         + ".print-info{font:11px/1.4 sans-serif;margin-top:32px}";
 
-    /** A stored image as the page shows it. lift above 1 brightens it on screen, never in print. */
+    /**
+     * A stored image as the page shows it. lift above 1 brightens it on screen, never in print. still, when set, is the
+     * first frame of an animated image, shown in its place so an e-ink screen stays still until the reader taps it.
+     */
     static final class Picture {
-        final String src;
+        final String src, still;
         final int width, height;
         final float lift;
 
         Picture(String src, int width, int height, float lift) {
-            this.src = src; this.width = width; this.height = height; this.lift = lift;
+            this(src, width, height, lift, null);
+        }
+
+        Picture(String src, int width, int height, float lift, String still) {
+            this.src = src; this.width = width; this.height = height; this.lift = lift; this.still = still;
         }
     }
 
@@ -100,8 +114,8 @@ final class ReaderDocument {
         if (thread.matches()) {
             return new JSONObject().put("title", firstPost(document)).put("detail", thread.group()).put("source", document.optString("source"));
         }
-        String handle = handle(document.optString("source"));
-        return new JSONObject().put("title", document.optString("title")).put("detail", handle.isEmpty() ? "Article" : "@" + handle + " · Article").put("source", document.optString("source"));
+        String author = author(document.optString("source"));
+        return new JSONObject().put("title", document.optString("title")).put("detail", author.isEmpty() ? "Article" : author + " · Article").put("source", document.optString("source"));
     }
 
     /** The confirmation shown once a capture is saved, such as "Saved 6 posts by @demo_dev", plus a count of images whose download failed. */
@@ -111,8 +125,8 @@ final class ReaderDocument {
         if (thread.matches()) {
             message = "Saved " + thread.group(2) + (thread.group(2).equals("1") ? " post" : " posts") + " by @" + thread.group(1);
         } else {
-            String handle = handle(document.optString("source"));
-            message = handle.isEmpty() ? "Saved X Article" : "Saved X Article by @" + handle;
+            String source = document.optString("source"), handle = handle(source), site = site(source);
+            message = !site.isEmpty() ? "Saved article from " + site : handle.isEmpty() ? "Saved X Article" : "Saved X Article by @" + handle;
         }
         int missing = imagesNotSaved(document);
         return missing == 0 ? message : message + " · " + missing + (missing == 1 ? " image" : " images") + " not saved";
@@ -173,6 +187,22 @@ final class ReaderDocument {
         return "";
     }
 
+    /** A non-X link's host without www, or empty for X and links that don't parse. */
+    private static String site(String source) {
+        try {
+            String host = new URI(source).getHost();
+            return host == null || xHost(host) ? "" : host.toLowerCase(Locale.ROOT).replaceFirst("^www\\.", "");
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    /** Who a saved Article is by: @handle on X, the site elsewhere, or empty. */
+    private static String author(String source) {
+        String handle = handle(source);
+        return handle.isEmpty() ? site(source) : "@" + handle;
+    }
+
     /** X gives ISO times on signed-in pages and display text on anonymous ones; only the former needs formatting. */
     private static String postDate(String text) {
         try {
@@ -208,33 +238,64 @@ final class ReaderDocument {
                 if (article.lookingAt()) return "article:" + article.group(1);
                 return "x.com" + path.replaceAll("/+$", "");
             }
-            return uri.getHost().toLowerCase(Locale.ROOT) + path.replaceAll("/+$", "");
+            String port = uri.getPort() == -1 || uri.getPort() == 443 ? "" : ":" + uri.getPort();
+            // A fragment is usually an anchor in the page, but #/ and #!/ name a route to another post.
+            String fragment = uri.getRawFragment();
+            String route = fragment != null && (fragment.startsWith("/") || fragment.startsWith("!/")) ? "#" + fragment : "";
+            return uri.getHost().toLowerCase(Locale.ROOT) + port + uri.getRawPath().replaceAll("/+$", "") + query(uri.getRawQuery()) + route;
         } catch (Exception ignored) {
             return null;
         }
     }
 
-    /** Whether the capture screen may open a link: https to X, or an X short link that redirects there. */
+    /** A query's parameters other than tracking ones, in order, since off X the query can name the post, as in /?p=123. */
+    private static String query(String raw) {
+        if (raw == null) return "";
+        List<String> kept = new ArrayList<>();
+        for (String param : raw.split("&")) {
+            if (!param.isEmpty() && !TRACKING_PARAM.matcher(param.split("=", 2)[0]).matches()) kept.add(param);
+        }
+        return kept.isEmpty() ? "" : "?" + String.join("&", kept);
+    }
+
+    /** The link to load: Substack shows a subscribe page in place of the post when a share link asks it to welcome you. */
+    static String loadable(String url) {
+        try {
+            URI uri = new URI(url);
+            String raw = uri.getRawQuery();
+            if (raw == null) return url;
+            List<String> kept = new ArrayList<>();
+            for (String param : raw.split("&")) if (!param.split("=", 2)[0].equals("showWelcomeOnShare")) kept.add(param);
+            if (kept.size() == raw.split("&").length) return url;
+            String fragment = uri.getRawFragment();
+            // A path can't hold "?", so the first one starts the query.
+            return url.substring(0, url.indexOf('?')) + (kept.isEmpty() ? "" : "?" + String.join("&", kept))
+                + (fragment == null ? "" : "#" + fragment);
+        } catch (Exception ignored) {
+            return url;
+        }
+    }
+
+    /** Whether the capture screen may open a link: any https page. Whether it saves is up to capture.js once it loads. */
     static boolean capturable(String url) {
         if (!webUrl(url)) return false;
         try {
-            URI uri = new URI(url);
-            return "https".equalsIgnoreCase(uri.getScheme()) && (xHost(uri.getHost()) || "t.co".equalsIgnoreCase(uri.getHost()));
+            return "https".equalsIgnoreCase(new URI(url).getScheme());
         } catch (Exception ignored) {
             return false;
         }
     }
 
-    /** A page off X could otherwise claim any post, so a capture counts only from the X post its source names. */
+    /** A page could otherwise claim another post or page, so a capture counts only from the page its source names. */
     static boolean capturedFrom(String page, String source) {
         String key = postKey(page);
         if (key == null || !key.equals(postKey(source))) return false;
-        URI uri = URI.create(page);
-        return "https".equalsIgnoreCase(uri.getScheme()) && xHost(uri.getHost());
+        return "https".equalsIgnoreCase(URI.create(page).getScheme()) && "https".equalsIgnoreCase(URI.create(source).getScheme());
     }
 
     /**
-     * The link to open from shared text: its first X link, else its first t.co link, else its first web link, else null.
+     * The link to open from shared text: its first X link, else its first t.co link, else its first https link, else its
+     * first web link, else null.
      * A post shared with its text can carry a t.co link of its own before the post's link.
      */
     static String sharedLink(String text) {
@@ -244,6 +305,9 @@ final class ReaderDocument {
         while (match.find()) links.add(match.group().replaceAll("[)\\],.]+$", ""));
         for (String link : links) {
             if (capturable(link) && xHost(URI.create(link).getHost())) return link;
+        }
+        for (String link : links) {
+            if (capturable(link) && "t.co".equalsIgnoreCase(URI.create(link).getHost())) return link;
         }
         for (String link : links) {
             if (capturable(link)) return link;
@@ -296,6 +360,56 @@ final class ReaderDocument {
         }
     }
 
+    /**
+     * Whether a stored GIF or WebP has more than one frame. Blogs save GIFs as images, unlike X's mp4 clips. It reads
+     * only as far as the second frame, skipping image data, so a large GIF never sits in memory whole.
+     */
+    static boolean animated(InputStream stream) throws IOException {
+        DataInputStream in = new DataInputStream(stream);
+        byte[] head = new byte[13];
+        try {
+            in.readFully(head);
+            if (new String(head, 0, 4, StandardCharsets.ISO_8859_1).equals("RIFF")) {
+                byte[] rest = new byte[8];
+                in.readFully(rest);
+                return new String(head, 8, 5, StandardCharsets.ISO_8859_1).equals("WEBPV")
+                    && new String(rest, 0, 3, StandardCharsets.ISO_8859_1).equals("P8X") && (rest[7] & 0x02) != 0;
+            }
+            if (!new String(head, 0, 3, StandardCharsets.ISO_8859_1).equals("GIF")) return false;
+            skip(in, colorTable(head[10]));
+            int frames = 0;
+            for (int kind = in.read(); kind != -1; kind = in.read()) {
+                if (kind == 0x2C) {
+                    byte[] descriptor = new byte[9];
+                    in.readFully(descriptor);
+                    skip(in, colorTable(descriptor[8]) + 1);
+                } else if (kind == 0x21) {
+                    in.readUnsignedByte();
+                } else {
+                    return false;
+                }
+                // Image data and extensions both end in sub-blocks, each led by its length, until a zero length.
+                for (int length = in.readUnsignedByte(); length > 0; length = in.readUnsignedByte()) skip(in, length);
+                if (kind == 0x2C && ++frames > 1) return true;
+            }
+            return false;
+        } catch (EOFException e) {
+            return false;
+        }
+    }
+
+    private static int colorTable(byte flags) {
+        return (flags & 0x80) != 0 ? 3 << ((flags & 0x07) + 1) : 0;
+    }
+
+    private static void skip(DataInputStream in, int n) throws IOException {
+        while (n > 0) {
+            int skipped = in.skipBytes(n);
+            if (skipped <= 0) { in.readUnsignedByte(); skipped = 1; }
+            n -= skipped;
+        }
+    }
+
     static String imageExtension(String contentType) {
         String type = contentType == null ? "" : contentType.split(";")[0].trim().toLowerCase(Locale.ROOT);
         switch (type) {
@@ -344,7 +458,7 @@ final class ReaderDocument {
         boolean isThread = thread.matches();
         StringBuilder html = new StringBuilder("<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; img-src data: 'self'; media-src data: 'self'; style-src 'unsafe-inline'\"><title>" + escape(title) + "</title><style>" + STYLE + (export ? "" : ".print-info{display:none}@media print{.print-info{display:block}}") + (dark ? "@media screen{body{color:#eee;background:#000}a{color:#eee}hr{border-top-color:#eee}}" : "") + "</style></head><body>");
         String source = document.optString("source");
-        String open = webUrl(source) ? "<a href=\"" + escape(source) + "\">Open on X</a>" : "";
+        String open = webUrl(source) ? "<a href=\"" + escape(source) + "\">Open original</a>" : "";
         String byline;
         if (isThread) {
             html.append("<h1>@").append(thread.group(1)).append("</h1>");
@@ -352,8 +466,8 @@ final class ReaderDocument {
             if (!open.isEmpty()) byline += " · " + open;
         } else {
             html.append("<h1>").append(escape(title)).append("</h1>");
-            String handle = handle(source);
-            byline = handle.isEmpty() ? open : "@" + handle + (open.isEmpty() ? "" : " · " + open);
+            String author = author(source);
+            byline = author.isEmpty() ? open : author + (open.isEmpty() ? "" : " · " + open);
         }
         if (!byline.isEmpty()) html.append("<p class='byline'>").append(byline).append("</p>");
 
@@ -466,13 +580,14 @@ final class ReaderDocument {
                     html.append(" controls loop muted playsinline preload=\"metadata\" aria-label=\"").append(text).append("\"></video></figure>");
                 } else if (picture != null) {
                     // Width and height reserve the image's space before it loads, so the page doesn't shift under the reader.
-                    String img = "<img src=\"" + picture.src + "\" alt=\"" + text + "\""
+                    String img = "<img src=\"" + (picture.still != null ? picture.still : picture.src) + "\" alt=\"" + text + "\""
                         + (picture.width > 0 && picture.height > 0 ? " width=\"" + picture.width + "\" height=\"" + picture.height + "\"" : "")
                         + (picture.lift > 1 ? " style=\"--lift:" + String.format(Locale.ROOT, "%.3f", picture.lift) + "\"" : "") + ">";
                     html.append("<figure>").append(zoom ? "<a href=\"" + picture.src + "\">" + img + "</a>" : img);
-                    if (!text.isEmpty() && !"Image".equals(text)) {
-                        html.append("<figcaption>").append(caption).append("</figcaption>");
-                    }
+                    String label = !text.isEmpty() && !"Image".equals(text) ? caption : "";
+                    // Tapping opens the image full size, which plays an animated one.
+                    if (picture.still != null && zoom) label += (label.isEmpty() ? "" : " · ") + "GIF, tap to play";
+                    if (!label.isEmpty()) html.append("<figcaption>").append(label).append("</figcaption>");
 
                     html.append("</figure>");
                 } else {

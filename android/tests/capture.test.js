@@ -46,11 +46,179 @@ test('X Articles use their article title and content instead of Conversation or 
   assert(!text.includes('Conversation') && !text.includes('Outer page clutter') && !text.includes('825K views'), 'Captured page controls');
   f.close();
 });
-test('Login pages and pages outside X produce an explicit capture error', () => {
+test('Login pages and pages outside X without a feed produce an explicit capture error', () => {
   const login = fixture('<main><h1>Sign in</h1><p>Please sign in first.</p></main>', 'https://x.com/i/flow/login');
   assert(!!login.capture().error, 'Login page was treated as an article'); login.close();
   const blog = fixture(`<article><h1>A blog post</h1><p>${paragraph}</p></article>`);
   assert(!!blog.capture().error, 'Captured a page outside X'); blog.close();
+});
+const feed = '<link rel="alternate" type="application/rss+xml" href="/rss.xml">';
+test('A blog post on a site with a feed saves its article without the footer or a repeated title', () => {
+  const f = fixture(`${feed}<main><article><header><h1>Brute force</h1></header><div class="post-body"><p>${paragraph}</p><h2>Evidence</h2><p>Closing paragraph.</p></div><footer><a href="/about">subscribe</a></footer></article></main>`);
+  assert(f.summary().article === true && f.summary().articleLength > 0, 'Did not report the blog post as loaded');
+  const doc = f.capture();
+  assert(doc.title === 'Brute force', 'Wrong title: ' + doc.title);
+  const text = JSON.stringify(doc.blocks);
+  assert(text.includes('Closing paragraph.') && text.includes('Evidence'), 'Lost post content');
+  assert(!text.includes('subscribe') && !text.includes('"Brute force"'), 'Captured the footer or repeated the title');
+  f.close();
+});
+test('A Substack post saves its body and title without subscribe widgets', () => {
+  const f = fixture(`${feed}<article><div class="post-header"><h1 class="post-title">Productive friction</h1></div><div class="available-content"><div class="body markup"><p>${paragraph}</p><div class="subscription-widget-wrap"><p>Thanks for reading! Subscribe for free.</p></div><p class="button-wrapper"><a class="button" href="https://example.org/subscribe">Subscribe now</a></p><p>Last paragraph.</p></div></div></article>`, 'https://writer.substack.com/p/productive-friction');
+  const doc = f.capture();
+  assert(doc.title === 'Productive friction', 'Wrong title: ' + doc.title);
+  const text = JSON.stringify(doc.blocks);
+  assert(text.includes('Last paragraph.'), 'Lost the post ending');
+  assert(!/Subscribe/.test(text), 'Captured a subscribe widget');
+  f.close();
+});
+test('A blog post whose text loads after the page does not count as loaded until it has text', () => {
+  const f = fixture(`${feed}<article><h1>Late post</h1><div class="body"></div></article>`);
+  assert(f.summary().article === false, 'Counted an empty post body as loaded');
+  f.doc.querySelector('.body').innerHTML = `<p>${paragraph}</p>`;
+  assert(f.summary().article === true, 'Missed the post body once its text arrived');
+  f.close();
+});
+test('Substack widget rules do not remove text from other blogs', () => {
+  const f = fixture(`${feed}<article><h1>Course notes</h1><p>${paragraph}</p><p class="button-wrapper">Download the course notes.</p></article>`);
+  assert(JSON.stringify(f.capture().blocks).includes('Download the course notes.'), 'Dropped a paragraph with a Substack class name');
+  f.close();
+});
+test('A blog post at a path shaped like an X post saves as a blog post', () => {
+  const f = fixture(`<link rel="alternate" type="application/rss+xml; charset=utf-8" href="/feed"><article><h1>Status report</h1><p>${paragraph}</p></article>`, 'https://example.org/team/status/7');
+  const doc = f.capture();
+  assert(!doc.error && doc.title === 'Status report', 'Not saved as a blog post: ' + JSON.stringify(doc));
+  f.close();
+});
+test('Moving to another post by its query starts over with the new link', () => {
+  const f = fixture(`${feed}<article><h1>A post</h1><p>${paragraph}</p></article>`, 'https://example.org/?p=1');
+  f.location.href = 'https://example.org/?p=2'; f.install();
+  assert(f.capture().source === 'https://example.org/?p=2', 'Kept the previous post as the source');
+  f.close();
+});
+test('Only text a blog post saves counts toward it having loaded', () => {
+  const f = fixture(`${feed}<article><h1>A title long enough to look like text on its own when counted</h1><div class="body"></div><footer>${paragraph}</footer></article>`);
+  assert(f.summary().article === false, 'Counted the title and footer as the post body');
+  f.close();
+});
+test('A blog post saves its own body, not an element marked up like an X Article inside it', () => {
+  const f = fixture(`${feed}<article><h1>Outer post</h1><p>${paragraph}</p><blockquote data-article-part="body"><p>A quoted excerpt.</p></blockquote></article>`);
+  const text = JSON.stringify(f.capture().blocks);
+  assert(text.includes('An article should remain readable') && text.includes('A quoted excerpt.'), 'Saved only part of the post');
+  f.close();
+});
+test('Relative links in a blog post follow its base element', () => {
+  const f = fixture(`<base href="https://example.org/archive/">${feed}<article><h1>Linked</h1><p>${paragraph}<a href="further">More</a></p></article>`, 'https://example.org/posts/current');
+  assert(JSON.stringify(f.capture().blocks).includes('https://example.org/archive/further'), 'Resolved a relative link against the page instead of its base');
+  f.close();
+});
+test('A blog post shown by a route in its fragment keeps that route as its source', () => {
+  const f = fixture(`${feed}<article><h1>Two</h1><p>${paragraph}</p><iframe></iframe></article>`, 'https://example.org/#/one');
+  f.location.href = 'https://example.org/#/two';
+  const result = f.capture();
+  assert(result.source === 'https://example.org/#/two', 'Saved the post under the previous route');
+  assert(result.blocks.some(b => b.url === 'https://example.org/#/two') && !JSON.stringify(result.blocks).includes('#/one'), 'Linked an embed to the previous route');
+  f.close();
+});
+test('Notes Xave adds for unloaded embeds do not count as a blog post having loaded', () => {
+  const f = fixture(`${feed}<article><h1>Embeds</h1><iframe></iframe><iframe></iframe><iframe></iframe></article>`);
+  assert(f.summary().article === false, 'Counted embed notes as the post text');
+  f.close();
+});
+test('A page holding several Substack post bodies is refused', () => {
+  const body = title => `<article><h1 class="post-title">${title}</h1><div class="available-content"><div class="body markup"><p>${paragraph}</p></div></div></article>`;
+  const f = fixture(feed + body('First') + body('Second'));
+  assert(!!f.capture().error, 'Saved one post from a page of several');
+  f.close();
+});
+test('A blog post keeps text inside elements marked up like X posts', () => {
+  const f = fixture(`${feed}<article><h1>Wrapped</h1><p>${paragraph}</p><div data-testid="tweet"><p>Text in a wrapper.</p></div></article>`);
+  const text = JSON.stringify(f.capture().blocks);
+  assert(text.includes('Text in a wrapper.') && !text.includes('Quoted post'), 'Replaced blog text with a quoted-post note');
+  f.close();
+});
+test('A blog index page listing several posts is refused', () => {
+  const f = fixture(`${feed}<article><h2>First</h2><p>${paragraph}</p></article><article><h2>Second</h2><p>${paragraph}</p></article>`);
+  assert(!!f.capture().error && f.summary().article === false, 'Saved a list of posts as one');
+  f.close();
+});
+test('A blog post keeps what comes before its body but drops the subscribe line and related posts after it', () => {
+  const f = fixture(`${feed}<article><header><h1>Body</h1><p class="lede">A short lede.</p></header><div class="post-body"><section><p>${paragraph}</p><p>Last real paragraph.</p></section></div><hr><p>If you liked this post, consider <a href="https://example.org/newsletter">subscribing</a>.</p><p>Here's a preview of a related post.</p><blockquote><p>Another post entirely.</p></blockquote></article>`);
+  const text = JSON.stringify(f.capture().blocks);
+  assert(text.includes('A short lede.') && text.includes('Last real paragraph.'), 'Lost part of the post');
+  assert(!text.includes('subscribing') && !text.includes('Another post entirely'), 'Kept what the site adds after the post');
+  f.close();
+});
+test('A blog post keeps endnotes after its body and ignores a hidden or empty body element', () => {
+  const f = fixture(`${feed}<article><h1>Notes</h1><div class="post-content" hidden></div><div class="post-content"></div><div class="entry-content"><p>${paragraph}</p></div><section role="doc-endnotes"><ol><li>The first endnote.</li></ol></section><p>Related posts</p></article>`);
+  const text = JSON.stringify(f.capture().blocks);
+  assert(text.includes('An article should remain readable') && text.includes('The first endnote.'), 'Dropped the post or its endnotes');
+  assert(!text.includes('Related posts'), 'Kept what follows the body');
+  f.close();
+  const wrapped = fixture(`${feed}<article><h1>Wrapped notes</h1><div class="post-body"><p>${paragraph}</p></div>Bare trailing text.<div><section class="footnotes"><p>A wrapped endnote.</p></section><p>Share this post</p></div></article>`);
+  const kept = JSON.stringify(wrapped.capture().blocks);
+  assert(kept.includes('A wrapped endnote.'), 'Dropped endnotes inside a wrapper');
+  assert(!kept.includes('Bare trailing text.') && !kept.includes('Share this post'), 'Kept text after the body');
+  wrapped.close();
+  const placeholder = fixture(`${feed}<article><h1>Placeholder</h1><div aria-hidden="true"><div class="post-content">Loading</div></div><p>${paragraph}</p></article>`);
+  assert(JSON.stringify(placeholder.capture().blocks).includes('An article should remain readable'), 'Took a hidden placeholder as the post body');
+  placeholder.close();
+});
+test('A blog post drops a closing linked subscribe paragraph and signup widgets but keeps other mentions', () => {
+  const f = fixture(`${feed}<article><h1>Ending</h1><p>${paragraph}</p><p>I finally unsubscribed from every list.</p><div class="kg-signup-card"><p>Join the list below.</p></div><p><a href="https://example.org/newsletter">Subscribe to my weekly newsletter</a> to get posts like this.</p></article>`);
+  const text = JSON.stringify(f.capture().blocks);
+  assert(text.includes('I finally unsubscribed from every list.'), 'Dropped a paragraph that only mentions subscribing');
+  assert(!text.includes('weekly newsletter') && !text.includes('Join the list'), 'Kept the subscribe ending or the signup card');
+  f.close();
+  const ending = fixture(`${feed}<article><h1>Revenue</h1><p>${paragraph}</p><p>Subscriber revenue doubled, according to <a href="https://example.org/report">the annual report</a>.</p></article>`);
+  assert(JSON.stringify(ending.capture().blocks).includes('Subscriber revenue doubled'), 'Dropped a closing paragraph whose link is not about subscribing');
+  ending.close();
+  const growth = fixture(`${feed}<article><h1>Forecast</h1><p>${paragraph}</p><p>Our forecast depends on <a href="/report">subscriber growth</a> in December.</p></article>`);
+  assert(JSON.stringify(growth.capture().blocks).includes('Our forecast depends on'), 'Dropped a closing paragraph linking to subscriber figures');
+  growth.close();
+  const api = fixture(`${feed}<article><h1>Push</h1><p>${paragraph}</p><p>Call <a href="https://developer.mozilla.org/"><code>PushManager.subscribe()</code></a> after a click.</p></article>`);
+  assert(JSON.stringify(api.capture().blocks).includes('after a click'), 'Dropped a closing paragraph linking to an API');
+  api.close();
+});
+test('A paid post shows that only its free part loaded and asks for sign-in when that part is too short', () => {
+  const free = fixture(`${feed}<article><h1>Free part</h1><p>${paragraph}</p><aside class="gh-post-upgrade-cta"><p>This post is for paying subscribers only.</p></aside></article>`);
+  const summary = free.summary();
+  assert(summary.paywall === true && summary.article === true, 'Did not report the paywall: ' + JSON.stringify(summary));
+  assert(!JSON.stringify(free.capture().blocks).includes('paying subscribers'), 'Saved the paywall notice');
+  free.close();
+  const locked = fixture(`${feed}<article><h1 class="post-title">Locked</h1><div class="available-content"><div class="body markup"><p>One line.</p></div></div><div class="paywall" data-testid="paywall"><h2>This post is for paid subscribers</h2></div></article>`);
+  assert(/Sign in/.test(locked.capture().error || ''), 'Did not ask for sign-in: ' + JSON.stringify(locked.capture()));
+  locked.close();
+  const open = fixture(`${feed}<article><h1>Open</h1><p>${paragraph}</p><div class="paywall" hidden>Subscribe</div><div class="paywall"></div></article><aside><div class="post-access-cta">Members get more</div></aside>`);
+  assert(open.summary().paywall === false, 'Reported a paywall on a free post');
+  const gate = open.doc.createElement('div');
+  gate.className = 'gh-post-upgrade-cta'; gate.textContent = 'Members only from here'; gate.style.opacity = '0'; gate.setAttribute('aria-hidden', 'true');
+  open.doc.querySelector('article').append(gate);
+  assert(open.summary().paywall === false, 'Reported a faded-out gate as a paywall');
+  gate.style.opacity = '1'; gate.removeAttribute('aria-hidden');
+  assert(open.summary().paywall === true, 'Missed the gate once it showed');
+  open.close();
+});
+test('A loaded page without a feed or with several posts reports that capture will refuse it', () => {
+  const plain = fixture(`<article><h1>No feed</h1><p>${paragraph}</p></article>`);
+  assert(plain.summary().refused === true, 'Did not report a page without a feed');
+  Object.defineProperty(plain.doc, 'readyState', {value: 'interactive'});
+  assert(plain.summary().refused === false, 'Refused a page that was still loading');
+  plain.close();
+  const index = fixture(`${feed}<article><p>${paragraph}</p></article><article><p>${paragraph}</p></article>`);
+  assert(index.summary().refused === true, 'Did not report a list of posts');
+  index.close();
+  const blog = fixture(`${feed}<article><h1>Post</h1><p>${paragraph}</p></article>`);
+  assert(blog.summary().refused === false, 'Reported a blog post as refused');
+  blog.close();
+  const shell = fixture(`${feed}<main>Loading…</main>`);
+  assert(shell.summary().refused === false, 'Refused a page with a feed before its post rendered');
+  shell.doc.querySelector('main').innerHTML = `<article><h1>Late</h1><p>${paragraph}</p></article>`;
+  assert(shell.summary().article === true, 'Missed the post once it rendered');
+  shell.close();
+  const x = fixture('<main><h1>Home</h1></main>', 'https://x.com/home');
+  assert(x.summary().refused === false, 'Reported an X page as refused');
+  x.close();
 });
 test('X retains exact snowflake IDs and excludes replies by other authors', () => {
   const f = fixture(post('alice', reply, 'Second post') + post('bob', '20000000000000000003', 'Unrelated reply') + post('alice', root, 'First post'), `https://x.com/alice/status/${root}`);
@@ -63,11 +231,13 @@ test('X retains exact snowflake IDs and excludes replies by other authors', () =
 test('Loading status reports X Articles, loaded posts, and pages that are not posts', () => {
   const thread = fixture(post('alice', root, 'First post') + post('alice', reply, 'Second post') + post('bob', '20000000000000000003', 'Reply'), `https://x.com/alice/status/${root}`);
   thread.doc.defaultView.frameElement.style.height = '1000px';
-  assert(JSON.stringify(thread.summary()) === '{"article":false,"status":true,"posts":2,"linked":true,"articleLength":0,"below":false}', 'Wrong thread status: ' + JSON.stringify(thread.summary())); thread.close();
+  const t = thread.summary();
+  assert(!t.article && t.status && t.posts === 2 && t.linked && t.articleLength === 0 && !t.refused && !t.paywall && !t.below, 'Wrong thread status: ' + JSON.stringify(t)); thread.close();
   const article = fixture(`<article data-testid="twitterArticleReadView"><p>${paragraph}</p></article>`, `https://x.com/alice/status/${root}`);
   assert(article.summary().article === true, 'Did not recognize an X Article'); article.close();
   const profile = fixture(post('alice', root, 'Pinned post'), 'https://x.com/alice');
-  assert(JSON.stringify(profile.summary()) === '{"article":false,"status":false,"posts":0,"linked":false,"articleLength":0,"below":false}', 'Treated a profile as a post'); profile.close();
+  const p = profile.summary();
+  assert(!p.article && !p.status && p.posts === 0 && !p.linked && p.articleLength === 0 && !p.refused && !p.paywall && !p.below, 'Treated a profile as a post: ' + JSON.stringify(p)); profile.close();
 });
 test('Loading status says when the last loaded post runs past the screen', () => {
   const f = fixture(post('alice', root, '<div style="height:600px">A long post</div>'), `https://x.com/alice/status/${root}`);

@@ -2,6 +2,8 @@ package dev.xave.reader;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -132,6 +134,8 @@ public final class ReaderDocumentTest {
         assertEquals("Saved X Article by @bob", ReaderDocument.savedMessage(
             new JSONObject().put("title", "Why e-ink finally works").put("source", "https://x.com/bob/status/9")));
         assertEquals("Saved X Article", ReaderDocument.savedMessage(article()));
+        assertEquals("Saved article from seangoedecke.com", ReaderDocument.savedMessage(
+            new JSONObject().put("title", "AI mathematics").put("source", "https://www.seangoedecke.com/ai-mathematics/")));
     }
 
     @Test public void saveConfirmationCountsImagesThatDidNotDownload() throws Exception {
@@ -163,6 +167,8 @@ public final class ReaderDocumentTest {
         JSONObject articleRow = ReaderDocument.summary(new JSONObject().put("title", "Why e-ink finally works").put("source", "https://x.com/bob/status/9"));
         assertEquals("Why e-ink finally works", articleRow.getString("title"));
         assertEquals("@bob · Article", articleRow.getString("detail"));
+        JSONObject blogRow = ReaderDocument.summary(new JSONObject().put("title", "Productive friction").put("source", "https://writer.substack.com/p/productive-friction"));
+        assertEquals("writer.substack.com · Article", blogRow.getString("detail"));
     }
 
     @Test public void libraryRowsKeepTheSourceLink() throws Exception {
@@ -214,8 +220,34 @@ public final class ReaderDocumentTest {
         assertEquals("status:123", ReaderDocument.postKey("https://x.com/i/web/status/123"));
         assertEquals("article:55", ReaderDocument.postKey("https://x.com/i/article/55"));
         assertEquals("status:124", ReaderDocument.postKey("https://x.com/alice/status/124"));
-        assertEquals("example.org/a", ReaderDocument.postKey("https://Example.org/a/?q=1"));
+        assertEquals(ReaderDocument.postKey("https://example.org/a?q=1"), ReaderDocument.postKey("https://Example.org/a/?q=1"));
+        assertEquals(ReaderDocument.postKey("https://example.org/?p=1"), ReaderDocument.postKey("https://example.org/?utm_source=feed&p=1&fbclid=x"));
+        assertEquals(ReaderDocument.postKey("https://example.org/a"), ReaderDocument.postKey("https://example.org/a#fn-1"));
         assertNull(ReaderDocument.postKey("javascript:alert(1)"));
+    }
+
+    @Test public void differentBlogPostsOnOneSiteKeepSeparateKeys() {
+        assertNotNull(ReaderDocument.postKey("https://example.org/?p=123"));
+        assertNotEquals(ReaderDocument.postKey("https://example.org/?p=123"), ReaderDocument.postKey("https://example.org/?p=456"));
+        assertNotEquals(ReaderDocument.postKey("https://example.org/?r=one"), ReaderDocument.postKey("https://example.org/?r=two"));
+        assertNotEquals(ReaderDocument.postKey("https://example.org/?id=1&id=2"), ReaderDocument.postKey("https://example.org/?id=2&id=1"));
+        assertNotEquals(ReaderDocument.postKey("https://example.org/a%3Fp=1"), ReaderDocument.postKey("https://example.org/a?p=1"));
+        assertNotEquals(ReaderDocument.postKey("https://example.org:8443/a"), ReaderDocument.postKey("https://example.org/a"));
+        assertNotEquals(ReaderDocument.postKey("https://www.example.org/a"), ReaderDocument.postKey("https://example.org/a"));
+        assertNotEquals(ReaderDocument.postKey("https://example.org/#/one"), ReaderDocument.postKey("https://example.org/#/two"));
+        assertNotEquals(ReaderDocument.postKey("https://example.org/#!/one"), ReaderDocument.postKey("https://example.org/#!/two"));
+    }
+
+    @Test public void substackShareLinksLoadWithoutItsWelcomePage() {
+        assertEquals("https://w.substack.com/p/a?r=2x&utm_medium=web",
+            ReaderDocument.loadable("https://w.substack.com/p/a?r=2x&showWelcomeOnShare=false&utm_medium=web"));
+        assertEquals("https://w.substack.com/p/a?r=2x", ReaderDocument.loadable("https://w.substack.com/p/a?r=2x&showWelcomeOnShare=true"));
+        assertEquals("https://w.substack.com/p/a", ReaderDocument.loadable("https://w.substack.com/p/a?showWelcomeOnShare=false"));
+        assertEquals("https://example.org/a?p=1", ReaderDocument.loadable("https://example.org/a?p=1"));
+        assertEquals("https://example.org/research/r&", ReaderDocument.loadable("https://example.org/research/r&"));
+        assertEquals("https://example.org/go?next=/post?showWelcomeOnShare=false&id=7",
+            ReaderDocument.loadable("https://example.org/go?next=/post?showWelcomeOnShare=false&id=7"));
+        assertEquals("https://w.substack.com/p/a?r=2x#comments", ReaderDocument.loadable("https://w.substack.com/p/a?r=2x&showWelcomeOnShare=false#comments"));
     }
 
     @Test public void sharedTextOpensItsXLinkEvenAfterAnotherLink() {
@@ -223,25 +255,28 @@ public final class ReaderDocumentTest {
         assertEquals("https://t.co/AbC123", ReaderDocument.sharedLink("via https://t.co/AbC123)"));
         assertEquals("https://x.com/alice/status/9", ReaderDocument.sharedLink("Worth it https://t.co/AbC123\n\nhttps://x.com/alice/status/9"));
         assertEquals("https://example.org/a", ReaderDocument.sharedLink("only https://example.org/a"));
+        assertEquals("https://t.co/Post123", ReaderDocument.sharedLink("Read https://example.org/story then https://t.co/Post123"));
         assertNull(ReaderDocument.sharedLink("no link here"));
     }
 
-    @Test public void onlySecureXAndShortLinksOpenForCapture() {
+    @Test public void onlySecureLinksOpenForCapture() {
         assertTrue(ReaderDocument.capturable("https://x.com/alice/status/1"));
-        assertTrue(ReaderDocument.capturable("https://mobile.twitter.com/a/status/1"));
-        assertTrue(ReaderDocument.capturable("https://t.co/AbC123"));
+        assertTrue(ReaderDocument.capturable("https://writer.substack.com/p/a-post"));
         assertFalse(ReaderDocument.capturable("http://x.com/alice/status/1"));
-        assertFalse(ReaderDocument.capturable("https://example.org/"));
-        assertFalse(ReaderDocument.capturable("https://t.co.evil.example/x"));
+        assertFalse(ReaderDocument.capturable("http://example.org/a-post"));
     }
 
-    @Test public void capturesAreAcceptedOnlyFromTheXPostTheyName() {
+    @Test public void capturesAreAcceptedOnlyFromThePageTheyName() {
         assertTrue(ReaderDocument.capturedFrom("https://x.com/alice/status/1?s=20", "https://x.com/alice/status/1"));
         assertTrue(ReaderDocument.capturedFrom("https://mobile.twitter.com/alice/status/1", "https://x.com/alice/status/1"));
         assertFalse("A page off X claimed a post", ReaderDocument.capturedFrom("https://evil.example/alice/status/1", "https://x.com/alice/status/1"));
         assertFalse(ReaderDocument.capturedFrom("https://x.com/alice/status/1", "https://x.com/alice/status/2"));
         assertFalse(ReaderDocument.capturedFrom("http://x.com/alice/status/1", "https://x.com/alice/status/1"));
         assertFalse(ReaderDocument.capturedFrom(null, "https://x.com/alice/status/1"));
+        assertTrue(ReaderDocument.capturedFrom("https://example.org/a-post", "https://example.org/a-post/"));
+        assertFalse(ReaderDocument.capturedFrom("https://example.org/a-post", "https://example.org/other-post"));
+        assertFalse(ReaderDocument.capturedFrom("https://example.org/?p=1", "https://example.org/?p=2"));
+        assertFalse(ReaderDocument.capturedFrom("https://example.org/a-post", "http://example.org/a-post"));
     }
 
     @Test public void storedImagesRenderByNameAndUnsafeNamesFallBackToPlaceholders() throws Exception {
@@ -270,6 +305,52 @@ public final class ReaderDocumentTest {
         assertTrue("Missing frame note not linked", shown.contains("<p class='note'>Image unavailable offline: <a href=\"https://x.com/alice/status/1\">Video not saved offline — see original</a></p>"));
         assertTrue("Unsafe clip name was used", !shown.contains("../library") && shown.contains("<img src=\"images/3.jpg\" alt=\"GIF\">"));
         assertTrue("Saved clips are blocked", shown.contains("media-src data: 'self'"));
+    }
+
+    // A 1x1 GIF89a with a two-color table, a looping extension, and the given number of frames.
+    private static byte[] gif(int frames) {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        out.writeBytes("GIF89a".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+        out.writeBytes(new byte[]{1, 0, 1, 0, (byte) 0x80, 0, 0, 0, 0, 0, (byte) 0xff, (byte) 0xff, (byte) 0xff});
+        out.writeBytes(new byte[]{0x21, (byte) 0xff, 11});
+        out.writeBytes("NETSCAPE2.0".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+        out.writeBytes(new byte[]{3, 1, 0, 0, 0});
+        for (int i = 0; i < frames; i++) {
+            out.writeBytes(new byte[]{0x21, (byte) 0xf9, 4, 0, 10, 0, 0, 0});
+            out.writeBytes(new byte[]{0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 1, 0});
+        }
+        out.write(0x3b);
+        return out.toByteArray();
+    }
+
+    // A WebP header with an extended chunk whose flags are given; animated WebPs set bit 1.
+    private static byte[] webp(int flags) {
+        byte[] head = "RIFF\0\0\0\0WEBPVP8X\12\0\0\0".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+        byte[] bytes = java.util.Arrays.copyOf(head, 30);
+        bytes[20] = (byte) flags;
+        return bytes;
+    }
+
+    @Test public void onlyImagesWithSeveralFramesCountAsAnimated() throws Exception {
+        assertTrue("Missed an animated GIF", ReaderDocument.animated(new java.io.ByteArrayInputStream(gif(2))));
+        assertFalse("Treated a single-frame GIF as animated", ReaderDocument.animated(new java.io.ByteArrayInputStream(gif(1))));
+        byte[] one = gif(1), cut = java.util.Arrays.copyOf(one, one.length + 13);
+        // The download stopped inside a second frame: its descriptor and part of its image data, with no end.
+        System.arraycopy(new byte[]{0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 1}, 0, cut, one.length - 1, 14);
+        assertFalse("Treated a GIF cut off in its second frame as animated", ReaderDocument.animated(new java.io.ByteArrayInputStream(cut)));
+        assertTrue("Missed an animated WebP", ReaderDocument.animated(new java.io.ByteArrayInputStream(webp(0x02))));
+        assertFalse("Treated a still WebP with transparency as animated", ReaderDocument.animated(new java.io.ByteArrayInputStream(webp(0x10))));
+        assertFalse("Treated a PNG as animated", ReaderDocument.animated(new java.io.ByteArrayInputStream(new byte[]{(byte) 0x89, 'P', 'N', 'G', 13, 10, 26, 10, 0, 0, 0, 0, 0, 0})));
+    }
+
+    @Test public void animatedImagesShowTheirFirstFrameAndPlayWhenTapped() throws Exception {
+        JSONObject pictured = new JSONObject().put("blocks", new JSONArray()
+            .put(new JSONObject().put("kind", "image").put("file", "0.gif").put("text", "Image"))
+            .put(new JSONObject().put("kind", "image").put("file", "1.webp").put("text", "A cat")));
+        String shown = ReaderDocument.html(pictured, false, name -> new ReaderDocument.Picture("images/" + name, 0, 0, 1, "data:image/png;base64,AA=="));
+        assertTrue("Animated image not replaced by its first frame", shown.contains("<a href=\"images/0.gif\"><img src=\"data:image/png;base64,AA==\" alt=\"Image\"></a>"));
+        assertTrue("No hint that a tap plays it", shown.contains("<figcaption>GIF, tap to play</figcaption>") && shown.contains("<figcaption>A cat · GIF, tap to play</figcaption>"));
+        assertFalse("The moving image still shows in the page", shown.contains("src=\"images/"));
     }
 
     @Test public void offWhitePaperBrightensOnlyWhereThePictureAsksAndExportsDoNotLinkImages() throws Exception {

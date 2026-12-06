@@ -78,6 +78,19 @@ public final class AutoSaveTest {
             assertEquals(AutoSave.Step.WAIT, auto.next(post(1, false), second * 1000));
     }
 
+    @Test public void aPageCaptureWouldRefuseIsCapturedOnceItStaysThatWaySoItsErrorShowsEarly() throws Exception {
+        AutoSave auto = new AutoSave(0);
+        JSONObject refused = post(0, false).put("status", false).put("refused", true);
+        assertEquals(AutoSave.Step.WAIT, auto.next(refused, 1000));
+        assertEquals(AutoSave.Step.WAIT, auto.next(refused, 2000));
+        assertEquals(AutoSave.Step.SAVE, auto.next(refused, 3000));
+    }
+
+    @Test public void aPaidPostStopsAutoSaveInsteadOfSavingItsFreePart() throws Exception {
+        AutoSave auto = new AutoSave(0);
+        assertEquals(AutoSave.Step.PAYWALL, auto.next(article(400).put("paywall", true), 1000));
+    }
+
     @Test public void aPageThatNeverLoadsIsCapturedAtTheDeadlineSoItsErrorShows() throws Exception {
         AutoSave auto = new AutoSave(5000);
         assertEquals(AutoSave.Step.WAIT, auto.next(post(0, false), 24999));
