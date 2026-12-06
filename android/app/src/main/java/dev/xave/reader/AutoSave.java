@@ -4,30 +4,48 @@ import org.json.JSONObject;
 
 /** Decides, from the capture screen's polled page summary, when a link can save without a tap. */
 final class AutoSave {
-    enum Step { WAIT, SAVE, THREAD, PAYWALL }
+    enum Step { WAIT, SAVE, THREAD, SCROLL, PAYWALL }
 
     // Polls run once a second, so two unchanged polls in a row mean the page has been still for about two seconds.
     private static final int STEADY_POLLS = 2;
+    // X loads a thread's next posts only after a scroll reaches them, so a thread gets longer to show more.
+    private static final int THREAD_STEADY_POLLS = 3;
     private static final long TIMEOUT_MS = 20000;
+    private static final long THREAD_TIMEOUT_MS = 60000;
 
-    private final long deadline;
+    private final long start;
+    private final boolean importing;
     private String shape;
     private int steady;
 
-    AutoSave(long now) { deadline = now + TIMEOUT_MS; }
+    AutoSave(long now) { this(now, false); }
+
+    /**
+     * importing scrolls any post's page until no more of its author's posts load, then saves it. No one is there to
+     * scroll, and a long first post can hide the rest of its thread below the screen.
+     */
+    AutoSave(long now, boolean importing) {
+        start = now;
+        this.importing = importing;
+    }
 
     Step next(JSONObject found, long now) {
         boolean article = found.optBoolean("article");
         // Only scrolling loads a whole thread, so saving one on its own would keep just the first screen of it.
-        if (!article && found.optInt("posts") > 1) return Step.THREAD;
+        boolean thread = !article && (found.optInt("posts") > 1 || importing && found.optBoolean("linked"));
+        if (thread && !importing) return Step.THREAD;
         // Saving now would keep only the free part, so you decide whether to sign in first.
         if (found.optBoolean("paywall")) return Step.PAYWALL;
         // A page that capture would refuse is captured once it stays that way as long as a post must stay loaded, so its
-        // error shows without waiting for the deadline.
-        String current = found.optBoolean("refused") ? "refused" : article ? "article " + found.optInt("articleLength") : found.optBoolean("linked") ? "post" : null;
+        // error shows without waiting for the deadline. A thread isn't still while its last loaded post runs past the
+        // screen, since the next post loads only once reached.
+        String current = found.optBoolean("refused") ? "refused" : article ? "article " + found.optInt("articleLength")
+            : thread ? found.optBoolean("below") ? null : "thread " + found.optInt("posts")
+            : found.optBoolean("linked") ? "post" : null;
         steady = current != null && current.equals(shape) ? steady + 1 : 0;
         shape = current;
         // Past the deadline, capture anyway: it saves a page that never settled, or its error says what is missing.
-        return steady >= STEADY_POLLS || now >= deadline ? Step.SAVE : Step.WAIT;
+        if (thread) return steady >= THREAD_STEADY_POLLS || now >= start + THREAD_TIMEOUT_MS ? Step.SAVE : Step.SCROLL;
+        return steady >= STEADY_POLLS || now >= start + TIMEOUT_MS ? Step.SAVE : Step.WAIT;
     }
 }

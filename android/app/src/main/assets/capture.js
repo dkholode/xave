@@ -45,6 +45,7 @@
   const paywalled = post => [...(post.closest('article') || post).querySelectorAll(paywall)].some(shownGate);
   const status = isX && location.pathname.match(/^\/(?:([^/]+)|i\/web)\/status(?:es)?\/(\d+)/);
   const posts = new Map();
+  let last = null;
   let author = status && status[1] && !['i', 'web'].includes(status[1]) ? status[1].toLowerCase() : '';
   const clean = s => (s || '').replace(/\u00a0/g, ' ').trim();
   // display:contents wrappers have no boxes of their own but still show their children.
@@ -107,10 +108,15 @@
   function identify(card) {
     const own = selector => [...card.querySelectorAll(selector)].filter(el =>
       el.closest('article') === card && !el.closest('[data-testid="quoteTweet"]'));
-    if (card.querySelector('[data-testid="placementTracking"]') || /\b(Ad|Promoted)\b/.test(card.querySelector('[data-testid="socialContext"]')?.innerText || '')) return null;
-    const time = own('time')[0];
+    // X's video player is marked for placement tracking too, so a marker means an ad unless it holds only a video.
+    if ([...card.querySelectorAll('[data-testid="placementTracking"]')].some(el => !el.querySelector('video, [data-testid="videoPlayer"]')
+        || el.querySelector('[data-testid="User-Name"], [data-testid="tweetText"]'))
+      || /\b(Ad|Promoted)\b/.test(card.querySelector('[data-testid="socialContext"]')?.innerText || '')) return null;
+    // A quoted post can show its own unlinked time first, so the post's time is the first one inside a status link.
+    const linked = own('time').find(el => /\/status\/\d+/.test(el.closest('a')?.getAttribute('href') || ''));
+    const time = linked || own('time')[0];
     // Anonymous X pages use semantic articles and timestamp links, without test IDs.
-    const timestamp = time?.closest('a') || own('a[href*="ct=engagement_view_post"]')[0];
+    const timestamp = linked?.closest('a') || own('a[href*="ct=engagement_view_post"]')[0];
     const link = timestamp ? new URL(timestamp.getAttribute('href'), source).href : '';
     const match = link.match(/\/([^/]+)\/status\/(\d+)/);
     return match ? {card, own, time, timestamp, match} : null;
@@ -125,7 +131,26 @@
     return placeholder;
   }
 
+  // Your bookmarks page lists posts by many authors. Each is kept once, in page order, as X scrolls it away.
+  const listing = isX && /^\/i\/(?:bookmarks(?:\/\d+)?|history)\/?$/.test(location.pathname);
+  const bookmarks = new Map();
+  function scanBookmarks() {
+    // A quoted post can render as an article of its own inside the post that quotes it.
+    [...document.querySelectorAll('article')].filter(card => !card.parentElement?.closest('article')).map(identify).filter(Boolean)
+      .forEach(({own, match}) => {
+        // An X Article's card shows its cover, then its title as the first text outside the author's name.
+        const article = !!own('[data-testid="article-cover-image"]').length;
+        const title = article ? clean(own('[dir="auto"]').find(el => !el.closest('[data-testid="User-Name"], [data-testid="tweetText"]')
+          && clean(el.innerText))?.innerText) : '';
+        const text = title || clean(own('[data-testid="tweetText"], [dir="auto"].whitespace-pre-wrap')[0]?.innerText);
+        const kept = bookmarks.get(match[2]);
+        if (!kept || text.length > kept.text.length)
+          bookmarks.set(match[2], {url: 'https://x.com/' + match[1] + '/status/' + match[2], author: match[1], text, article});
+      });
+  }
+
   function scan() {
+    if (listing && pageKey(location.href) === key) { scanBookmarks(); return; }
     if (!isX || !status || pageKey(location.href) !== key) return;
     const found = [...document.querySelectorAll('article')].map(identify).filter(Boolean);
     // Right after navigating to another post, X still shows the previous one, so wait until this post is on the page.
@@ -166,6 +191,7 @@
         body = kept;
       }
       posts.set(match[2], {id: match[2], blocks, body});
+      last = card;
     });
   }
 
@@ -300,18 +326,20 @@
   // Polled by the app so the capture screen can say how much of the thread has loaded, and so it can
   // save without a tap once the linked post or the Article's text stops changing.
   function summary() {
-    if (pageKey(location.href) !== key) return {article: false, status: false, posts: 0, linked: false, articleLength: 0};
+    if (pageKey(location.href) !== key) return {article: false, status: false, posts: 0, linked: false, articleLength: 0, below: false};
     scan();
     const view = isX && document.querySelector(articleView);
     // A blog post counts once it holds the text capture() needs, so auto-save waits for text that loads after the page.
     const post = !isX && blogPost();
     const blogText = post ? readable(article()) : 0;
+    // A post taller than the screen can hide the start of the next one, which X loads only once it scrolls into view.
+    const below = !!last && last.isConnected && last.getBoundingClientRect().bottom > window.innerHeight;
     return {article: !!view || blogText >= 100, status: !!status, posts: posts.size, linked: !!status && posts.has(status[2]),
       articleLength: view ? view.innerText.length : blogText,
       // Once a page off X has loaded, a missing feed or a list of posts won't change, so capture can say so now. A
       // page with a feed but no post yet may still render one, so it waits.
       refused: !isX && !post && document.readyState === 'complete' && (!hasFeed() || severalPosts()),
-      paywall: !!post && paywalled(post)};
+      paywall: !!post && paywalled(post), below};
   }
 
   function capture() {
@@ -337,5 +365,6 @@
   scan();
   const timer = setInterval(scan, 800);
   window.addEventListener('pagehide', () => clearInterval(timer), {once:true});
-  window.__xaveCollector = {capture, summary, source, key, stop: () => clearInterval(timer)};
+  const listed = () => { scan(); return JSON.stringify([...bookmarks.values()]); };
+  window.__xaveCollector = {capture, summary, bookmarks: listed, source, key, stop: () => clearInterval(timer)};
 })();

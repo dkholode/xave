@@ -73,6 +73,14 @@ shows the version you have.
    **⋮ > Delete**.
 8. To always look over the page and tap **Capture** yourself, choose
    **⋮ > Auto-save** in the library, then **Review the page, then tap Capture**.
+9. To save your X bookmarks in one go, choose **⋮ > Import X bookmarks** in the
+   library. Sign in to X if it asks, scroll down to list older bookmarks, then
+   tap **Choose**. Check the ones you want and tap **Import**. Bookmarks
+   already in your library are marked and can't be checked. Xave saves the
+   rest one at a time and scrolls each thread to load its posts. Keep Xave
+   open until it finishes; the screen stays on meanwhile. Anything that didn't
+   save is listed with the reason. Tap it to open it on X and capture it
+   yourself.
 
 **Theme**, in the **⋮** menu, follows your system's dark mode by default. Choose
 **Light** on e-ink screens for the sharpest text.
