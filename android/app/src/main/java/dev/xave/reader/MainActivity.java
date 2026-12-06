@@ -45,8 +45,11 @@ import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.json.JSONTokener;
+import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.ref.WeakReference;
@@ -56,6 +59,7 @@ import java.nio.file.StandardCopyOption;
 import java.text.DateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
@@ -75,7 +79,7 @@ public class MainActivity extends Activity {
     private WebView browser;
     private TextView status;
     private TextView tip;
-    private static final String REVIEW_TIP = "Scroll the thread and expand long posts first. Replies aren't saved.";
+    private static final String REVIEW_TIP = "For a thread, scroll and expand long posts first. Replies aren't saved.";
     // Set while a link may still save without a tap; null once it saves, stops, or you take over.
     private AutoSave autoSave;
     // The saved item this capture replaces, when you went back to its own post to capture it again.
@@ -311,7 +315,7 @@ public class MainActivity extends Activity {
         top.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
         search = new EditText(this);
         top.addView(icon("⋮", "More options", v -> popup(v, new String[]{"Search", "Delete", "Auto-save", "Theme",
-                "Back up library", "Restore a backup", "Sign out of X", "About"}, which -> {
+                "Back up library", "Restore a backup", "Sign out of all sites", "About"}, which -> {
             if (which == 0) { search.setVisibility(View.VISIBLE); search.requestFocus(); }
             else if (which == 1) showSelection(null);
             else if (which == 2) chooseSaving();
@@ -325,7 +329,7 @@ public class MainActivity extends Activity {
         field.setBackground(outline(false)); field.setPadding(dp(16), dp(3), dp(3), dp(3));
         ((LinearLayout.LayoutParams)field.getLayoutParams()).setMargins(0, dp(10), 0, dp(4));
         EditText url = new EditText(this);
-        url.setTextSize(17); url.setSingleLine(true); url.setHint("Paste an X link to save it");
+        url.setTextSize(17); url.setSingleLine(true); url.setHint("Paste an X, Substack, or blog link to save it");
         url.setTextColor(fg()); url.setHintTextColor(muted()); url.setBackground(null);
         url.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
         url.setImeOptions(EditorInfo.IME_ACTION_GO);
@@ -359,7 +363,7 @@ public class MainActivity extends Activity {
         section(libraryEntries, filter.isEmpty() ? "Saved · " + files.length : "Matches · " + shown.size() + " of " + files.length);
         if (shown.isEmpty()) {
             TextView empty = label(files.length > 0 ? "Nothing saved matches \"" + filter + "\"."
-                : "Share a post from the X app and pick Xave, or paste its link above.\n\n"
+                : "Share a post from the X or Substack app and pick Xave, or paste its link above.\n\n"
                 + "A single post or an Article saves once its page loads. For a thread, scroll to load the posts you want, then tap Capture.", 17);
             empty.setTextColor(muted()); empty.setPadding(0, dp(8), 0, dp(8));
             libraryEntries.addView(empty);
@@ -540,6 +544,7 @@ public class MainActivity extends Activity {
         String link = ReaderDocument.sharedLink(input);
         String url = link != null ? link : input.trim();
         if (!url.contains("://")) url = "https://" + url;
+        url = ReaderDocument.loadable(url);
         String key = ReaderDocument.capturable(url) ? ReaderDocument.postKey(url) : null;
         if (key == null) { openOnline(url); return; }
         if (saving.contains(key)) {
@@ -556,7 +561,7 @@ public class MainActivity extends Activity {
                 if (token != generation || isFinishing()) return;
                 if (saved == null) { openOnline(target); return; }
                 load(saved);
-                Toast.makeText(this, "Already saved. To capture it again, use ⋮ > Open on X.", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "Already saved. To capture it again, use ⋮ > Open original.", Toast.LENGTH_LONG).show();
             });
         });
     }
@@ -587,8 +592,9 @@ public class MainActivity extends Activity {
     private void openOnline(String input, boolean review) {
         String url = input.trim();
         if (!url.contains("://")) url = "https://" + url;
+        url = ReaderDocument.loadable(url);
         if (!ReaderDocument.capturable(url)) {
-            error("Paste a link to an X post or Article, such as https://x.com/…/status/…"); return;
+            error("Paste an https link to an X post, Substack post, or blog post."); return;
         }
         File replaces = "reader".equals(mode) && document != null && url.equals(document.optString("source")) ? currentFile : null;
         WebView resumed = sourceBrowser != null && url.equals(sourceUrl) ? sourceBrowser : null;
@@ -651,7 +657,7 @@ public class MainActivity extends Activity {
                                 || autoSave == null || busy) return;
                             autoSave = null;
                             openSaved(saved);
-                            Toast.makeText(MainActivity.this, "Already saved. To capture it again, use ⋮ > Open on X.", Toast.LENGTH_LONG).show();
+                            Toast.makeText(MainActivity.this, "Already saved. To capture it again, use ⋮ > Open original.", Toast.LENGTH_LONG).show();
                         });
                     });
                 }
@@ -689,12 +695,15 @@ public class MainActivity extends Activity {
             try {
                 JSONObject found = new JSONObject(result);
                 int posts = found.getInt("posts");
-                status.setText(found.getBoolean("article") ? "X Article loaded"
+                status.setText(found.getBoolean("article") ? "Article loaded"
                     : posts > 0 ? posts + (posts == 1 ? " post loaded" : " posts loaded")
                     : found.getBoolean("status") ? "Loading posts…" : "Ready");
                 if (autoSave != null && !lookingUp) {
                     AutoSave.Step step = autoSave.next(found, SystemClock.uptimeMillis());
                     if (step == AutoSave.Step.THREAD) stopAutoSave("This is a thread. Scroll to load the posts you want, then tap Capture. Replies aren't saved.");
+                    else if (step == AutoSave.Step.PAYWALL) stopAutoSave(found.getBoolean("article")
+                        ? "Only the free part of this post is showing. Sign in with the link on the page to save all of it, or tap Capture to save this part."
+                        : "This post is for paid subscribers. Sign in with the link on the page, then tap Capture.");
                     else if (step == AutoSave.Step.SAVE) { stopAutoSave(REVIEW_TIP); capture(); }
                 }
             } catch (Exception | StackOverflowError ignored) { }
@@ -719,7 +728,7 @@ public class MainActivity extends Activity {
         browser.evaluateJavascript(collector + "\nwindow.__xaveCollector.capture();", encoded -> {
             boolean here = token == generation;
             if (!ReaderDocument.capturedFrom(page, page)) {
-                if (here) { busy = false; error("Xave saves X posts and Articles only. Open an x.com link to capture it."); }
+                if (here) { busy = false; error("Xave saves secure (https) pages only."); }
                 return;
             }
             try {
@@ -792,6 +801,7 @@ public class MainActivity extends Activity {
         String key = ReaderDocument.postKey(doc.optString("source"));
         if (key != null) saving.add(key);
         boolean light = !dark;
+        File staging = staging();
         captures.execute(() -> {
             try {
                 File file = new File(library(), UUID.randomUUID() + ".json");
@@ -807,7 +817,9 @@ public class MainActivity extends Activity {
                     });
                     return;
                 }
-                ImageDownloads.save(doc, cookies, userAgent, Collections.emptyMap(), DocumentFiles.images(file),
+                // Folders earlier downloads left behind, when the app was killed or a late download wrote into one.
+                clear(staging.getParentFile());
+                List<String> written = ImageDownloads.save(doc, cookies, userAgent, Collections.emptyMap(), staging,
                     (finished, count) -> runOnUiThread(() -> {
                         if (token == generation) status.setText("Downloading images for offline reading · " + finished + "/" + count);
                     }));
@@ -815,6 +827,7 @@ public class MainActivity extends Activity {
                     synchronized (deleting) {
                         // Deleted while its images downloaded; rewriting it would bring it back.
                         if (!file.exists()) return;
+                        moveIn(written, staging, DocumentFiles.images(file));
                         writeAtomic(file, doc.toString());
                     }
                 } catch (Exception e) {
@@ -837,9 +850,26 @@ public class MainActivity extends Activity {
                     if (now != null && "library".equals(now.mode) && !now.isDestroyed()) now.fillLibrary();
                 });
             } finally {
+                clear(staging);
                 if (key != null) saving.remove(key);
             }
         });
+    }
+
+    /**
+     * A new folder for one save's downloads, which move into the save only once it accepts them. Not the cache folder,
+     * which Android may empty mid-download. Each save gets its own, because a download cancelled at the time limit can
+     * still finish writing after its save has ended. The folder keeps the name 0.5 gave it for retries, so clearing it
+     * also removes what a retry stopped by Android left there.
+     */
+    private File staging() { return new File(new File(getFilesDir(), "retry"), UUID.randomUUID().toString()); }
+
+    /** Moves the named files from staging into images. Only what the downloads returned: one cancelled at the time limit can still leave a file in staging. */
+    private static void moveIn(List<String> written, File staging, File images) throws IOException {
+        for (String name : written) {
+            images.mkdirs();
+            Files.move(new File(staging, name).toPath(), new File(images, name).toPath(), StandardCopyOption.REPLACE_EXISTING);
+        }
     }
 
     /** Without this, a crashed or memory-killed page renderer would take the whole app down with it. */
@@ -859,8 +889,9 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Each stored image's pixel size and, when light is set, the factor that whitens its off-white paper, plus the
-     * address of each stored GIF clip. It decodes image files, so it runs off the UI thread.
+     * Each stored image's pixel size, the first frame of an animated one, and, when light is set, the factor that
+     * whitens its off-white paper, plus the address of each stored GIF clip. It decodes image files, so it runs off the
+     * UI thread.
      */
     private static Map<String, ReaderDocument.Picture> pictures(JSONObject doc, File file, boolean light) {
         Map<String, ReaderDocument.Picture> pictures = new HashMap<>();
@@ -896,9 +927,32 @@ public class MainActivity extends Activity {
                     if (small != null) small.recycle();
                 }
             }
-            pictures.put(name, new ReaderDocument.Picture("images/" + name, size.outWidth, size.outHeight, lift));
+            String still = name.endsWith(".gif") || name.endsWith(".webp") ? stillFrame(path, size) : null;
+            pictures.put(name, new ReaderDocument.Picture("images/" + name, size.outWidth, size.outHeight, lift, still));
         }
         return pictures;
+    }
+
+    /** An animated image's first frame as a PNG address, at most about 1200 pixels wide, or null for a still image. */
+    private static String stillFrame(String path, BitmapFactory.Options size) {
+        Bitmap frame = null;
+        // Without a frame the image shows as saved, moving, so a decode failure costs stillness, not the image.
+        try {
+            try (InputStream in = new BufferedInputStream(new FileInputStream(path))) {
+                if (!ReaderDocument.animated(in)) return null;
+            }
+            BitmapFactory.Options sample = new BitmapFactory.Options();
+            sample.inSampleSize = Integer.highestOneBit(Math.max(1, size.outWidth / 1200));
+            frame = BitmapFactory.decodeFile(path, sample);
+            if (frame == null) return null;
+            ByteArrayOutputStream png = new ByteArrayOutputStream();
+            frame.compress(Bitmap.CompressFormat.PNG, 100, png);
+            return "data:image/png;base64," + Base64.getEncoder().encodeToString(png.toByteArray());
+        } catch (Exception | OutOfMemoryError e) {
+            return null;
+        } finally {
+            if (frame != null) frame.recycle();
+        }
     }
 
     /** The stored image or GIF clip a reader address names, or null for any other address. */
@@ -959,7 +1013,7 @@ public class MainActivity extends Activity {
                 }
                 String link = request.getUrl().toString();
                 if (!ReaderDocument.webUrl(link)) return true;
-                // Xave can only capture X, so links elsewhere go to the device's browser.
+                // Links to X open in the capture screen; others go to the device's browser.
                 boolean x = link.startsWith("https://") && ReaderDocument.xHost(request.getUrl().getHost());
                 new AlertDialog.Builder(MainActivity.this)
                     .setMessage((x ? "Open this link online?\n" : "Open this link in your browser?\n") + link).setNegativeButton("Cancel", null)
@@ -1075,7 +1129,7 @@ public class MainActivity extends Activity {
     }
 
     private void readerOptions(View anchor) {
-        List<String> items = new ArrayList<>(Arrays.asList("Text size", "Find", "Theme", "Share link", "Export", "Open on X", "Delete"));
+        List<String> items = new ArrayList<>(Arrays.asList("Text size", "Find", "Theme", "Share link", "Export", "Open original", "Delete"));
         if (ImageDownloads.retryable(document, documentPictures::containsKey) > 0) items.add(items.size() - 1, "Retry missing images");
         popup(anchor, items.toArray(new String[0]), which -> {
             String item = items.get(which);
@@ -1097,7 +1151,7 @@ public class MainActivity extends Activity {
             else if ("Theme".equals(item)) chooseTheme();
             else if ("Share link".equals(item)) shareLink();
             else if ("Export".equals(item)) exportDocument();
-            else if ("Open on X".equals(item)) openOnline(document.optString("source"));
+            else if ("Open original".equals(item)) openOnline(document.optString("source"));
             else if ("Retry missing images".equals(item)) retryImages();
             else deleteCurrent();
         });
@@ -1115,16 +1169,13 @@ public class MainActivity extends Activity {
         Context app = getApplicationContext();
         File images = DocumentFiles.images(file);
         // Downloads wait here and move in only if the save is unchanged, so a backup restored meanwhile keeps its images.
-        // Not the cache folder, which Android may empty mid-download. Each retry gets its own, because a download
-        // cancelled at the time limit can still finish writing after its retry has ended.
-        File retries = new File(getFilesDir(), "retry");
-        File staging = new File(retries, UUID.randomUUID().toString());
+        File staging = staging();
         Toast.makeText(this, "Downloading missing images…", Toast.LENGTH_SHORT).show();
         // On captures, not io, because io stops when this screen closes and the download must still finish.
         captures.execute(() -> {
             try {
-                // Folders earlier retries left behind, when the app was killed or a late download wrote into one.
-                clear(retries);
+                // Folders earlier downloads left behind, when the app was killed or a late download wrote into one.
+                clear(staging.getParentFile());
                 // One snapshot of the save, taken where a restore can't be halfway through, decides what to download.
                 String read;
                 Map<String, Long> stored;
@@ -1141,12 +1192,7 @@ public class MainActivity extends Activity {
                     // or its image files; writing would undo that.
                     if (!file.exists() || !read.equals(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8))
                             || !stored.equals(storedFiles(images))) return;
-                    // Only what the downloads returned: one cancelled at the time limit, or cut short by a failed write,
-                    // can still leave a file here.
-                    for (String name : written) {
-                        images.mkdirs();
-                        Files.move(new File(staging, name).toPath(), new File(images, name).toPath(), StandardCopyOption.REPLACE_EXISTING);
-                    }
+                    moveIn(written, staging, images);
                     long saved = file.lastModified();
                     writeAtomic(file, doc.toString());
                     // The library dates and orders items by this time, so finishing a save's images doesn't make it new.
@@ -1302,13 +1348,13 @@ public class MainActivity extends Activity {
     }
 
     private void signOut() {
-        new AlertDialog.Builder(this).setMessage("Sign out of X? Xave forgets your X sign-in on this device. Your library stays.")
+        new AlertDialog.Builder(this).setMessage("Sign out of all sites? Xave forgets every sign-in in its browser on this device, including X and Substack. Your library stays.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Sign out", (d,w) -> {
                 CookieManager.getInstance().removeAllCookies(null);
                 CookieManager.getInstance().flush();
                 android.webkit.WebStorage.getInstance().deleteAllData();
-                Toast.makeText(this, "Signed out of X", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "Signed out of all sites", Toast.LENGTH_SHORT).show();
             }).show();
     }
 
@@ -1316,7 +1362,7 @@ public class MainActivity extends Activity {
         String version;
         try { version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { version = ""; }
         new AlertDialog.Builder(this).setTitle("Xave " + version)
-            .setMessage("Saves X posts, threads, and Articles to read offline.\n\nIf a capture comes out wrong, report it with the post's link.")
+            .setMessage("Saves X posts, threads, and Articles, plus Substack and blog posts, to read offline.\n\nIf a capture comes out wrong, report it with the post's link.")
             .setPositiveButton("Close", null)
             .setNeutralButton("How to use", (d,w) -> openInBrowser("https://github.com/dkholode/xave#use"))
             .setNegativeButton("Report a problem", (d,w) -> openInBrowser("https://github.com/dkholode/xave/issues/new?template=capture-problem.yml"))
