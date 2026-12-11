@@ -745,6 +745,28 @@ test('Bookmarks X scrolls away stay listed once, in their place, with their long
   assert(listed.map(b => b.text).join('|') === 'Full first post|Second, expanded|Third', 'Wrong bookmarks: ' + JSON.stringify(listed));
   f.close();
 });
+test('A blog post keeps a table as rows of cells, with its header cells, spans, and links', () => {
+  const f = fixture(`<base href="https://example.org/archive/">${feed}<article><h1>Benchmarks</h1><p>${paragraph}</p><table><caption>Results</caption><thead><tr><th>Model</th><th>Score</th></tr></thead><tbody><tr><td>Small</td><td><a href="small">71%</a></td></tr><tr><td colspan="2">No large run</td></tr></tbody></table><p>After the table.</p></article>`, 'https://example.org/posts/bench');
+  const doc = f.capture();
+  const table = doc.blocks.find(b => b.kind === 'table');
+  assert(table, 'Lost the table: ' + JSON.stringify(doc.blocks));
+  assert(table.caption === 'Results', 'Lost the caption');
+  assert(JSON.stringify(table.rows[0]) === '[{"text":"Model","header":true},{"text":"Score","header":true}]', 'Wrong header row: ' + JSON.stringify(table.rows[0]));
+  assert(table.rows[1][0].text === 'Small' && !table.rows[1][0].header, 'Wrong body cell');
+  assertRuns(table.rows[1][1].runs, [{text: '71%', url: 'https://example.org/archive/small'}]);
+  assert(table.rows[2][0].span === 2 && table.rows[2].length === 1, 'Lost the column span');
+  assert(table.text === 'Results\nModel\tScore\nSmall\t71%\nNo large run', 'Wrong table text: ' + JSON.stringify(table.text));
+  assert(!doc.blocks.some(b => b.kind === 'text' && /Small|Model/.test(b.text)), 'Also saved the cells as paragraphs');
+  assert(doc.blocks[doc.blocks.length - 1].text === 'After the table.', 'Lost the text after the table');
+  f.close();
+});
+test('A table that lays out a page, around images or headings, is read as the blocks inside it', () => {
+  const f = fixture(`${feed}<article><h1>Old layout</h1><table><tr><td><h2>Section</h2><p>${paragraph}</p></td><td><img src="https://example.org/side.png" width="300" height="200" alt="Side"></td></tr></table></article>`);
+  const doc = f.capture();
+  assert(!doc.blocks.some(b => b.kind === 'table'), 'Saved a layout table as data');
+  assert(doc.blocks.some(b => b.kind === 'heading' && b.text === 'Section'), 'Lost the heading inside the layout table');
+  f.close();
+});
 document.getElementById('results').textContent = results.join('\n');
 document.title = 'Xave capture: ' + results.filter(x => x.startsWith('PASS')).length + '/' + results.length + ' passed' + (results.some(x => x.startsWith('FAIL')) ? ' FAILED' : '');
 document.getElementById('summary').textContent = results.filter(x => x.startsWith('PASS')).length + '/' + results.length + ' passed';

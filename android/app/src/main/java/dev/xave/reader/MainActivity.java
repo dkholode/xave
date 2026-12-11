@@ -122,6 +122,8 @@ public class MainActivity extends Activity {
     private boolean busy;
     private int zoom;
     private String pendingExportFile;
+    private ArrayList<String> pendingEpub;
+    private TextView exportPill;
     private boolean dark;
     // Set when dark mode switched during a capture; the new theme waits until you leave the loaded page.
     private boolean themeStale;
@@ -242,6 +244,7 @@ public class MainActivity extends Activity {
         if (state == null) handleIntent(getIntent());
         else {
             pendingExportFile = state.getString("pendingExportFile");
+            pendingEpub = state.getStringArrayList("pendingEpub");
             String savedItem = state.getString("savedItem");
             if (savedItem != null && savedItem.equals(new File(savedItem).getName())
                     && new File(library(), savedItem).isFile()) {
@@ -270,6 +273,7 @@ public class MainActivity extends Activity {
         if ("reader".equals(mode) && currentFile != null) state.putString("savedItem", currentFile.getName());
         if ("online".equals(mode) && browser != null) state.putString("onlineUrl", browser.getUrl());
         state.putString("pendingExportFile", pendingExportFile);
+        state.putStringArrayList("pendingEpub", pendingEpub);
         state.putString("libraryFilter", filter);
         state.putInt("libraryY", "library".equals(mode) && libraryScroll != null ? libraryScroll.getScrollY() : libraryReturnY);
         super.onSaveInstanceState(state);
@@ -438,7 +442,7 @@ public class MainActivity extends Activity {
         TextView name = label("Xave", 28); name.setTypeface(Typeface.DEFAULT_BOLD); name.setPadding(0, 0, 0, 0);
         top.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
         search = new EditText(this);
-        top.addView(icon("⋮", "More options", v -> popup(v, new String[]{"Search", "Delete", "Import X bookmarks", "Auto-save", "Theme",
+        top.addView(icon("⋮", "More options", v -> popup(v, new String[]{"Search", "Select", "Import X bookmarks", "Auto-save", "Theme",
                 "Back up library", "Restore from backup", "Sign out of all sites", "About"}, which -> {
             if (which == 0) { search.setVisibility(View.VISIBLE); search.requestFocus(); }
             else if (which == 1) showSelection(null);
@@ -653,9 +657,12 @@ public class MainActivity extends Activity {
         if (first != null) selected.add(first);
         LinearLayout top = bar();
         top.addView(icon("‹", "Back to library", v -> showLibrary()));
-        TextView heading = label("Select items to delete", 19);
+        TextView heading = label("Select items", 19);
         heading.setTypeface(Typeface.DEFAULT_BOLD);
         top.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+        exportPill = pill("Export", false, this::exportSelection);
+        exportPill.setContentDescription("Export as EPUB");
+        top.addView(exportPill);
         TextView action = pill("Delete", true, this::applySelection);
         top.addView(action);
         divider(screen);
@@ -666,7 +673,7 @@ public class MainActivity extends Activity {
         if (files.length > 0) section(entries, "Saved · " + files.length);
         for (File file : files) selectable(entries, file, action);
         if (files.length == 0) {
-            TextView empty = label("Nothing to delete.", 17);
+            TextView empty = label("Nothing saved yet.", 17);
             empty.setTextColor(muted()); empty.setPadding(0, dp(16), 0, dp(8));
             entries.addView(empty);
         }
@@ -688,7 +695,40 @@ public class MainActivity extends Activity {
 
     private void updateSelection(TextView action) {
         action.setText("Delete" + (selected.isEmpty() ? "" : " " + selected.size()));
-        action.setEnabled(!selected.isEmpty()); action.setAlpha(selected.isEmpty() ? 0.35f : 1);
+        for (TextView pill : new TextView[]{action, exportPill}) { pill.setEnabled(!selected.isEmpty()); pill.setAlpha(selected.isEmpty() ? 0.35f : 1); }
+    }
+
+    /** Exports the selected items, in library order, as one EPUB book with a chapter for each. */
+    private void exportSelection() {
+        if (busy || selected.isEmpty()) return;
+        ArrayList<String> names = new ArrayList<>();
+        for (File file : newestFirst(library())) {
+            if (!selected.contains(file)) continue;
+            // The book would show the images as missing.
+            if (savingImages.contains(file.getName())) { error("Images are still saving. Try again in a moment."); return; }
+            names.add(file.getName());
+        }
+        if (names.isEmpty()) return;
+        String title = names.size() == 1 ? fileTitle(summaryTitle(new File(library(), names.get(0))))
+            : "xave-" + new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(new Date());
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/epub+zip")
+            .putExtra(Intent.EXTRA_TITLE, title + ".epub");
+        pendingEpub = names;
+        try { startActivityForResult(intent, 4); }
+        catch (android.content.ActivityNotFoundException e) { pendingEpub = null; error("This device has no file picker."); }
+    }
+
+    private static String summaryTitle(File file) {
+        try {
+            return new JSONObject(new String(Files.readAllBytes(new File(file + ".meta").toPath()), StandardCharsets.UTF_8)).optString("title");
+        } catch (Exception e) { return ""; }
+    }
+
+    /** A title as a file name: letters, digits, spaces, and . _ - only, at most 80 characters, or xave. */
+    private static String fileTitle(String title) {
+        String name = title.replaceAll("[^\\p{L}\\p{N} ._-]", "").trim();
+        if (name.isEmpty()) name = "xave";
+        return name.substring(0, Math.min(80, name.length()));
     }
 
     /** Deleting asks nothing, since the library shows Undo afterwards. */
@@ -2416,9 +2456,7 @@ public class MainActivity extends Activity {
                     pendingExportFile = currentFile.getName();
                     Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
                     intent.addCategory(Intent.CATEGORY_OPENABLE); intent.setType("text/html");
-                    String title = document.optString("title", "xave").replaceAll("[^\\p{L}\\p{N} ._-]", "").trim();
-                    if (title.isEmpty()) title = "xave";
-                    intent.putExtra(Intent.EXTRA_TITLE, title.substring(0, Math.min(80, title.length())) + ".html");
+                    intent.putExtra(Intent.EXTRA_TITLE, fileTitle(document.optString("title", "xave")) + ".html");
                     try { startActivityForResult(intent, 1); }
                     catch (android.content.ActivityNotFoundException e) {
                         pendingExportFile = null;
@@ -2453,6 +2491,16 @@ public class MainActivity extends Activity {
                     runOnUiThread(() -> Toast.makeText(this, "Exported", Toast.LENGTH_SHORT).show());
                 } catch (Exception e) { runOnUiThread(() -> error("Couldn't export the file.")); }
             });
+        } else if (request == 4) {
+            ArrayList<String> names = pendingEpub; pendingEpub = null;
+            if (result != RESULT_OK || data == null || data.getData() == null || names == null) return;
+            Uri target = data.getData();
+            io.execute(() -> {
+                try {
+                    int added = exportBook(names, target);
+                    runOnUiThread(() -> Toast.makeText(this, "Exported " + added + (added == 1 ? " item" : " items"), Toast.LENGTH_SHORT).show());
+                } catch (Exception e) { runOnUiThread(() -> error("Couldn't export the book. Check available storage.")); }
+            });
         } else if ((request == 2 || request == 3) && result == RESULT_OK && data != null && data.getData() != null) {
             Uri target = data.getData();
             io.execute(() -> {
@@ -2481,6 +2529,37 @@ public class MainActivity extends Activity {
                         : "Couldn't read this backup. Choose an Xave backup file."));
                 }
             });
+        }
+    }
+
+    /** Writes one chapter at a time, skipping items deleted since you chose them, and returns how many it added. */
+    private int exportBook(List<String> names, Uri target) throws Exception {
+        try (OutputStream out = getContentResolver().openOutputStream(target)) {
+            if (out == null) throw new Exception("File picker returned no output stream");
+            Epub book = new Epub(out);
+            String first = null;
+            int added = 0;
+            for (String name : names) {
+                File saved = new File(library(), name);
+                JSONObject doc;
+                try { doc = readSavedDocument(saved); } catch (java.nio.file.NoSuchFileException gone) { continue; }
+                File images = DocumentFiles.images(saved);
+                Map<String, ReaderDocument.Picture> sizes = pictures(doc, saved, false);
+                Map<String, File> used = new LinkedHashMap<>();
+                String chapter = ReaderDocument.xhtml(doc, file -> {
+                    ReaderDocument.Picture size = sizes.get(file);
+                    if (size == null) return null;
+                    used.put(file, new File(images, file));
+                    return new ReaderDocument.Picture(book.imageHref(file), size.width, size.height, 1);
+                });
+                String title = ReaderDocument.summary(doc).optString("title");
+                book.add(title, chapter, used);
+                if (first == null) first = title;
+                added++;
+            }
+            if (added == 0) throw new Exception("Every item was deleted");
+            book.finish(added == 1 ? first : "Xave · " + added + " items");
+            return added;
         }
     }
 

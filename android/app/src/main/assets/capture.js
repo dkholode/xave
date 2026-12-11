@@ -97,14 +97,14 @@
   }
   const emoji = el => (el.currentSrc || el.src || '').includes('/emoji/') && !!el.alt;
   // Only web links without credentials stay links; javascript: and user:pass@ links fall back to plain text.
-  const safeLink = href => {
+  const safeLink = (href, from = source) => {
     try {
-      const link = new URL(href, source);
+      const link = new URL(href, from);
       return /^https?:$/.test(link.protocol) && !link.username && !link.password ? link.href : null;
     } catch (_) { return null; }
   };
   // Runs keep link destinations for the app to render. Like innerText they skip hidden text, and X shows post text pre-wrapped, so line breaks stay.
-  function textRuns(el) {
+  function textRuns(el, from = source) {
     const runs = [];
     const add = (text, url) => {
       if (!text) return;
@@ -121,7 +121,7 @@
       const block = /^(block|list-item)$/.test(getComputedStyle(node).display);
       const newLine = () => { if (block && runs.length && !runs[runs.length - 1].text.endsWith('\n')) add('\n'); };
       newLine();
-      const url = node.tagName === 'A' && node.hasAttribute('href') ? safeLink(node.getAttribute('href')) : null;
+      const url = node.tagName === 'A' && node.hasAttribute('href') ? safeLink(node.getAttribute('href'), from) : null;
       if (url) add(node.innerText.replace(/\u00a0/g, ' '), url);
       else node.childNodes.forEach(walk);
       newLine();
@@ -297,6 +297,24 @@
       if (last && ['bold','italic','code','url'].every(key => last[key] === marks[key])) last.text += text;
       else pending.push({...marks, text});
     }
+    // A table of data keeps its rows and columns. One that lays out the page, around images, headings, lists, code, or
+    // another table, is read as the blocks inside it.
+    const dataTable = node => !node.querySelector('table, img, h1, h2, h3, h4, h5, h6, ul, ol, pre, blockquote')
+      && [...node.rows].some(row => row.cells.length > 1);
+    function table(node) {
+      const rows = [...node.rows].filter(visible).map(row => [...row.cells].filter(visible).map(cell => {
+        const runs = textRuns(cell, base);
+        const kept = {text: clean(runs.map(run => run.text).join(''))};
+        if (runs.some(run => run.url)) kept.runs = runs;
+        if (cell.tagName === 'TH') kept.header = true;
+        if (cell.colSpan > 1) kept.span = Math.min(cell.colSpan, 50);
+        return kept;
+      })).filter(row => row.length);
+      const caption = clean(node.caption?.innerText);
+      // The cells as text, a row to a line, so search and the loaded-text count read the table too.
+      const text = [caption, ...rows.map(row => row.map(cell => cell.text).join('\t'))].filter(Boolean).join('\n');
+      return {kind: 'table', rows, ...(caption ? {caption} : {}), text};
+    }
     const inNotes = node => !!(node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement)?.closest(endnotes);
     function walk(node, context = {kind:'text'}, marks = {}) {
       // The header and cover image before the body stay; everything after it but endnotes goes.
@@ -328,6 +346,7 @@
       if (tag === 'PRE') {
         flush(); blocks.push({kind:'code', text:node.innerText.replace(/^\n|\n$/g, '')}); return;
       }
+      if (tag === 'TABLE' && dataTable(node)) { flush(); blocks.push(table(node)); return; }
       if (tag === 'UL' || tag === 'OL') {
         flush();
         let number = Number(node.getAttribute('start')) || 1;
@@ -375,7 +394,7 @@
   const articleView = '[data-testid="twitterArticleReadView"], [data-testid="twitterArticleRichTextView"], [data-article-part="body"]';
   // Text capture keeps, without titles, page clutter, or images, so loading and saving judge the same thing. Off X the
   // notes Xave adds for embeds don't count either, so a post of unloaded embeds waits for its text.
-  const readable = result => result.blocks.filter(b => isX ? b.kind !== 'image' : b.kind === 'code' || b.runs)
+  const readable = result => result.blocks.filter(b => isX ? b.kind !== 'image' : b.kind === 'code' || b.kind === 'table' || b.runs)
     .map(b => b.text || '').join('').length;
   // Polled by the app so the capture screen can say how much of the thread has loaded, and so it can
   // save without a tap once the linked post or the Article's text stops changing.

@@ -57,6 +57,10 @@ final class ReaderDocument {
         + "a{color:#000;text-decoration:underline}"
         + "hr{border:0;border-top:1px solid #000;opacity:.3;margin:24px 0}"
         + "figure{margin:16px 0}"
+        // A table wider than the page scrolls sideways in its box, so its columns keep whole words.
+        + ".table{overflow-x:auto;margin:1em 0}table{border-collapse:collapse;font-size:.85em}"
+        + "caption{font:15px/1.5 sans-serif;text-align:left;padding-bottom:4px}"
+        + "th,td{border:1px solid;padding:4px 8px;text-align:left;vertical-align:top;white-space:pre-line;overflow-wrap:normal}"
         + ".print-info{font:11px/1.4 sans-serif;margin-top:32px}";
 
     /**
@@ -535,14 +539,24 @@ final class ReaderDocument {
 
     /** saving marks images without a file as still downloading, in the space the page measured for them. */
     static String html(JSONObject document, boolean dark, boolean saving, Function<String, Picture> image) {
-        return html(document, dark, false, saving, image);
+        return html(document, dark, false, saving, false, image);
     }
 
     private static String html(JSONObject document, boolean dark, boolean export, boolean saving, Function<String, Picture> image) {
+        return html(document, dark, export, saving, false, image);
+    }
+
+    /** An EPUB chapter: the exported page as XHTML, which e-readers parse as XML. GIF clips stay out, as their first frames. */
+    static String xhtml(JSONObject document, Function<String, Picture> image) {
+        return html(document, false, true, false, true, image);
+    }
+
+    private static String html(JSONObject document, boolean dark, boolean export, boolean saving, boolean xml, Function<String, Picture> image) {
         String title = document.optString("title");
         Matcher thread = THREAD_TITLE.matcher(title);
         boolean isThread = thread.matches();
-        StringBuilder html = new StringBuilder("<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; img-src data: 'self'; media-src data: 'self'; style-src 'unsafe-inline'\"><title>" + escape(title) + "</title><style>" + STYLE + (export ? "" : ".print-info{display:none}@media print{.print-info{display:block}}") + (dark ? "@media screen{body{color:#eee;background:#000}a{color:#eee}hr{border-top-color:#eee}}" : "") + "</style></head><body>");
+        StringBuilder html = new StringBuilder(xml ? "<?xml version='1.0' encoding='utf-8'?><!DOCTYPE html><html xmlns='http://www.w3.org/1999/xhtml'><head><meta charset='utf-8'/><title>"
+            + escape(title) + "</title><style>" + STYLE + "</style></head><body>" : "<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; img-src data: 'self'; media-src data: 'self'; style-src 'unsafe-inline'\"><title>" + escape(title) + "</title><style>" + STYLE + (export ? "" : ".print-info{display:none}@media print{.print-info{display:block}}") + (dark ? "@media screen{body{color:#eee;background:#000}a{color:#eee}hr{border-top-color:#eee}}" : "") + "</style></head><body>");
         String source = document.optString("source");
         String open = webUrl(source) ? "<a href=\"" + escape(source) + "\">Open original</a>" : "";
         String byline;
@@ -568,7 +582,7 @@ final class ReaderDocument {
                 else posts.get(posts.size() - 1).add(block);
             }
             for (int i = 0; i < posts.size(); ++i) {
-                if (i > 0) html.append("<hr>");
+                if (i > 0) html.append(xml ? "<hr/>" : "<hr>");
                 JSONObject link = null;
                 for (JSONObject block : posts.get(i)) {
                     if ("link".equals(block.optString("kind")) && webUrl(block.optString("url"))) link = block;
@@ -579,7 +593,7 @@ final class ReaderDocument {
                 }
                 List<JSONObject> body = new ArrayList<>(posts.get(i));
                 body.remove(link);
-                renderBlocks(html, body, image, !export, saving);
+                renderBlocks(html, body, image, !export, saving, xml);
             }
         } else if (blocks != null) {
             List<JSONObject> all = new ArrayList<>();
@@ -587,23 +601,25 @@ final class ReaderDocument {
                 JSONObject block = blocks.optJSONObject(i);
                 if (block != null) all.add(block);
             }
-            renderBlocks(html, all, image, !export, saving);
+            renderBlocks(html, all, image, !export, saving, xml);
         }
 
         String savedAt = document.optString("savedAt");
         if (!savedAt.isEmpty()) {
-            html.append("<div class='print-info'>Saved ").append(escape(savedAt)).append("<br>").append(escape(source)).append("</div>");
+            html.append("<div class='print-info'>Saved ").append(escape(savedAt)).append(xml ? "<br/>" : "<br>").append(escape(source)).append("</div>");
         }
-        return html.append("</body></html>").toString();
+        html.append("</body></html>");
+        // XML can't hold most control characters, which a page's text can carry.
+        return xml ? html.toString().replaceAll("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\uFFFE\\uFFFF]", "") : html.toString();
     }
 
     /** Consecutive list items share open lists, so screen readers announce them as lists; other blocks close every open list. */
-    private static void renderBlocks(StringBuilder html, List<JSONObject> blocks, Function<String, Picture> image, boolean zoom, boolean saving) {
+    private static void renderBlocks(StringBuilder html, List<JSONObject> blocks, Function<String, Picture> image, boolean zoom, boolean saving, boolean xml) {
         List<String> open = new ArrayList<>();
         for (JSONObject block : blocks) {
             if (!"listItem".equals(block.optString("kind"))) {
                 closeLists(html, open, 0);
-                block(html, block, image, zoom, saving);
+                block(html, block, image, zoom, saving, xml);
                 continue;
             }
             int depth = Math.max(1, Math.min(8, block.optInt("depth", 1)));
@@ -631,12 +647,34 @@ final class ReaderDocument {
         while (open.size() > level) html.append("</li></").append(open.remove(open.size() - 1)).append('>');
     }
 
-    private static void block(StringBuilder html, JSONObject block, Function<String, Picture> image, boolean zoom, boolean saving) {
+    private static void block(StringBuilder html, JSONObject block, Function<String, Picture> image, boolean zoom, boolean saving, boolean xml) {
         String text = inline(block);
         switch (block.optString("kind")) {
             case "divider":
-                html.append("<hr>");
+                html.append(xml ? "<hr/>" : "<hr>");
                 break;
+            case "table": {
+                html.append("<div class='table'><table>");
+                String caption = block.optString("caption");
+                if (!caption.isEmpty()) html.append("<caption>").append(escape(caption)).append("</caption>");
+                JSONArray rows = block.optJSONArray("rows");
+                for (int r = 0; rows != null && r < rows.length(); r++) {
+                    JSONArray cells = rows.optJSONArray(r);
+                    if (cells == null) continue;
+                    html.append("<tr>");
+                    for (int c = 0; c < cells.length(); c++) {
+                        JSONObject cell = cells.optJSONObject(c);
+                        if (cell == null) continue;
+                        String tag = cell.optBoolean("header") ? "th" : "td";
+                        int span = Math.max(1, Math.min(50, cell.optInt("span", 1)));
+                        html.append('<').append(tag).append(span > 1 ? " colspan=\"" + span + "\"" : "").append('>')
+                            .append(inline(cell)).append("</").append(tag).append('>');
+                    }
+                    html.append("</tr>");
+                }
+                html.append("</table></div>");
+                break;
+            }
             case "heading":
                 int level = Math.max(2, Math.min(6, block.optInt("level", 2)));
                 html.append("<h").append(level).append(">").append(text).append("</h").append(level).append(">");
@@ -655,7 +693,7 @@ final class ReaderDocument {
             case "image":
                 text = escape(block.optString("text"));
                 Picture picture = imageFile(block.optString("file")) ? image.apply(block.optString("file")) : null;
-                Picture clip = clipFile(block.optString("clip")) ? image.apply(block.optString("clip")) : null;
+                Picture clip = !xml && clipFile(block.optString("clip")) ? image.apply(block.optString("clip")) : null;
                 // The original's link, kept for videos, whose poster frame alone is saved.
                 String original = webUrl(block.optString("link")) ? escape(block.optString("link")) : null;
                 String caption = original == null ? text : "<a href=\"" + original + "\">" + text + "</a>";
@@ -668,7 +706,7 @@ final class ReaderDocument {
                     // Width and height reserve the image's space before it loads, so the page doesn't shift under the reader.
                     String img = "<img src=\"" + (picture.still != null ? picture.still : picture.src) + "\" alt=\"" + text + "\""
                         + (picture.width > 0 && picture.height > 0 ? " width=\"" + picture.width + "\" height=\"" + picture.height + "\"" : "")
-                        + (picture.lift > 1 ? " style=\"--lift:" + String.format(Locale.ROOT, "%.3f", picture.lift) + "\"" : "") + ">";
+                        + (picture.lift > 1 ? " style=\"--lift:" + String.format(Locale.ROOT, "%.3f", picture.lift) + "\"" : "") + (xml ? "/>" : ">");
                     html.append("<figure>").append(zoom ? "<a href=\"" + picture.src + "\">" + img + "</a>" : img);
                     String label = !text.isEmpty() && !"Image".equals(text) ? caption : "";
                     // Tapping opens the image full size, which plays an animated one.
