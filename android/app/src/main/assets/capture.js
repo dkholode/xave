@@ -398,12 +398,12 @@
   }
 
   function capture() {
-    if (pageKey(location.href) !== key) return JSON.stringify({error:'The page changed. Reload the page before capturing this link.'});
-    if (httpStatus() >= 400) return JSON.stringify({error: 'The page answered with error ' + httpStatus() + ', so it holds no post to save.'});
-    if (!isX && !blogPost()) return JSON.stringify({error:'Xave saves X posts, Substack posts, and blog posts from sites with an RSS feed. Open one of those to capture it.'});
+    if (pageKey(location.href) !== key) return JSON.stringify({error:'The page changed. Reload it, then tap Capture.'});
+    if (httpStatus() >= 400) return JSON.stringify({error: 'This page returned error ' + httpStatus() + ' and has nothing to save.'});
+    if (!isX && !blogPost()) return JSON.stringify({error:'Xave saves X, Substack, and blog posts from sites with an RSS feed.'});
     scan();
     if (status && !document.querySelector(articleView)) {
-      if (!posts.has(status[2])) return JSON.stringify({error: 'The linked post is not loaded. Sign in if needed, open the post, then try again.'});
+      if (!posts.has(status[2])) return JSON.stringify({error: 'The linked post isn\'t loaded. Open it, then try again.'});
       // Snowflake IDs sort chronologically without floating-point precision loss.
       const ordered = [...posts.values()].sort((a,b) => a.id.length-b.id.length || a.id.localeCompare(b.id));
       return JSON.stringify({title: '@' + author + ' · ' + ordered.length + (ordered.length === 1 ? ' post' : ' posts'),
@@ -412,9 +412,9 @@
     if (isX && !document.querySelector(articleView)) return JSON.stringify({error:'Open a post or an X Article, then try again.'});
     const result = article();
     if (readable(result) < 100 && !isX && paywalled(blogPost()))
-      return JSON.stringify({error:'This post is for paid subscribers. Sign in with the link on the page, then tap Capture.'});
+      return JSON.stringify({error:'Subscribers only. Sign in on the page, then tap Capture.'});
     if (readable(result) < 100)
-      return JSON.stringify({error:'Not enough readable text found. Wait for the article to load or open its full reading view, then try again.'});
+      return JSON.stringify({error:'Not enough text to save. Wait for the page to load, then try again.'});
     // A blog keeps no state between polls, so its source is the page as it is now, including a route in its fragment.
     return JSON.stringify({...result, source: isX ? source : location.href});
   }

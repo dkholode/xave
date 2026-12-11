@@ -70,7 +70,7 @@ shows the version you have.
    export, open original, and delete, plus retry missing images when a save
    is missing some. Your reading position is saved. Text starts at your system
    font size. Tap an image to open it full screen, where you can pinch to zoom.
-   After **Find**, **Prev / Next** step
+   After **Find**, **Previous / Next** step
    through the matches; tap the match count to stop.
    **Export** saves a self-contained HTML file or opens Android's
    Print / Save as PDF dialog, if a print service is installed.
@@ -80,7 +80,7 @@ shows the version you have.
 8. To always look over the page and tap **Capture** yourself, choose
    **⋮ > Auto-save** in the library, then **Review the page, then tap Capture**.
 9. To save your X bookmarks in one go, choose **⋮ > Import X bookmarks** in the
-   library. Sign in to X if it asks, scroll down to list older bookmarks, then
+   library. Sign in to X if it asks, scroll down to load older bookmarks, then
    tap **Choose**. Check the ones you want and tap **Import**. Bookmarks
    already in your library are marked and can't be checked. Xave saves the
    rest one at a time and scrolls each thread to load its posts. When a post
@@ -125,7 +125,7 @@ Your library and sign-ins stay on your device. Xave has no account, server,
 analytics, or ads, and it doesn't use cloud backup. On Android 12 and later,
 Android's transfer to a new phone copies your library but not your sign-in.
 Uninstalling the app or clearing its data deletes the library. **⋮ > Back up
-library** saves it to one zip file, and **⋮ > Restore a backup** adds it back on
+library** saves it to one zip file, and **⋮ > Restore from backup** adds it back on
 this or another device. **⋮ > Sign out of all sites** removes every sign-in,
 including X and Substack, and keeps the library.
 

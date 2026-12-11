@@ -28,7 +28,7 @@ Use the connected Android device or emulator in portrait, and take every shot of
 3. Install a `main` build and take every before shot. Install the branch build and take every after shot: `adb exec-out screencap -p > /tmp/xave-<slug>/shots/<name>-before.png` (or `-after.png`).
 4. Restore by the same path as step 1:
    - Tar: `adb shell pm clear dev.xave.reader`, then `adb exec-in run-as dev.xave.reader tar xf - < /tmp/xave-<slug>/device-backup.tar`. Reinstall the build that was on the device before step 1.
-   - Zip: reinstall the build that was on the device before step 1, then **⋮ > Restore a backup** with the pulled zip.
+   - Zip: reinstall the build that was on the device before step 1, then **⋮ > Restore from backup** with the pulled zip.
 
 Done when every shot from step 1 exists and the device has its own library back.
 
