@@ -173,7 +173,7 @@ public class MainActivity extends Activity {
         zoom = getPreferences(0).getInt("zoom", systemZoom());
         try (InputStream in = getAssets().open("capture.js")) {
             collector = new String(ImageDownloads.readLimited(in, 200000, Long.MAX_VALUE), StandardCharsets.UTF_8);
-        } catch (Exception e) { error("Xave is missing a required file. Reinstall the app."); return; }
+        } catch (Exception e) { error("Xave couldn't load a required file. Close Xave and open it again."); return; }
         if (!orphansChecked) {
             orphansChecked = true;
             // Queued ahead of this screen's captures, and later screens never sweep, so no capture in flight is touched.
@@ -223,7 +223,7 @@ public class MainActivity extends Activity {
         if (text == null) return;
         String link = ReaderDocument.sharedLink(text);
         if (link != null) open(link);
-        else error("The shared text doesn't contain a link.");
+        else error("The shared text doesn't contain a web link.");
     }
 
     private int dp(int value) { return (int)(value * getResources().getDisplayMetrics().density); }
@@ -1795,7 +1795,7 @@ public class MainActivity extends Activity {
                     // The library dates and orders items by this time, so finishing a save's images doesn't make it new.
                     file.setLastModified(saved);
                 }
-                String message = missing == 0 ? "All images are already saved"
+                String message = missing == 0 ? "No images left to download"
                     : downloaded == 0 ? "Couldn't download images.\nCheck your connection."
                     : downloaded < missing ? "Downloaded " + downloaded + " of " + missing + " images"
                     : downloaded == 1 ? "Downloaded 1 image" : "Downloaded " + downloaded + " images";
