@@ -171,9 +171,10 @@ public final class ReaderDocumentTest {
             .put(new JSONArray().put(new JSONObject().put("text", "69%")))
             .put(new JSONArray().put(new JSONObject().put("text", "No <large> run").put("colspan", 2)));
         JSONObject doc = new JSONObject().put("title", "Benchmarks").put("blocks", new JSONArray()
-            .put(new JSONObject().put("kind", "table").put("caption", "Results").put("rows", rows).put("text", "Results\nModel\tScore")));
+            .put(new JSONObject().put("kind", "table").put("caption", "Results & runs").put("rows", rows).put("text", "Results & runs\nModel\tScore")
+                .put("captionRuns", new JSONArray().put(new JSONObject().put("text", "Results & ")).put(new JSONObject().put("text", "runs").put("url", "https://example.org/runs")))));
         String shown = ReaderDocument.html(doc, false, name -> null);
-        assertTrue(shown, shown.contains("<div class='table'><table><caption>Results</caption><tr><th>Model</th><th>Score</th></tr>"
+        assertTrue(shown, shown.contains("<div class='table'><table><caption>Results &amp; <a href=\"https://example.org/runs\">runs</a></caption><tr><th>Model</th><th>Score</th></tr>"
             + "<tr><td rowspan=\"2\">Small</td><td><a href=\"https://example.org/small\">71%</a></td></tr><tr><td>69%</td></tr>"
             + "<tr><td colspan=\"2\">No &lt;large&gt; run</td></tr></table></div>"));
     }

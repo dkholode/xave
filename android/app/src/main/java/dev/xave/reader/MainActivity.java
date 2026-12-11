@@ -2522,8 +2522,6 @@ public class MainActivity extends Activity {
                     int added = exportBook(names, target);
                     runOnUiThread(() -> Toast.makeText(this, "Exported " + added + (added == 1 ? " item" : " items"), Toast.LENGTH_SHORT).show());
                 } catch (Exception e) {
-                    // The picker already made the file, and half a book is a broken one.
-                    try { android.provider.DocumentsContract.deleteDocument(getContentResolver(), target); } catch (Exception ignored) { }
                     runOnUiThread(() -> error("Couldn't export the book. Check available storage."));
                 }
             });
@@ -2560,8 +2558,9 @@ public class MainActivity extends Activity {
 
     /** Writes one chapter at a time, skipping items deleted since you chose them, and returns how many it added. */
     private int exportBook(List<String> names, Uri target) throws Exception {
-        try (OutputStream out = getContentResolver().openOutputStream(target)) {
-            if (out == null) throw new Exception("File picker returned no output stream");
+        OutputStream opened = getContentResolver().openOutputStream(target);
+        if (opened == null) throw new Exception("File picker returned no output stream");
+        try (OutputStream out = opened) {
             Epub book = new Epub(out);
             String first = null;
             int added = 0;
@@ -2586,6 +2585,10 @@ public class MainActivity extends Activity {
             if (added == 0) throw new Exception("Every item was deleted");
             book.finish(added == 1 ? first : "Xave · " + added + " items");
             return added;
+        } catch (Exception e) {
+            // Writing had begun, so the file the picker gave, new or one being replaced, holds half a book, which is a broken one.
+            try { android.provider.DocumentsContract.deleteDocument(getContentResolver(), target); } catch (Exception ignored) { }
+            throw e;
         }
     }
 

@@ -104,7 +104,7 @@
     } catch (_) { return null; }
   };
   // Runs keep link destinations for the app to render. Like innerText they skip hidden text, and X shows post text pre-wrapped, so line breaks stay.
-  // skip names parts a page keeps for itself, such as buttons, which a table's cells leave out.
+  // skip names parts a page keeps for itself, such as buttons, which a table's cells leave out, inside links too.
   function textRuns(el, from = source, skip = null) {
     const runs = [];
     const add = (text, url) => {
@@ -113,21 +113,21 @@
       if (last && last.url === url) last.text += text;
       else runs.push(url ? {text, url} : {text});
     };
-    const walk = node => {
-      if (node.nodeType === Node.TEXT_NODE) { add(node.textContent.replace(/\u00a0/g, ' ')); return; }
+    const walk = (node, linked) => {
+      if (node.nodeType === Node.TEXT_NODE) { add(node.textContent.replace(/\u00a0/g, ' '), linked); return; }
       if (node.nodeType !== Node.ELEMENT_NODE || !visible(node) || skip && node.matches(skip)) return;
-      if (node.tagName === 'IMG') { if (emoji(node)) add(node.alt); return; }
-      if (node.tagName === 'BR') { add('\n'); return; }
+      if (node.tagName === 'IMG') { if (emoji(node)) add(node.alt, linked); return; }
+      if (node.tagName === 'BR') { add('\n', linked); return; }
       // innerText breaks the line around each block box, and `text` comes from innerText, so runs match it.
       const block = /^(block|list-item)$/.test(getComputedStyle(node).display);
-      const newLine = () => { if (block && runs.length && !runs[runs.length - 1].text.endsWith('\n')) add('\n'); };
+      const newLine = () => { if (block && runs.length && !runs[runs.length - 1].text.endsWith('\n')) add('\n', linked); };
       newLine();
       const url = node.tagName === 'A' && node.hasAttribute('href') ? safeLink(node.getAttribute('href'), from) : null;
-      if (url) add(node.innerText.replace(/\u00a0/g, ' '), url);
-      else node.childNodes.forEach(walk);
+      if (url && !skip) add(node.innerText.replace(/\u00a0/g, ' '), url);
+      else node.childNodes.forEach(child => walk(child, url || linked));
       newLine();
     };
-    el.childNodes.forEach(walk);
+    el.childNodes.forEach(child => walk(child));
     while (runs.length && !runs[0].text.trim()) runs.shift();
     while (runs.length && !runs[runs.length - 1].text.trim()) runs.pop();
     if (runs.length) {
@@ -310,13 +310,17 @@
         if (runs.some(run => run.url)) kept.runs = runs;
         if (cell.tagName === 'TH') kept.header = true;
         if (cell.colSpan > 1) kept.colspan = Math.min(cell.colSpan, 50);
-        if (cell.rowSpan > 1) kept.rowspan = Math.min(cell.rowSpan, 50);
+        // A span counts the shown rows it covers in its own group, and 0 covers the rest of the group.
+        const group = [...row.parentElement.rows], from = group.indexOf(row);
+        const down = group.slice(from, cell.rowSpan === 0 ? group.length : from + cell.rowSpan).filter(showsPart).length;
+        if (down > 1) kept.rowspan = Math.min(down, 50);
         return kept;
       })).filter(row => row.length);
-      const caption = node.caption && showsPart(node.caption) ? clean(textRuns(node.caption, base, excluded).map(run => run.text).join('')) : '';
+      const captionRuns = node.caption && showsPart(node.caption) ? textRuns(node.caption, base, excluded) : [];
+      const caption = clean(captionRuns.map(run => run.text).join(''));
       // The cells as text, a row to a line, so search and the loaded-text count read the table too.
       const text = [caption, ...rows.map(row => row.map(cell => cell.text).join('\t'))].filter(Boolean).join('\n');
-      return {kind: 'table', rows, ...(caption ? {caption} : {}), text};
+      return {kind: 'table', rows, ...(caption ? {caption} : {}), ...(captionRuns.some(run => run.url) ? {captionRuns} : {}), text};
     }
     const inNotes = node => !!(node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement)?.closest(endnotes);
     function walk(node, context = {kind:'text'}, marks = {}) {

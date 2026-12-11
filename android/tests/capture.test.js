@@ -782,6 +782,26 @@ test('A table keeps row spans and leaves out hidden captions, rows, cells, and b
   assert(!('caption' in table), 'Kept the hidden caption');
   f.close();
 });
+test('A row span counts only the shown rows of its own group', () => {
+  const f = fixture(`${feed}<article><h1>Groups</h1><p>${paragraph}</p><table><thead><tr><th>Group</th><th>Name</th><th>Score</th></tr></thead><tbody><tr><td rowspan="2">A</td><td>Ann</td><td>9</td></tr><tr hidden><td>Bob</td><td>7</td></tr></tbody><tbody><tr><td rowspan="0">B</td><td>Cy</td><td>5</td></tr><tr><td>Di</td><td>4</td></tr><tr aria-hidden="true"><td>Ghost</td><td>0</td></tr><tr><td>Ed</td><td>3</td></tr></tbody><tfoot><tr><td>Total</td><td>Four</td><td>21</td></tr></tfoot></table></article>`);
+  const table = f.capture().blocks.find(b => b.kind === 'table');
+  assert(table, 'Lost the table');
+  assert(!('rowspan' in table.rows[1][0]), 'Spanned a hidden row: ' + JSON.stringify(table.rows[1]));
+  assert(JSON.stringify(table.rows[2]) === '[{"text":"B","rowspan":3},{"text":"Cy"},{"text":"5"}]', 'Wrong span to the end of the group: ' + JSON.stringify(table.rows[2]));
+  assert(table.text === 'Group\tName\tScore\nA\tAnn\t9\nB\tCy\t5\nDi\t4\nEd\t3\nTotal\tFour\t21', 'Wrong table text: ' + JSON.stringify(table.text));
+});
+
+test('A table keeps links in its caption and leaves hidden parts out of links in its cells', () => {
+  const f = fixture(`${feed}<article><h1>Scores</h1><p>${paragraph}</p><table><caption>Results from <a href="/runs">the runs</a></caption><tr><th><a href="/stats">Score<span aria-hidden="true"> SORT</span></a></th><th>Name</th></tr><tr><td>9</td><td>Ann</td></tr></table></article>`);
+  const table = f.capture().blocks.find(b => b.kind === 'table');
+  assert(table, 'Lost the table');
+  assert(table.caption === 'Results from the runs', 'Wrong caption: ' + JSON.stringify(table.caption));
+  assertRuns(table.captionRuns, [{text: 'Results from '}, {text: 'the runs', url: 'https://example.org/runs'}]);
+  assert(table.rows[0][0].text === 'Score', 'Kept a hidden part of a link: ' + JSON.stringify(table.rows[0][0]));
+  assertRuns(table.rows[0][0].runs, [{text: 'Score', url: 'https://example.org/stats'}]);
+  assert(table.text === 'Results from the runs\nScore\tName\n9\tAnn', 'Wrong table text: ' + JSON.stringify(table.text));
+});
+
 test('A table with a video lays out the page, and a hidden image inside a data table does not', () => {
   const layout = fixture(`${feed}<article><h1>Clips</h1><p>${paragraph}</p><table><tr><td><video poster="https://example.org/poster.jpg" src="https://example.org/clip.mp4"></video></td><td>Watch this first.</td></tr></table></article>`);
   const blocks = layout.capture().blocks;

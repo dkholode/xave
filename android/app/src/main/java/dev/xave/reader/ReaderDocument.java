@@ -662,7 +662,12 @@ final class ReaderDocument {
             case "table": {
                 html.append("<div class='table'><table>");
                 String caption = block.optString("caption");
-                if (!caption.isEmpty()) html.append("<caption>").append(escape(caption)).append("</caption>");
+                if (!caption.isEmpty()) {
+                    Map<String, Object> shown = new LinkedHashMap<>();
+                    shown.put("text", caption);
+                    shown.put("runs", block.optJSONArray("captionRuns"));
+                    html.append("<caption>").append(inline(new JSONObject(shown))).append("</caption>");
+                }
                 JSONArray rows = block.optJSONArray("rows");
                 for (int r = 0; rows != null && r < rows.length(); r++) {
                     JSONArray cells = rows.optJSONArray(r);

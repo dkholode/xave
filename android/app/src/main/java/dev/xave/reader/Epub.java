@@ -62,12 +62,15 @@ final class Epub {
         }
         write("OEBPS/item-" + number + ".xhtml", xhtml);
         manifest.append("<item id='item-").append(number).append("' href='item-").append(number).append(".xhtml' media-type='application/xhtml+xml'/>");
-        titles.add(ReaderDocument.xmlText(title));
+        // An empty title, or one made only of characters XML can't hold, would leave an empty link in the contents.
+        String shown = ReaderDocument.xmlText(title);
+        titles.add(shown.trim().isEmpty() ? "Untitled" : shown);
     }
 
     /** Writes the book's list of contents and closes its zip, leaving the stream for the caller to close. */
     void finish(String title) throws IOException {
         title = ReaderDocument.xmlText(title);
+        if (title.trim().isEmpty()) title = "Xave";
         StringBuilder spine = new StringBuilder(), contents = new StringBuilder();
         for (int i = 1; i <= titles.size(); i++) {
             spine.append("<itemref idref='item-").append(i).append("'/>");

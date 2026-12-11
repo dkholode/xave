@@ -66,6 +66,21 @@ public final class EpubTest {
         assertEquals("First post", elements(xml(entries.get("OEBPS/nav.xhtml")), "a").get(0).getTextContent());
     }
 
+    @Test public void titlesWithNothingToShowGetALabel() throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        Epub book = new Epub(out);
+        book.add("\uffff", chapter("First", "<p>One</p>"), Collections.emptyMap());
+        book.add("", chapter("Second", "<p>Two</p>"), Collections.emptyMap());
+        book.finish("");
+        ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(out.toByteArray()));
+        Map<String, byte[]> entries = new HashMap<>();
+        for (ZipEntry entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) entries.put(entry.getName(), bytes(zip));
+        assertEquals("Xave", elements(xml(entries.get("OEBPS/content.opf")), "title").get(0).getTextContent());
+        List<String> contents = new ArrayList<>();
+        for (Element link : elements(xml(entries.get("OEBPS/nav.xhtml")), "a")) contents.add(link.getTextContent());
+        assertEquals(Arrays.asList("Untitled", "Untitled"), contents);
+    }
+
     @Test public void aBookHoldsEachChapterInOrderWithItsImagesAndATableOfContents() throws Exception {
         File image = folder.newFile("0.jpg");
         Files.write(image.toPath(), new byte[]{1, 2, 3});
