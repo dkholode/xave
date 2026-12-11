@@ -251,7 +251,8 @@ public class MainActivity extends Activity {
         if (!Intent.ACTION_SEND.equals(intent.getAction())) return;
         // A link you shared to open now goes first; the queue waits for the next time you open Xave.
         checkShared = false;
-        String text = intent.getStringExtra(Intent.EXTRA_TEXT);
+        CharSequence shared = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+        String text = shared == null ? null : shared.toString();
         if (text == null) return;
         String link = ReaderDocument.sharedLink(text);
         if (link != null) open(link);
@@ -675,8 +676,9 @@ public class MainActivity extends Activity {
 
     /** The post key of every saved item, and of every one still saving, so a list of links can't save a post twice. */
     private Set<String> savedKeys() {
-        Set<String> keys = storedKeys();
-        keys.addAll(saving);
+        // Saving before stored, so a save that finishes in between shows up in one of the two.
+        Set<String> keys = new HashSet<>(saving);
+        keys.addAll(storedKeys());
         return keys;
     }
 
