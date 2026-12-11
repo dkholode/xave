@@ -770,7 +770,8 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (token != generation) return;
                 // What didn't come back keeps its Undo, to try again.
-                if (failed.isEmpty()) fillLibrary(); else { trashed = failed; showLibrary(); }
+                if (failed.isEmpty()) { fillLibrary(); if (checkShared) { checkShared = false; saveShared(); } }
+                else { trashed = failed; showLibrary(); }
                 if (!failed.isEmpty()) error("Couldn't restore " + failed.size() + " of " + back.size() + " items.");
             });
         });
@@ -1220,7 +1221,7 @@ public class MainActivity extends Activity {
     private void saveShared() {
         // Restoring a reader opens it from the library screen, so the check waits until you're back there. Saving leaves
         // the library, which would end Undo, so it also waits while Undo shows.
-        if (!"library".equals(mode) || busy || trashed != null) { checkShared = true; return; }
+        if (!"library".equals(mode) || busy || trashed != null && !trashed.isEmpty()) { checkShared = true; return; }
         ShareQueue queue = new ShareQueue(getFilesDir());
         int token = generation;
         queueing.execute(() -> {
