@@ -2018,6 +2018,15 @@ public class MainActivity extends Activity {
             if (foundOpen && event.getActionMasked() == MotionEvent.ACTION_MOVE) { foundOpen = false; positioned = true; }
             return false;
         });
+        // A page turn key or a mouse wheel scrolls the reader without touching it.
+        browser.setOnKeyListener((view, code, event) -> {
+            if (foundOpen && event.getAction() == KeyEvent.ACTION_DOWN) { foundOpen = false; positioned = true; }
+            return false;
+        });
+        browser.setOnGenericMotionListener((view, event) -> {
+            if (foundOpen && event.getActionMasked() == MotionEvent.ACTION_SCROLL) { foundOpen = false; positioned = true; }
+            return false;
+        });
         screen.addView(browser, new LinearLayout.LayoutParams(-1, 0, 1));
         divider(screen);
         LinearLayout footer = bar(); footer.setPadding(0, dp(8), 0, dp(8));
@@ -2338,7 +2347,8 @@ public class MainActivity extends Activity {
             try {
                 File moved;
                 synchronized (deleting) { moved = DocumentFiles.trash(target); }
-                runOnUiThread(() -> { if (token == generation) { trashed = Collections.singletonList(moved); showLibrary(); } });
+                // Back while it moves still lands in the library, which then offers Undo for it.
+                runOnUiThread(() -> { if (!isDestroyed() && (token == generation || "library".equals(mode))) { trashed = Collections.singletonList(moved); showLibrary(); } });
             } catch (Exception e) { runOnUiThread(() -> { if (token == generation) { busy = false; error("Couldn't delete this item."); } }); }
         });
     }
@@ -2510,13 +2520,15 @@ public class MainActivity extends Activity {
     private void offerCopiedLink() {
         ClipboardManager clipboard = (ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
         ClipDescription about = clipboard == null ? null : clipboard.getPrimaryClipDescription();
-        if (about == null || !about.hasMimeType("text/*")) return;
+        if (about == null) return;
         SharedPreferences prefs = getPreferences(0);
         // Reading the clip makes Android tell you Xave pasted it, so only a newer copy than the last one is read.
-        if (about.getTimestamp() <= prefs.getLong("copiedSeen", 0)) return;
-        prefs.edit().putLong("copiedSeen", about.getTimestamp()).apply();
+        long copied = about.getTimestamp();
+        if (copied <= prefs.getLong("copiedSeen", 0)) return;
+        prefs.edit().putLong("copiedSeen", copied).apply();
         // A newer copy replaces the offer for the one before, even when it isn't a link.
         copiedOffer.setVisibility(View.GONE);
+        if (!about.hasMimeType("text/*")) return;
         ClipData clip = clipboard.getPrimaryClip();
         CharSequence text = clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).coerceToText(this);
         String link = text == null ? null : ReaderDocument.sharedLink(text.toString());
@@ -2528,7 +2540,9 @@ public class MainActivity extends Activity {
         int token = generation;
         io.execute(() -> {
             boolean known = key != null && savedKeys().contains(key);
-            runOnUiThread(() -> { if (!known && token == generation && "library".equals(mode)) showCopied(url); });
+            runOnUiThread(() -> {
+                if (!known && token == generation && "library".equals(mode) && copied == prefs.getLong("copiedSeen", 0)) showCopied(url);
+            });
         });
     }
 

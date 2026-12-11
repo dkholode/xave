@@ -437,11 +437,13 @@ public final class ReaderDocumentTest {
         JSONObject doc = new JSONObject().put("title", "@bob · 2 posts").put("source", "https://x.com/bob/status/9").put("blocks", new JSONArray()
             .put(text("@bob")).put(text("The first post talks about cats."))
             .put(new JSONObject().put("kind", "image").put("text", "A picture of a dog"))
+            .put(link("2026-12-11T09:30:00.000Z", "https://x.com/bob/status/9"))
             .put(new JSONObject().put("kind", "divider"))
             .put(text("Second post:   Diffusion models learn to remove noise step by step.")));
         assertEquals("Second post: Diffusion models learn to remove noise step by step.", ReaderDocument.findText(doc, "REMOVE noise"));
         assertNull(ReaderDocument.findText(doc, "dog"));
         assertNull(ReaderDocument.findText(doc, "giraffe"));
+        assertNull("Matched a post date the reader shows formatted", ReaderDocument.findText(doc, "2026-12-11"));
     }
 
     @Test public void aMatchInALongParagraphShowsOnlyTheWordsAroundIt() throws Exception {

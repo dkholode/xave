@@ -67,7 +67,9 @@ final class DocumentFiles {
         File meta = new File(article + ".meta");
         try {
             if (meta.exists()) Files.move(meta.toPath(), new File(trashed + ".meta").toPath(), StandardCopyOption.REPLACE_EXISTING);
-        } catch (Exception e) { Files.deleteIfExists(meta.toPath()); }
+        } catch (Exception e) {
+            try { Files.deleteIfExists(meta.toPath()); } catch (Exception ignored) { }
+        }
         return trashed;
     }
 

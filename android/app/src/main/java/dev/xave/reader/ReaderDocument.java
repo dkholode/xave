@@ -135,7 +135,8 @@ final class ReaderDocument {
 
     /**
      * The words around the first place query appears in the saved text, or null. A library row shows them under a match
-     * that its title doesn't explain. Image descriptions don't count, since the reader's Find can't reach them.
+     * that its title doesn't explain. Image descriptions and post dates don't count, since the reader's Find can't reach
+     * them: it shows dates formatted.
      */
     static String findText(JSONObject document, String query) {
         String q = query.trim().toLowerCase(Locale.ROOT);
@@ -143,7 +144,7 @@ final class ReaderDocument {
         if (q.isEmpty() || blocks == null) return null;
         for (int i = 0; i < blocks.length(); i++) {
             JSONObject block = blocks.optJSONObject(i);
-            if (block == null || "image".equals(block.optString("kind"))) continue;
+            if (block == null || "image".equals(block.optString("kind")) || "link".equals(block.optString("kind"))) continue;
             String text = plainText(block).replaceAll("\\s+", " ").trim();
             int at = text.toLowerCase(Locale.ROOT).indexOf(q);
             if (at < 0 || at + q.length() > text.length()) continue;
