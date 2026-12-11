@@ -147,8 +147,11 @@ public class MainActivity extends Activity {
     private int importAt, imported, importedLinked, importWriting, importRun;
     // Post keys in the library when you chose, plus each one this import saves, so a linked article saves once.
     private Set<String> importKnown = new HashSet<>();
-    // The page shown when the current item started loading. A linked page counts as open once the browser leaves it.
+    // The page shown when the current item started loading, whose late errors aren't the item's.
     private String importLeft;
+    // The load whose page has started off t.co. A linked page can share its URL with the one before it, so only this tells
+    // that it has opened.
+    private int importStarted;
     // Set while saving the links of a post you shared or pasted, rather than bookmarks: the post, its stored file, and the
     // first linked post that saved, which opens when the links are done.
     private JSONObject following;
@@ -670,7 +673,7 @@ public class MainActivity extends Activity {
                 if (!ReaderDocument.webUrl(link) || !link.startsWith("https://")) {
                     error("This app opens secure web pages only."); return true;
                 }
-                return false;
+                return loadPost(view, request);
             }
             @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 if (view != browser) return;
@@ -1154,17 +1157,18 @@ public class MainActivity extends Activity {
         browser = new WebView(this);
         syncTimers();
         configureOnline(browser);
+        // A tap could lead the import away from the page it's saving, which it would then save in its place, so the page
+        // takes none while Stop stays available.
+        browser.setOnTouchListener((v, e) -> true);
         browser.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 String link = request.getUrl().toString();
                 if (!ReaderDocument.webUrl(link) || !link.startsWith("https://")) return true;
-                // A tapped link would lead the import away from the page it's saving, which it would then take for a link's.
                 if (request.isForMainFrame() && request.hasGesture()) return true;
-                // A post's link can redirect to Substack's subscribe page in place of the post, as a shared link can.
-                String loadable = ReaderDocument.loadable(link);
-                if (!request.isForMainFrame() || loadable.equals(link)) return false;
-                view.loadUrl(loadable);
-                return true;
+                return loadPost(view, request);
+            }
+            @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                if (view == browser && !"t.co".equalsIgnoreCase(Uri.parse(url).getHost())) importStarted = importLoads;
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError e) {
                 if (!request.isForMainFrame() || view != browser || !"import".equals(mode) || busy || importEnding || importLanding || importAt >= importing.size()) return;
@@ -1211,7 +1215,7 @@ public class MainActivity extends Activity {
             status.setText("Saving " + bookmarks(importAt + 1) + " of " + bookmarks(importing.size()));
             tip.setText((bookmark.optBoolean("linked") ? "Linked from @" : "@") + bookmark.optString("author") + ": " + headline(bookmark));
         }
-        browser.loadUrl(bookmark.optString("url"));
+        browser.loadUrl(ReaderDocument.loadable(bookmark.optString("url")));
         ui.postDelayed(poll, 1000);
     }
 
@@ -1258,7 +1262,15 @@ public class MainActivity extends Activity {
 
     /** Whether a linked page has replaced the one before it. Its t.co link shows a redirect page of X's own first. */
     private boolean linkedOpened(String url) {
-        return url != null && !url.equals(importLeft) && !"t.co".equalsIgnoreCase(Uri.parse(url).getHost());
+        return importStarted == importLoads && url != null && !"t.co".equalsIgnoreCase(Uri.parse(url).getHost());
+    }
+
+    /** A link can redirect to Substack's subscribe page in place of the post, as a shared link can, so the post loads instead. */
+    private static boolean loadPost(WebView view, WebResourceRequest request) {
+        String link = request.getUrl().toString(), loadable = ReaderDocument.loadable(link);
+        if (!request.isForMainFrame() || loadable.equals(link)) return false;
+        view.loadUrl(loadable);
+        return true;
     }
 
     /** found is the page's last summary, which says why a capture failed better than the collector's advice to retry. */

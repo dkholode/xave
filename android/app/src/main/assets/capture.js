@@ -47,7 +47,7 @@
   const paywall = '.paywall, [data-testid="paywall"], .gh-post-upgrade-cta, .post-access-cta';
   const signupWidgets = paywall + ', .kg-signup-card, .wp-block-jetpack-subscriptions, #mc_embed_signup';
   // Only a gate that shows text inside the post counts; Substack's sits beside the body, within the post's <article>, and
-  // on a page without one, a gate sits beside the marked body, outside the page's footer and navigation.
+  // on a page without one, a gate anywhere on the page counts, unless it is in the page's footer or navigation.
   // A theme may keep a gate in place but faded out or hidden from screen readers until it applies.
   const shownGate = el => {
     for (let e = el; e; e = e.parentElement) if (e.getAttribute('aria-hidden') === 'true' || getComputedStyle(e).opacity === '0') return false;
@@ -55,7 +55,7 @@
   };
   const paywalled = post => {
     const article = post.closest('article');
-    return [...(article || post.parentElement || post).querySelectorAll(paywall)]
+    return [...(article || document).querySelectorAll(paywall)]
       .some(gate => (article || post.contains(gate) || !gate.closest(pageChrome)) && shownGate(gate));
   };
   const status = isX && location.pathname.match(/^\/(?:([^/]+)|i\/web)\/status(?:es)?\/(\d+)/);

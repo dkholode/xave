@@ -175,6 +175,12 @@ test('A page without an article element does not take a marked block in its foot
   assert(!!f.capture().error && f.summary().article === false, 'Saved the footer as the post');
   f.close();
 });
+test('A paid post without an article element waits when its paywall follows the section holding its body', () => {
+  const f = fixture(`${feed}<meta property="og:type" content="article"><main><section><h1>Members post</h1><div class="prose"><p>${paragraph}</p></div></section>`
+    + `<div class="gh-post-upgrade-cta"><p>This post is for paying subscribers only.</p></div></main>`, 'https://example.org/blog/members');
+  assert(f.summary().paywall === true, 'Missed the paywall after the section holding the post body');
+  f.close();
+});
 test('A members prompt in the footer of a page without an article element is not a paywall', () => {
   const f = fixture(`${feed}<meta property="og:type" content="article"><h1>Free post</h1><div class="prose"><p>${paragraph}</p></div>`
     + `<footer><div class="post-access-cta">Become a member for more posts.</div></footer>`, 'https://example.org/blog/free');
