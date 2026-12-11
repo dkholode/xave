@@ -9,7 +9,9 @@ import android.widget.Toast;
 public class ShareLater extends Activity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        String link = Intent.ACTION_SEND.equals(getIntent().getAction()) ? ReaderDocument.sharedLink(getIntent().getStringExtra(Intent.EXTRA_TEXT)) : null;
+        // Apps may share styled text, which getStringExtra reads as null.
+        CharSequence shared = Intent.ACTION_SEND.equals(getIntent().getAction()) ? getIntent().getCharSequenceExtra(Intent.EXTRA_TEXT) : null;
+        String link = shared == null ? null : ReaderDocument.sharedLink(shared.toString());
         String message;
         if (link == null) message = "The shared text doesn't contain a web link.";
         else if (!ReaderDocument.capturable(link)) message = "Xave saves only secure (https) pages.";
