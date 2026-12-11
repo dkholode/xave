@@ -139,7 +139,8 @@ public class MainActivity extends Activity {
     // Opened at a search match, so where Find left the page isn't where you read up to until you scroll it yourself.
     private boolean foundOpen;
     // Where the page was when you first touched it or pressed a key after it opened at a match, or -1. Only a scroll away
-    // from there is yours, since a tap or a key such as Back can't move the page.
+    // from there is yours, since a tap or a key such as Back can't move the page. Previous and Next reset it, since their
+    // jump isn't yours either.
     private int foundFrom = -1;
     private LinearLayout copiedOffer;
     private String filter = "";
@@ -326,8 +327,21 @@ public class MainActivity extends Activity {
             if (browser.getParent() != null) ((android.view.ViewGroup)browser.getParent()).removeView(browser);
             browser.destroy(); browser = null;
         }
-        if (!"library".equals(nextMode)) trashed = null;
-        if (!"reader".equals(nextMode)) pendingFind = null;
+        if (!"library".equals(nextMode) && trashed != null) {
+            // Undo is over, so the items leave the trash now and a backup can bring them back before the next start.
+            List<File> gone = trashed;
+            trashed = null;
+            SharedPreferences positions = getPreferences(0);
+            io.execute(() -> {
+                SharedPreferences.Editor edit = positions.edit();
+                synchronized (deleting) {
+                    for (File file : gone) {
+                        try { DocumentFiles.delete(file); edit.remove("position:" + file.getName()); } catch (Exception ignored) { }
+                    }
+                }
+                edit.apply();
+            });
+        }
         mode = nextMode;
         screen = new LinearLayout(this);
         screen.setOrientation(LinearLayout.VERTICAL);
@@ -765,11 +779,10 @@ public class MainActivity extends Activity {
         if ("library".equals(mode) && libraryScroll != null) libraryReturnY = libraryScroll.getScrollY();
         // A text search still running would hold up the item behind it and use up the offset meant for coming back.
         searchRun++;
-        pendingFind = find;
-        load(file);
+        load(file, find);
     }
 
-    private void load(File file) {
+    private void load(File file, String find) {
         int token = generation;
         boolean light = !dark;
         io.execute(() -> {
@@ -778,7 +791,7 @@ public class MainActivity extends Activity {
                 boolean pending = savingImages.contains(file.getName());
                 JSONObject doc = readSavedDocument(file);
                 Map<String, ReaderDocument.Picture> pictures = pictures(doc, file, light);
-                runOnUiThread(() -> { if (token == generation && !isFinishing()) showReader(doc, file, pictures, false, pending); });
+                runOnUiThread(() -> { if (token == generation && !isFinishing()) showReader(doc, file, pictures, false, pending, find); });
             } catch (Exception e) {
                 runOnUiThread(() -> { if (token == generation) { busy = false; error("Couldn't open this item."); } });
             }
@@ -822,7 +835,7 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (token != generation || isFinishing()) return;
                 if (saved == null) { openOnline(target); return; }
-                load(saved);
+                load(saved, null);
                 Toast.makeText(this, "Already saved.\nRecapture: ⋮ > Open original", Toast.LENGTH_LONG).show();
             });
         });
@@ -1125,7 +1138,7 @@ public class MainActivity extends Activity {
                 // and they appear once they download.
                 AtomicBoolean opened = new AtomicBoolean(!open);
                 Runnable early = () -> {
-                    if (!opened.getAndSet(true) && token == generation && !isFinishing()) showReader(textOnly, file, new HashMap<>(), true, images);
+                    if (!opened.getAndSet(true) && token == generation && !isFinishing()) showReader(textOnly, file, new HashMap<>(), true, images, null);
                 };
                 if (open) ui.postDelayed(early, images ? READER_WAIT_MS : 0);
                 // Folders earlier downloads left behind, when the app was killed or a late download wrote into one.
@@ -1152,7 +1165,7 @@ public class MainActivity extends Activity {
                         MainActivity now = onScreen.get();
                         if (!opened.getAndSet(true) && token == generation && !isFinishing()) {
                             ui.removeCallbacks(early);
-                            showReader(textOnly, file, new HashMap<>(), true, false);
+                            showReader(textOnly, file, new HashMap<>(), true, false, null);
                         } else if (now != null && now.reading(file)) now.showSavedImages(file, textOnly);
                         if (now != null && now.reading(file)) now.error("Saved without images. Check available storage.");
                         else Toast.makeText(app, "Saved without images.\nCheck available storage.", Toast.LENGTH_LONG).show();
@@ -1169,7 +1182,7 @@ public class MainActivity extends Activity {
                     MainActivity now = onScreen.get();
                     if (!opened.getAndSet(true) && token == generation && !isFinishing()) {
                         ui.removeCallbacks(early);
-                        showReader(saved, file, pictures, true, false);
+                        showReader(saved, file, pictures, true, false, null);
                     } else {
                         if (now != null && images) now.showSavedImages(file, saved);
                         // You left the reader, or the capture screen before it opened, so confirm the save wherever you are now.
@@ -1694,7 +1707,7 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (token != generation || isFinishing()) return;
                 if (saved == null) { showLibrary(); return; }
-                showReader(saved, target, pictures, true, pending);
+                showReader(saved, target, pictures, true, pending, null);
                 if (!note.isEmpty()) Toast.makeText(this, note, Toast.LENGTH_LONG).show();
             });
         });
@@ -1931,9 +1944,9 @@ public class MainActivity extends Activity {
             && (ReaderDocument.imageFile(name) || ReaderDocument.clipFile(name)) ? name : null;
     }
 
-    /** pending, when doc was read while its images were still downloading. */
-    private void showReader(JSONObject doc, File file, Map<String, ReaderDocument.Picture> pictures, boolean captured, boolean pending) {
-        readerRestoreY = -1;
+    /** pending, when doc was read while its images were still downloading. find is a search to show the matches of, or null. */
+    private void showReader(JSONObject doc, File file, Map<String, ReaderDocument.Picture> pictures, boolean captured, boolean pending, String find) {
+        readerRestoreY = -1; pendingFind = find;
         foundOpen = false; foundFrom = -1;
         // Back returns to a loaded page only from the capture just made, not from a saved item opened afterwards.
         if (!captured) destroySource();
@@ -2052,7 +2065,7 @@ public class MainActivity extends Activity {
         divider(screen);
         LinearLayout footer = bar(); footer.setPadding(0, dp(8), 0, dp(8));
         finding = null;
-        findPrev = pill("Previous", false, () -> browser.findNext(false));
+        findPrev = pill("Previous", false, () -> { foundFrom = -1; browser.findNext(false); });
         findPrev.setContentDescription("Previous match");
         findPrev.setVisibility(View.GONE);
         footer.addView(findPrev);
@@ -2060,7 +2073,7 @@ public class MainActivity extends Activity {
         readingProgress.setGravity(Gravity.CENTER);
         readingProgress.setOnClickListener(v -> { if (finding != null) clearFind(); });
         footer.addView(readingProgress, new LinearLayout.LayoutParams(0, -2, 1));
-        findNext = pill("Next", false, () -> browser.findNext(true));
+        findNext = pill("Next", false, () -> { foundFrom = -1; browser.findNext(true); });
         findNext.setContentDescription("Next match");
         findNext.setVisibility(View.GONE);
         footer.addView(findNext);
@@ -2110,12 +2123,15 @@ public class MainActivity extends Activity {
                 documentSaving = false;
                 rememberPosition();
                 document = doc; documentPictures = pictures;
+                String again = finding;
                 if (finding != null) clearFind();
                 noteSaved(ReaderDocument.savedMessage(doc), true);
                 // Placeholders hold each image's size, so the same offset keeps your place where a share of the length wouldn't.
                 // Only an image above it whose size the page didn't report can still move the text. A reader not yet at
                 // its saved place keeps going there instead.
                 if (positioned) readerRestoreY = browser.getScrollY();
+                // Opened at a match and not yet scrolled, so it goes back to the match, and the reload's jump isn't yours.
+                if (foundOpen) { pendingFind = again; foundFrom = -1; }
                 loadDocument();
             });
         });
