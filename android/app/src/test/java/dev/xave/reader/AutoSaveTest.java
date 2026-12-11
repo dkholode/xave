@@ -22,10 +22,21 @@ public final class AutoSaveTest {
         assertEquals(AutoSave.Step.SAVE, auto.next(post(1, true), 4000));
     }
 
-    @Test public void aThreadWaitsForCaptureInsteadOfSaving() throws Exception {
+    @Test public void aSharedThreadScrollsUntilNoMorePostsLoadThenSaves() throws Exception {
         AutoSave auto = new AutoSave(0);
         assertEquals(AutoSave.Step.WAIT, auto.next(post(1, true), 1000));
-        assertEquals(AutoSave.Step.THREAD, auto.next(post(3, true), 2000));
+        assertEquals(AutoSave.Step.SCROLL, auto.next(post(3, true), 2000));
+        assertEquals(AutoSave.Step.SCROLL, auto.next(post(4, true), 3000));
+        assertEquals(AutoSave.Step.SCROLL, auto.next(post(4, true), 4000));
+        assertEquals(AutoSave.Step.SCROLL, auto.next(post(4, true), 5000));
+        assertEquals(AutoSave.Step.SAVE, auto.next(post(4, true), 6000));
+    }
+
+    @Test public void aSharedThreadStillLoadingSavesAtTheThreadDeadline() throws Exception {
+        AutoSave auto = new AutoSave(0);
+        for (int second = 1; second < 60; second++)
+            assertEquals(AutoSave.Step.SCROLL, auto.next(post(second + 1, true), second * 1000));
+        assertEquals(AutoSave.Step.SAVE, auto.next(post(61, true), 60000));
     }
 
     @Test public void anImportScrollsAThreadUntilNoMorePostsLoadThenSavesIt() throws Exception {

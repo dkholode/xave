@@ -82,8 +82,9 @@
   // display:contents wrappers have no boxes of their own but still show their children.
   const visible = el => !!(el.getClientRects().length || getComputedStyle(el).display === 'contents')
     && getComputedStyle(el).visibility !== 'hidden';
+  // A loaded image's pixel size lets the reader hold its space while the saved copy downloads.
   const image = el => ({kind: 'image', url: el.currentSrc || el.src,
-    text: el.alt || 'Image'});
+    text: el.alt || 'Image', ...(el.naturalWidth > 0 && el.naturalHeight > 0 ? {width: el.naturalWidth, height: el.naturalHeight} : {})});
   // X plays a GIF from one mp4 file, which is kept. A video streams from a blob: URL, so only its poster frame is kept,
   // linked to the original. A video without a poster stays a linked note.
   function media(video, link) {

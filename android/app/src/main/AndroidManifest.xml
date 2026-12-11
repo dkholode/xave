@@ -36,6 +36,23 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+        <!-- No window and its own empty task, so sharing to it never brings Xave forward. -->
+        <activity
+            android:name="dev.xave.reader.ShareLater"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="Xave later"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" >
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
     </application>
 
 </manifest>

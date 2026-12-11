@@ -4,7 +4,7 @@ import org.json.JSONObject;
 
 /** Decides, from the capture screen's polled page summary, when a link can save without a tap. */
 final class AutoSave {
-    enum Step { WAIT, SAVE, THREAD, SCROLL, PAYWALL }
+    enum Step { WAIT, SAVE, SCROLL, PAYWALL }
 
     // Polls run once a second, so two unchanged polls in a row mean the page has been still for about two seconds.
     private static final int STEADY_POLLS = 2;
@@ -21,8 +21,8 @@ final class AutoSave {
     AutoSave(long now) { this(now, false); }
 
     /**
-     * importing scrolls any post's page until no more of its author's posts load, then saves it. No one is there to
-     * scroll, and a long first post can hide the rest of its thread below the screen.
+     * importing also scrolls a single post's page until no more of its author's posts load, then saves it. No one is
+     * there to check, and a long first post can hide the rest of its thread below the screen.
      */
     AutoSave(long now, boolean importing) {
         start = now;
@@ -31,9 +31,8 @@ final class AutoSave {
 
     Step next(JSONObject found, long now) {
         boolean article = found.optBoolean("article");
-        // Only scrolling loads a whole thread, so saving one on its own would keep just the first screen of it.
+        // Only scrolling loads a whole thread, so a thread scrolls until no more of it loads before it saves.
         boolean thread = !article && (found.optInt("posts") > 1 || importing && found.optBoolean("linked"));
-        if (thread && !importing) return Step.THREAD;
         // Saving now would keep only the free part, so you decide whether to sign in first.
         if (found.optBoolean("paywall")) return Step.PAYWALL;
         // A page that capture would refuse is captured once it stays that way as long as a post must stay loaded, so its
