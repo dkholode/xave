@@ -2049,7 +2049,9 @@ public class MainActivity extends Activity {
     }
 
     private void loadDocument() {
-        positioned = false;
+        // Right after a capture the reader keeps the loaded page with WebView timers paused, which can hold back
+        // onPageFinished. A new save has no position to go back to, so where you scroll counts from the start.
+        positioned = sourceBrowser != null && readerRestoreY < 0 && !getPreferences(0).contains("position:" + currentFile.getName());
         documentLoads++;
         browser.loadDataWithBaseURL("https://offline.xave.invalid/", ReaderDocument.html(document, dark, documentSaving, documentPictures::get), "text/html", "UTF-8", null);
     }
