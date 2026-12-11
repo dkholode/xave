@@ -921,7 +921,7 @@ public class MainActivity extends Activity {
                     }
                 } catch (Exception e) {
                     runOnUiThread(() -> {
-                        if (token == generation) { busy = false; error("Saved without images. Free up storage, then use ⋮ > Retry missing images."); }
+                        if (token == generation) { busy = false; error("Saved without images. Free up storage, then open it from your library and use ⋮ > Retry missing images."); }
                         else Toast.makeText(app, "Saved without images.\nCheck available storage.", Toast.LENGTH_LONG).show();
                     });
                     return;
@@ -1895,6 +1895,7 @@ public class MainActivity extends Activity {
             .setSingleChoiceItems(new String[]{"Save when the page loads", "Review the page, then tap Capture"}, review ? 1 : 0, (dialog,which) -> {
                 dialog.dismiss();
                 getPreferences(0).edit().putBoolean("review", which == 1).apply();
+                fillLibrary();
             }).show();
     }
 
