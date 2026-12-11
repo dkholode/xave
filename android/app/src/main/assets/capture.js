@@ -25,7 +25,12 @@
   // A page off X that answered with an error status holds no post while it still shows the address that answered, since a
   // blog can route to another post in place. A site's check of the browser answers 403, 429, or 503, then loads the page
   // in its place, so that page may still lead to one.
-  const route = href => { const url = new URL(href); return url.origin + url.pathname + url.search + (/^#!?\//.test(url.hash) ? url.hash : ''); };
+  // A site can trim tracking parameters and a trailing slash from its address as it loads, which keeps the same page.
+  const route = href => {
+    const url = new URL(href);
+    const query = url.search.slice(1).split('&').filter(p => p && !/^(utm_[^=]*|fbclid|gclid|showWelcomeOnShare)(=|$)/.test(p)).join('&');
+    return url.origin + url.pathname.replace(/\/+$/, '') + (query ? '?' + query : '') + (/^#!?\//.test(url.hash) ? url.hash : '');
+  };
   const httpStatus = () => {
     const entry = isX ? null : window.performance?.getEntriesByType?.('navigation')[0];
     return entry?.name && route(entry.name) === route(location.href) ? entry.responseStatus || 0 : 0;

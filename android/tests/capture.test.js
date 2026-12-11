@@ -220,6 +220,12 @@ test('A page that answered with an error saves nothing, and only a site check wa
   answered(routed, 404, 'https://example.org/blog/missing');
   assert(!routed.capture().error, 'Kept the error of the page it routed away from');
   routed.close();
+  const trimmed = fixture(`${feed}<article><h1>Service notice</h1><p>${paragraph}</p></article>`, 'https://example.org/check');
+  answered(trimmed, 404, 'https://example.org/check/?utm_source=share');
+  assert(/404/.test(trimmed.capture().error || ''), 'Lost the error once the page trimmed its address');
+  answered(trimmed, 503, 'https://example.org/check/?utm_source=share');
+  assert(trimmed.summary().article === false, 'Took a site check that trimmed its address for a loaded post');
+  trimmed.close();
 });
 test('A footer that is itself a members prompt is not a paywall on a free post without an article element', () => {
   const f = fixture(`${feed}<meta property="og:type" content="article"><h1>Free post</h1><div class="prose"><p>${paragraph}</p></div>`
