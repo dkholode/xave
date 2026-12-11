@@ -170,6 +170,17 @@ test('A paid post without an article element waits when its paywall sits beside 
   assert(f.summary().paywall === true, 'Missed the paywall beside the post body');
   f.close();
 });
+test('A page without an article element does not take a marked block in its footer for the post', () => {
+  const f = fixture(`${feed}<meta property="og:type" content="article"><main><h1>Post</h1><p>${paragraph}</p></main><footer><div class="prose"><p>${paragraph}</p></div></footer>`, 'https://example.org/blog/plain');
+  assert(!!f.capture().error && f.summary().article === false, 'Saved the footer as the post');
+  f.close();
+});
+test('A members prompt in the footer of a page without an article element is not a paywall', () => {
+  const f = fixture(`${feed}<meta property="og:type" content="article"><h1>Free post</h1><div class="prose"><p>${paragraph}</p></div>`
+    + `<footer><div class="post-access-cta">Become a member for more posts.</div></footer>`, 'https://example.org/blog/free');
+  assert(f.summary().paywall === false, 'Took the footer prompt for a paywall');
+  f.close();
+});
 test('A Tailwind .prose block inside an article does not cut off the article after it', () => {
   const f = fixture(`${feed}<article><h1>Post</h1><div class="prose"><p>${paragraph}</p></div><p>The rest of the post.</p></article>`);
   assert(JSON.stringify(f.capture().blocks).includes('The rest of the post.'), 'Dropped the article after its .prose block');
@@ -462,8 +473,8 @@ test('A large link card is named by its title, not the line naming its site', ()
   assertRuns(linked[0].runs, [{text: 'Our PRs doubled / example Blog', url: 'https://t.co/card4'}]);
   f.close();
 });
-test('A post whose card has only an image keeps the card, named by the image', () => {
-  const f = fixture(`<main><article><a href="https://t.co/card5"><div><img alt="Chart of results" src="https://pbs.twimg.com/card_img/5.jpg"></div></a>`
+test('A post whose card has only images keeps the card, named by an image', () => {
+  const f = fixture(`<main><article><a href="https://t.co/card5"><img src="https://pbs.twimg.com/card_img/5s.jpg"></a><a href="https://t.co/card5"><div><img alt="Chart of results" src="https://pbs.twimg.com/card_img/5.jpg"></div></a>`
     + `<a href="https://m.x.com/alice/status/${root}?launch_app_store=true&ct=engagement_view_post">4:08 PM</a></article></main>`, `https://x.com/alice/status/${root}`);
   const doc = f.capture();
   assert(!doc.error, 'Refused a post with only an image card: ' + doc.error);

@@ -228,6 +228,8 @@ public final class ReaderDocumentTest {
         pages.put("https://t.co/two", "next");
         assertEquals(pages, ReaderDocument.linkedPages(thread));
         assertEquals(new java.util.ArrayList<>(pages.keySet()), new java.util.ArrayList<>(ReaderDocument.linkedPages(thread).keySet()));
+        thread.put("source", "https://x.com/i/web/status/1");
+        assertEquals("A thread opened from X's web link lost its links", pages, ReaderDocument.linkedPages(thread));
     }
 
     @Test public void anArticleLinksToNoPages() throws Exception {

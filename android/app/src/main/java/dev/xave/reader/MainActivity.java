@@ -578,7 +578,11 @@ public class MainActivity extends Activity {
     private void open(String input) {
         String link = ReaderDocument.sharedLink(input);
         String url = link != null ? link : input.trim();
-        if (!url.contains("://")) url = "https://" + url;
+        openLink(url.contains("://") ? url : "https://" + url);
+    }
+
+    /** Opens the saved copy of a link, or loads it to save. Unlike shared text, the link is taken whole. */
+    private void openLink(String url) {
         url = ReaderDocument.loadable(url);
         String key = ReaderDocument.capturable(url) ? ReaderDocument.postKey(url) : null;
         if (key == null) { openOnline(url); return; }
@@ -1153,7 +1157,14 @@ public class MainActivity extends Activity {
         browser.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 String link = request.getUrl().toString();
-                return !ReaderDocument.webUrl(link) || !link.startsWith("https://");
+                if (!ReaderDocument.webUrl(link) || !link.startsWith("https://")) return true;
+                // A tapped link would lead the import away from the page it's saving, which it would then take for a link's.
+                if (request.isForMainFrame() && request.hasGesture()) return true;
+                // A post's link can redirect to Substack's subscribe page in place of the post, as a shared link can.
+                String loadable = ReaderDocument.loadable(link);
+                if (!request.isForMainFrame() || loadable.equals(link)) return false;
+                view.loadUrl(loadable);
+                return true;
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError e) {
                 if (!request.isForMainFrame() || view != browser || !"import".equals(mode) || busy || importEnding || importLanding || importAt >= importing.size()) return;
@@ -1281,6 +1292,8 @@ public class MainActivity extends Activity {
                 if (!linked) importing.addAll(importAt + 1, linkedItems(doc, bookmark.optString("author")));
                 importAt++;
                 importNext();
+            } else if (linked && !opened) {
+                skipBookmark("The linked page didn't open in time. Check your internet connection.");
             } else if (linked) {
                 // Most links lead to pages that aren't Substack or blog posts, so passing one over isn't worth a note.
                 importAt++;
@@ -1565,7 +1578,7 @@ public class MainActivity extends Activity {
                 AlertDialog.Builder ask = new AlertDialog.Builder(MainActivity.this).setNegativeButton("Cancel", null);
                 if (x) ask.setMessage("Open this link online?\n" + link).setPositiveButton("Open", (d,w) -> openOnline(link, true));
                 else if (ReaderDocument.capturable(link)) ask.setMessage("Save this page in Xave, or open it in your browser?\n" + link)
-                    .setNeutralButton("Browser", (d,w) -> openInBrowser(link)).setPositiveButton("Save", (d,w) -> open(link));
+                    .setNeutralButton("Browser", (d,w) -> openInBrowser(link)).setPositiveButton("Save", (d,w) -> openLink(link));
                 else ask.setMessage("Open this link in your browser?\n" + link).setPositiveButton("Open", (d,w) -> openInBrowser(link));
                 ask.show();
                 return true;

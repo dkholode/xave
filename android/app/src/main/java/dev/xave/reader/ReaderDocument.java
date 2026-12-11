@@ -148,7 +148,8 @@ final class ReaderDocument {
      */
     static Map<String, String> linkedPages(JSONObject document) {
         Map<String, String> pages = new LinkedHashMap<>();
-        boolean thread = postCount(document) > 0 && !handle(document.optString("source")).isEmpty();
+        String key = postKey(document.optString("source"));
+        boolean thread = postCount(document) > 0 && key != null && key.startsWith("status:");
         JSONArray blocks = thread ? document.optJSONArray("blocks") : null;
         for (int i = 0; blocks != null && i < blocks.length(); ++i) {
             JSONObject block = blocks.optJSONObject(i);
