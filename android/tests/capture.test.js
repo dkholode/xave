@@ -181,6 +181,17 @@ test('A paid post without an article element waits when its paywall follows the 
   assert(f.summary().paywall === true, 'Missed the paywall after the section holding the post body');
   f.close();
 });
+test('A post body without an article element keeps its ending after a marked section inside it', () => {
+  const f = fixture(`${feed}<meta property="og:type" content="article"><h1>Post</h1><div itemprop="articleBody"><div class="entry-content"><p>${paragraph}</p></div><p>The concluding paragraph.</p></div>`, 'https://example.org/blog/nested');
+  assert(JSON.stringify(f.capture().blocks).includes('The concluding paragraph.'), 'Dropped the end of the post body');
+  f.close();
+});
+test('A paid post promoted beside the main content is not a paywall on a free post without an article element', () => {
+  const f = fixture(`${feed}<meta property="og:type" content="article"><main><h1>Free post</h1><div class="prose"><p>${paragraph}</p></div></main>`
+    + `<aside><div class="post-access-cta">Members only: our next deep dive.</div></aside>`, 'https://example.org/blog/free');
+  assert(f.summary().paywall === false, 'Took a sidebar promo for a paywall');
+  f.close();
+});
 test('A members prompt in the footer of a page without an article element is not a paywall', () => {
   const f = fixture(`${feed}<meta property="og:type" content="article"><h1>Free post</h1><div class="prose"><p>${paragraph}</p></div>`
     + `<footer><div class="post-access-cta">Become a member for more posts.</div></footer>`, 'https://example.org/blog/free');
