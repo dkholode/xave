@@ -73,6 +73,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.IntConsumer;
 
 public class MainActivity extends Activity {
@@ -81,6 +82,9 @@ public class MainActivity extends Activity {
     private TextView status;
     private TextView tip;
     private static final String REVIEW_TIP = "Scroll and expand long posts first. Replies aren't saved.";
+    // How long a new save waits for its images before the reader opens on the text alone. Most finish sooner, and opening
+    // once with them spares an e-ink screen a second full redraw.
+    private static final long READER_WAIT_MS = 1500;
     // Set while a link may still save without a tap; null once it saves, stops, or you take over.
     private AutoSave autoSave;
     // The saved item this capture replaces, when you went back to its own post to capture it again.
@@ -101,6 +105,9 @@ public class MainActivity extends Activity {
     // Image downloads run apart from io so they never delay opening, saving, or exporting articles.
     // Static and never shut down, so a capture finishing after its screen closed still saves.
     private static final ExecutorService captures = Executors.newSingleThreadExecutor();
+    // Reads and changes of the "Xave later" queue, in order and never behind an image download, so a link you discarded
+    // is gone before the next look at the queue.
+    private static final ExecutorService queueing = Executors.newSingleThreadExecutor();
     // Held while deleting, restoring, or rewriting an article, so a deleted save never comes back and a retry never
     // publishes into the middle of a restore.
     private static final Object deleting = new Object();
@@ -126,6 +133,14 @@ public class MainActivity extends Activity {
     private static final Set<String> saving = Collections.newSetFromMap(new ConcurrentHashMap<>());
     // Saved items whose missing images are downloading, by file name, so a second tap doesn't start a second download.
     private static final Set<String> retrying = Collections.newSetFromMap(new ConcurrentHashMap<>());
+    // Saves whose text is stored while their images still download, by file name, so the reader shows those images as on
+    // their way rather than missing.
+    private static final Set<String> savingImages = Collections.newSetFromMap(new ConcurrentHashMap<>());
+    // Whether the reader shows a save whose images are still downloading.
+    private boolean documentSaving;
+    // The reader bar's note, and the hint it ends with: the save confirmation and image progress.
+    private TextView readerNote;
+    private String readerHint = "";
     // The activity on screen, so a save that outlives the one that started it updates the library you see.
     private static WeakReference<MainActivity> onScreen = new WeakReference<>(null);
     // The post whose saved copy this screen already looked up.
@@ -147,6 +162,8 @@ public class MainActivity extends Activity {
     private int importAt, imported, importedLinked, importWriting, importRun;
     // Post keys in the library when you chose, plus each one this import saves, so a linked article saves once.
     private Set<String> importKnown = new HashSet<>();
+    // Posts known to be in the library during a run of shared links: stored when it started, or stored by it.
+    private Set<String> importStored = new HashSet<>();
     // The page shown when the current item started loading, whose late errors aren't the item's.
     private String importLeft;
     // The load whose page has started off t.co. A linked page can share its URL with the one before it, so only this tells
@@ -162,6 +179,17 @@ public class MainActivity extends Activity {
     private AutoSave importStep;
     // Counts bookmark loads, so a late callback from the previous bookmark's page can't act on the next one.
     private int importLoads;
+    // The HTTP status of the page the current item loaded, when it reported an error.
+    private int importHttpStatus;
+    // Set while the import saves links shared with "Xave later", and when you chose to drop the ones it hasn't reached.
+    private boolean importShared, importDiscard;
+    // Links this run already took out of the queue. Taking one out again would drop the same link shared since.
+    private final Set<String> importForgotten = new HashSet<>();
+    // Set when Xave opens or comes back to the front, so links shared with "Xave later" start saving once the library
+    // shows, rather than pulling you out of what you were reading.
+    private boolean checkShared;
+    // Where the reader was scrolled when its images arrived, for the reload to return to, or -1.
+    private int readerRestoreY = -1;
 
     @Override public void onCreate(Bundle state) {
         String theme = getPreferences(0).getString("theme", "system");
@@ -180,6 +208,8 @@ public class MainActivity extends Activity {
             captures.execute(() -> { try { DocumentFiles.removeOrphanImages(getFilesDir()); } catch (Exception ignored) { } });
         }
         showLibrary();
+        // Also when Android restarts Xave from saved state, which is how you often come back after sharing to "Xave later".
+        checkShared = true;
         if (state == null) handleIntent(getIntent());
         else {
             pendingExportFile = state.getString("pendingExportFile");
@@ -219,7 +249,10 @@ public class MainActivity extends Activity {
 
     private void handleIntent(Intent intent) {
         if (!Intent.ACTION_SEND.equals(intent.getAction())) return;
-        String text = intent.getStringExtra(Intent.EXTRA_TEXT);
+        // A link you shared to open now goes first; the queue waits for the next time you open Xave.
+        checkShared = false;
+        CharSequence shared = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+        String text = shared == null ? null : shared.toString();
         if (text == null) return;
         String link = ReaderDocument.sharedLink(text);
         if (link != null) open(link);
@@ -409,6 +442,7 @@ public class MainActivity extends Activity {
         libraryEntries = new LinearLayout(this); libraryEntries.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(libraryEntries); screen.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         fillLibrary();
+        if (checkShared) { checkShared = false; saveShared(); }
     }
 
     /** Rebuilds only the list, so a save finishing in the background shows up without clearing a link you are typing. */
@@ -422,7 +456,7 @@ public class MainActivity extends Activity {
             TextView empty = label(files.length > 0 ? "Nothing saved matches \"" + filter + "\"."
                 : "Share a post to Xave, or paste its link above.\n\n"
                 + (getPreferences(0).getBoolean("review", false) ? "Review each page, then tap Capture."
-                    : "Single posts save on load. For a thread, scroll to load it, then tap Capture."), 17);
+                    : "Posts, threads, and articles save once they load."), 17);
             empty.setTextColor(muted()); empty.setPadding(0, dp(8), 0, dp(8));
             libraryEntries.addView(empty);
         }
@@ -576,9 +610,11 @@ public class MainActivity extends Activity {
         boolean light = !dark;
         io.execute(() -> {
             try {
+                // Checked before reading, so a save that finishes its images in between still counts as downloading.
+                boolean pending = savingImages.contains(file.getName());
                 JSONObject doc = readSavedDocument(file);
                 Map<String, ReaderDocument.Picture> pictures = pictures(doc, file, light);
-                runOnUiThread(() -> { if (token == generation && !isFinishing()) showReader(doc, file, pictures, false); });
+                runOnUiThread(() -> { if (token == generation && !isFinishing()) showReader(doc, file, pictures, false, pending); });
             } catch (Exception e) {
                 runOnUiThread(() -> { if (token == generation) { busy = false; error("Couldn't open this item."); } });
             }
@@ -640,7 +676,14 @@ public class MainActivity extends Activity {
 
     /** The post key of every saved item, and of every one still saving, so a list of links can't save a post twice. */
     private Set<String> savedKeys() {
+        // Saving before stored, so a save that finishes in between shows up in one of the two.
         Set<String> keys = new HashSet<>(saving);
+        keys.addAll(storedKeys());
+        return keys;
+    }
+
+    private Set<String> storedKeys() {
+        Set<String> keys = new HashSet<>();
         for (File file : newestFirst(library())) {
             try { keys.add(ReaderDocument.postKey(savedSource(file))); } catch (Exception ignored) { }
         }
@@ -767,8 +810,10 @@ public class MainActivity extends Activity {
                     : found.getBoolean("status") ? "Loading posts…" : "Ready");
                 if (autoSave != null && !lookingUp) {
                     AutoSave.Step step = autoSave.next(found, SystemClock.uptimeMillis());
-                    if (step == AutoSave.Step.THREAD) stopAutoSave("Scroll to load the thread, then tap Capture. Replies aren't saved.");
-                    else if (step == AutoSave.Step.PAYWALL) stopAutoSave(found.getBoolean("article")
+                    if (step == AutoSave.Step.SCROLL) {
+                        tip.setText("Loading the whole thread. Touch the page to stop and look first.");
+                        page.evaluateJavascript("window.scrollBy(0, innerHeight)", null);
+                    } else if (step == AutoSave.Step.PAYWALL) stopAutoSave(found.getBoolean("article")
                         ? "Only the preview loaded. Sign in to save it all, or tap Capture."
                         : "Subscribers only. Sign in on the page, then tap Capture.");
                     else if (step == AutoSave.Step.SAVE) { stopAutoSave(REVIEW_TIP); capture(); }
@@ -883,19 +928,26 @@ public class MainActivity extends Activity {
             java.util.function.Consumer<File> written) {
         boolean open = written == null;
         int token = open ? screenToken : -1;
-        if (token == generation) status.setText("Saving images…");
+        if (token == generation) status.setText("Saving…");
         Context app = getApplicationContext();
         String key = ReaderDocument.postKey(doc.optString("source"));
         if (key != null) saving.add(key);
         boolean light = !dark;
         File staging = staging();
         captures.execute(() -> {
+            File file = new File(library(), UUID.randomUUID() + ".json");
+            // Marked before the text is stored, so a reader that opens the text as soon as it appears waits for the images.
+            boolean images = ReaderDocument.imageCount(doc) > 0;
+            if (images) savingImages.add(file.getName());
             try {
-                File file = new File(library(), UUID.randomUUID() + ".json");
                 // The text is written first so Android closing Xave mid-download keeps it.
+                JSONObject textOnly;
                 try {
-                    writeAtomic(file, doc.toString());
+                    String text = doc.toString();
+                    writeAtomic(file, text);
                     try { writeSummary(file, doc); } catch (Exception ignored) { }
+                    // The reader gets its own copy, since the downloads below write each image's file name into doc.
+                    textOnly = new JSONObject(text);
                     if (!open) runOnUiThread(() -> written.accept(file));
                 } catch (Exception e) {
                     try { DocumentFiles.delete(file); } catch (Exception ignored) { }
@@ -906,22 +958,40 @@ public class MainActivity extends Activity {
                     });
                     return;
                 }
+                // The text is enough to start reading, so the reader opens on it if the images take longer than READER_WAIT_MS,
+                // and they appear once they download.
+                AtomicBoolean opened = new AtomicBoolean(!open);
+                Runnable early = () -> {
+                    if (!opened.getAndSet(true) && token == generation && !isFinishing()) showReader(textOnly, file, new HashMap<>(), true, images);
+                };
+                if (open) ui.postDelayed(early, images ? READER_WAIT_MS : 0);
                 // Folders earlier downloads left behind, when the app was killed or a late download wrote into one.
                 clear(staging.getParentFile());
                 List<String> downloaded = ImageDownloads.save(doc, cookies, userAgent, Collections.emptyMap(), staging,
                     (finished, count) -> runOnUiThread(() -> {
-                        if (token == generation) status.setText("Saving images · " + finished + "/" + count);
+                        MainActivity now = onScreen.get();
+                        if (open && now != null) now.showSavingProgress(file, finished, count);
                     }));
+                JSONObject saved;
                 try {
                     synchronized (deleting) {
                         // Deleted while its images downloaded; rewriting it would bring it back.
                         if (!file.exists()) return;
                         moveIn(downloaded, staging, DocumentFiles.images(file));
-                        writeAtomic(file, doc.toString());
+                        String stored = doc.toString();
+                        writeAtomic(file, stored);
+                        // A copy, since a download cancelled at the time limit can still be finishing with doc.
+                        saved = new JSONObject(stored);
                     }
                 } catch (Exception e) {
+                    savingImages.remove(file.getName());
                     runOnUiThread(() -> {
-                        if (token == generation) { busy = false; error("Saved without images. Check available storage."); }
+                        MainActivity now = onScreen.get();
+                        if (!opened.getAndSet(true) && token == generation && !isFinishing()) {
+                            ui.removeCallbacks(early);
+                            showReader(textOnly, file, new HashMap<>(), true, false);
+                        } else if (now != null && now.reading(file)) now.showSavedImages(file, textOnly);
+                        if (now != null && now.reading(file)) now.error("Saved without images. Check available storage.");
                         else Toast.makeText(app, "Saved without images.\nCheck available storage.", Toast.LENGTH_LONG).show();
                     });
                     return;
@@ -930,15 +1000,22 @@ public class MainActivity extends Activity {
                     try { synchronized (deleting) { DocumentFiles.delete(replaces); } } catch (Exception ignored) { }
                     getPreferences(0).edit().remove("position:" + replaces.getName()).apply();
                 }
-                Map<String, ReaderDocument.Picture> pictures = open ? pictures(doc, file, light) : null;
+                Map<String, ReaderDocument.Picture> pictures = opened.get() ? null : pictures(saved, file, light);
+                savingImages.remove(file.getName());
                 runOnUiThread(() -> {
-                    if (token == generation && !isFinishing()) { showReader(doc, file, pictures, true); return; }
-                    // You left the capture screen, so confirm the save wherever you are now.
-                    if (open) Toast.makeText(app, ReaderDocument.savedMessage(doc), Toast.LENGTH_SHORT).show();
                     MainActivity now = onScreen.get();
+                    if (!opened.getAndSet(true) && token == generation && !isFinishing()) {
+                        ui.removeCallbacks(early);
+                        showReader(saved, file, pictures, true, false);
+                    } else {
+                        if (now != null && images) now.showSavedImages(file, saved);
+                        // You left the reader, or the capture screen before it opened, so confirm the save wherever you are now.
+                        if (open && (now == null || !now.reading(file))) Toast.makeText(app, ReaderDocument.savedMessage(saved), Toast.LENGTH_SHORT).show();
+                    }
                     if (now != null && "library".equals(now.mode) && !now.isDestroyed()) now.fillLibrary();
                 });
             } finally {
+                savingImages.remove(file.getName());
                 clear(staging);
                 if (key != null) saving.remove(key);
             }
@@ -954,6 +1031,45 @@ public class MainActivity extends Activity {
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(view, false);
+    }
+
+    /** Saves the links shared with "Xave later", the way bookmarks import, when you open Xave on the library. */
+    private void saveShared() {
+        // Restoring a reader opens it from the library screen, so the check waits until you're back there.
+        if (!"library".equals(mode) || busy) { checkShared = true; return; }
+        ShareQueue queue = new ShareQueue(getFilesDir());
+        int token = generation;
+        queueing.execute(() -> {
+            List<String> links;
+            try { links = queue.links(); } catch (Exception e) { return; }
+            if (links.isEmpty()) return;
+            // Before the stored files, so a save that finishes in between shows up in one of the two.
+            Set<String> savingNow = new HashSet<>(saving);
+            Set<String> stored = storedKeys();
+            Set<String> known = new HashSet<>(stored);
+            known.addAll(savingNow);
+            List<String> done = new ArrayList<>();
+            List<JSONObject> items = new ArrayList<>();
+            for (String link : links) {
+                String key = ReaderDocument.postKey(link);
+                if (stored.contains(key)) { done.add(link); continue; }
+                // Another capture of it is saving now, and the link stays queued in case that save never finishes.
+                if (savingNow.contains(key)) continue;
+                // Shown while it saves: the link without https:// or its query, which on X only tracks the share.
+                String shown = link.replaceFirst("^https://(www\\.)?", "").replaceFirst("\\?.*$", "");
+                try { items.add(new JSONObject().put("url", link).put("author", "").put("text", shown).put("shared", true)); }
+                catch (Exception ignored) { }
+            }
+            try { queue.remove(done); } catch (Exception ignored) { }
+            runOnUiThread(() -> {
+                if (items.isEmpty() || isFinishing()) return;
+                // You left the library while the queue was read, so it starts the next time you're back there.
+                if (token != generation || !"library".equals(mode) || busy) { checkShared = true; return; }
+                importKnown = known;
+                importStored = stored;
+                runImport(items, null, null, null);
+            });
+        });
     }
 
     /** X's bookmarks page, where you scroll to list older bookmarks, then choose the ones to import. */
@@ -1165,13 +1281,14 @@ public class MainActivity extends Activity {
         // The page has to stay on screen to load, so a screen that goes dark would stall the import.
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         importRun++;
-        importing = queue; importAt = 0; imported = 0; importedLinked = 0; importFailed.clear(); importWriting = 0; importEnding = false;
+        importing = queue; importAt = 0; imported = 0; importedLinked = 0; importFailed.clear(); importForgotten.clear(); importWriting = 0; importEnding = false;
+        importShared = post == null && queue.get(0).optBoolean("shared"); importDiscard = false;
         following = post; importPost = null; importArticle = null; importLanding = false;
         LinearLayout top = bar();
-        top.addView(icon("‹", post == null ? "Stop importing" : "Stop saving links", v -> finishImport()));
+        top.addView(icon("‹", post == null ? "Stop importing" : "Stop saving links", v -> stopImport()));
         status = label("", 16); status.setTypeface(Typeface.DEFAULT_BOLD); status.setMaxLines(2);
         top.addView(status, new LinearLayout.LayoutParams(0, -2, 1));
-        top.addView(pill("Stop", false, this::finishImport));
+        top.addView(pill("Stop", false, this::stopImport));
         tip = label("", 14); tip.setTextColor(muted()); tip.setMaxLines(2); tip.setEllipsize(TextUtils.TruncateAt.END);
         screen.addView(tip);
         browser = new WebView(this);
@@ -1196,10 +1313,20 @@ public class MainActivity extends Activity {
                 // A linked page's link redirects, so for it, any page but the one it left counts.
                 JSONObject item = importing.get(importAt);
                 String failed = ReaderDocument.postKey(request.getUrl().toString());
-                if (item.optBoolean("linked") ? Objects.equals(failed, ReaderDocument.postKey(importLeft))
+                if (redirects(item) ? Objects.equals(failed, ReaderDocument.postKey(importLeft))
                     : !Objects.equals(failed, ReaderDocument.postKey(item.optString("url")))) return;
-                skipBookmark(item.optBoolean("linked") ? "Linked page couldn't load. Check your connection."
+                skipUnloaded(item.optBoolean("linked") ? "Linked page couldn't load. Check your connection."
                     : "Page couldn't load. Check your connection.");
+            }
+            @Override public void onReceivedHttpError(WebView view, WebResourceRequest request, android.webkit.WebResourceResponse response) {
+                if (!request.isForMainFrame() || view != browser || !"import".equals(mode) || importAt >= importing.size()) return;
+                // X's pages don't tell the capture script their status, so an X that's busy or down shows only here.
+                // As in onReceivedError, a link that redirects counts any page but the one it left, such as a t.co link's X post.
+                JSONObject item = importing.get(importAt);
+                String page = ReaderDocument.postKey(request.getUrl().toString());
+                if (redirects(item) ? !Objects.equals(page, ReaderDocument.postKey(importLeft))
+                    : Objects.equals(page, ReaderDocument.postKey(item.optString("url"))))
+                    importHttpStatus = response.getStatusCode();
             }
             @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
                 return renderGone(view);
@@ -1226,6 +1353,7 @@ public class MainActivity extends Activity {
         if (importAt >= importing.size()) { finishImport(); return; }
         JSONObject bookmark = importing.get(importAt);
         importLoads++;
+        importHttpStatus = 0;
         importStep = new AutoSave(SystemClock.uptimeMillis(), true);
         importLeft = browser.getUrl();
         if (following != null) {
@@ -1233,7 +1361,8 @@ public class MainActivity extends Activity {
             tip.setText("Opening link: " + headline(bookmark));
         } else {
             status.setText("Saving " + bookmarks(importAt + 1) + " of " + bookmarks(importing.size()));
-            tip.setText((bookmark.optBoolean("linked") ? "Linked from @" : "@") + bookmark.optString("author") + ": " + headline(bookmark));
+            String author = bookmark.optString("author");
+            tip.setText(author.isEmpty() ? headline(bookmark) : (bookmark.optBoolean("linked") ? "Linked from @" : "@") + author + ": " + headline(bookmark));
         }
         browser.loadUrl(ReaderDocument.loadable(bookmark.optString("url")));
         ui.postDelayed(poll, 1000);
@@ -1269,15 +1398,20 @@ public class MainActivity extends Activity {
             JSONObject found;
             try { found = new JSONObject(result); } catch (Exception | StackOverflowError e) { found = new JSONObject(); }
             // Until the bookmark's own page loads, the summary describes the page before it.
-            boolean opened = linked ? linkedOpened(page.getUrl()) : Objects.equals(key, ReaderDocument.postKey(page.getUrl()));
+            boolean opened = redirects(item) ? linkedOpened(page.getUrl()) : Objects.equals(key, ReaderDocument.postKey(page.getUrl()));
             if (!opened) found = new JSONObject();
             AutoSave.Step step = importStep.next(found, SystemClock.uptimeMillis());
             if (step == AutoSave.Step.SCROLL) page.evaluateJavascript("window.scrollBy(0, innerHeight)", null);
             else if (step == AutoSave.Step.SAVE) importCapture(found, opened);
             // No one is there to sign in, so a paid post waits in the list of what didn't save.
-            else if (step == AutoSave.Step.PAYWALL) skipBookmark("The linked post is for paid subscribers. Open it, sign in, then tap Capture.");
+            else if (step == AutoSave.Step.PAYWALL) skipBookmark((linked ? "The linked post" : "This post") + " is for paid subscribers. Open it, sign in, then tap Capture.");
         });
         ui.postDelayed(poll, 1000);
+    }
+
+    /** Whether an item can open on a page other than its link: a linked page, or a shared link off X, which can redirect. */
+    private static boolean redirects(JSONObject item) {
+        return item.optBoolean("linked") || item.optBoolean("shared") && !ReaderDocument.xHost(Uri.parse(item.optString("url")).getHost());
     }
 
     /** Whether a linked page has replaced the one before it. Its t.co link shows a redirect page of X's own first. */
@@ -1305,37 +1439,57 @@ public class MainActivity extends Activity {
             if (page != browser || load != importLoads) return;
             JSONObject doc = captured(encoded, url == null ? "" : url);
             String source = doc.optString("source"), key = ReaderDocument.postKey(source);
-            boolean linked = bookmark.optBoolean("linked");
+            boolean linked = bookmark.optBoolean("linked"), loose = redirects(bookmark);
+            int status = Math.max(found.optInt("httpStatus"), importHttpStatus);
             // A linked page that never replaced the one before it can't be told from that page, so it isn't captured.
-            if (!doc.has("error") && (linked ? opened && !ReaderDocument.xHost(Uri.parse(source).getHost()) : Objects.equals(key, ReaderDocument.postKey(bookmark.optString("url"))))) {
-                if (linked && (importKnown.contains(key) || saving.contains(key))) { importAt++; importNext(); return; }
+            if (!doc.has("error") && (loose ? opened && !(linked && ReaderDocument.xHost(Uri.parse(source).getHost())) : Objects.equals(key, ReaderDocument.postKey(bookmark.optString("url"))))) {
+                // Two links can lead to one post, such as a shared t.co link and the post's own.
+                if (importKnown.contains(key) || saving.contains(key)) {
+                    // A shared link to a post already stored, such as a t.co link, leaves the queue. One whose post is still
+                    // saving stays, in case that save never finishes.
+                    if (bookmark.optBoolean("shared") && importStored.contains(key)) unqueue(Collections.singletonList(bookmark.optString("url")));
+                    importAt++; importNext(); return;
+                }
                 importKnown.add(key);
                 importWriting++;
                 int run = importRun;
                 save(doc, imageCookies(doc.optJSONArray("blocks"), source), userAgent, null, generation, stored -> {
+                    // A shared link leaves the queue once its text is stored, so Android closing Xave first keeps it queued.
+                    if (stored != null && bookmark.optBoolean("shared")) unqueue(Collections.singletonList(bookmark.optString("url")));
+                    if (stored != null) importStored.add(key);
                     if (run != importRun) return;
                     importWriting--;
                     if (stored != null && linked) { importedLinked++; if (importArticle == null) importArticle = stored; }
                     else if (stored != null) imported++;
-                    else addFailure(bookmark, linked ? "Couldn't save the linked post. Check available storage." : "Couldn't save this post. Check available storage.");
+                    else {
+                        try { bookmark.put("retry", true); } catch (Exception ignored) { }
+                        addFailure(bookmark, linked ? "Couldn't save the linked post. Check available storage." : "Couldn't save this post. Check available storage.");
+                    }
                     if (importWriting == 0 && importEnding && !isDestroyed()) finishImport();
                 });
                 // The pages a post links to load right after it, and those that are Substack or blog posts save too.
-                if (!linked) importing.addAll(importAt + 1, linkedItems(doc, bookmark.optString("author")));
+                String author = bookmark.optString("author");
+                if (author.isEmpty()) author = doc.optString("title").replaceFirst("^@(\\S+).*", "$1");
+                if (!linked) importing.addAll(importAt + 1, linkedItems(doc, author));
                 importAt++;
                 importNext();
-            } else if (linked && !opened) {
-                skipBookmark("Linked page timed out. Check your connection.");
-            } else if (linked && found.optInt("httpStatus") >= 400) {
-                skipBookmark("Linked page returned error " + found.optInt("httpStatus") + ".");
+            } else if (loose && status >= 400) {
+                // Before the timeout below, since a t.co link that errors never opens a page of its own.
+                String reason = (linked ? "Linked page" : "Page") + " returned error " + status + ".";
+                if (busySite(status)) skipUnloaded(reason); else skipBookmark(reason);
+            } else if (loose && !opened) {
+                skipUnloaded((linked ? "Linked page" : "Page") + " timed out. Check your connection.");
             } else if (linked) {
                 // Most links lead to pages that aren't Substack or blog posts, so passing one over isn't worth a note.
                 importAt++;
                 importNext();
+            } else if (loose) {
+                skipBookmark(doc.optString("error", "Xave couldn't read this page."));
             } else {
                 // X shows its own error page, without test IDs, when its data doesn't load, so a lost connection can look like a missing post.
-                skipBookmark(!opened ? "X opened a different page instead of this post."
-                    : found.optBoolean("article") ? "The Article's text didn't load."
+                if (!opened) { skipUnloaded("X opened a different page instead of this post."); return; }
+                if (busySite(status)) { skipUnloaded("X returned error " + status + "."); return; }
+                skipBookmark(found.optBoolean("article") ? "The Article's text didn't load."
                     : !found.optBoolean("linked") ? "X didn't show this post. It may be deleted or private."
                     : "Xave couldn't read this post.");
             }
@@ -1354,15 +1508,24 @@ public class MainActivity extends Activity {
         JSONObject post = target == importArticle ? following : null;
         String failure = importPost == null ? "Couldn't save this post. Check available storage."
             : importFailed.isEmpty() ? "" : importFailed.get(0).optString("reason");
-        status.setText("Saving images…");
+        status.setText("Opening…");
         tip.setText("");
         int token = generation;
         boolean light = !dark;
-        // Saves run on captures one at a time, so this runs once every save queued before it has stored its images.
-        captures.execute(() -> {
-            // On the article, the bar names it, so a note names the post, with its count of images that didn't download.
-            // A toast shows two lines, so a page that didn't save takes its place.
-            String note = !failure.isEmpty() || post == null ? failure : ReaderDocument.savedMessage(post);
+        File postFile = importPost;
+        // Every save's text is stored by now, so the reader opens while their images still download, after waiting up to
+        // READER_WAIT_MS for them as a single save does.
+        io.execute(() -> {
+            long until = SystemClock.uptimeMillis() + READER_WAIT_MS;
+            while ((savingImages.contains(target.getName()) || postFile != null && savingImages.contains(postFile.getName()))
+                    && SystemClock.uptimeMillis() < until) {
+                try { Thread.sleep(100); } catch (InterruptedException e) { break; }
+            }
+            // On the article, the bar names it, so a note names the post, with its count of images that didn't download
+            // once they're done. A toast shows two lines, so a page that didn't save takes its place.
+            String note = !failure.isEmpty() || post == null ? failure
+                : savingImages.contains(postFile.getName()) ? ReaderDocument.whatSaved(post) : ReaderDocument.savedMessage(post);
+            boolean pending = savingImages.contains(target.getName());
             JSONObject doc;
             try { doc = readSavedDocument(target); } catch (Exception e) { doc = null; }
             JSONObject saved = doc;
@@ -1370,7 +1533,7 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (token != generation || isFinishing()) return;
                 if (saved == null) { showLibrary(); return; }
-                showReader(saved, target, pictures, true);
+                showReader(saved, target, pictures, true, pending);
                 if (!note.isEmpty()) Toast.makeText(this, note, Toast.LENGTH_LONG).show();
             });
         });
@@ -1382,8 +1545,53 @@ public class MainActivity extends Activity {
         importNext();
     }
 
+    /** A site that's busy or down for now, which a shared link tries again the next time you open Xave. */
+    private static boolean busySite(int status) { return status == 408 || status == 429 || status >= 500; }
+
+    /** Skips a page that didn't load, which a shared link tries again the next time you open Xave. */
+    private void skipUnloaded(String reason) {
+        try { importing.get(importAt).put("retry", true); } catch (Exception ignored) { }
+        skipBookmark(reason);
+    }
+
     private void addFailure(JSONObject bookmark, String reason) {
         try { importFailed.add(new JSONObject(bookmark.toString()).put("reason", reason)); } catch (Exception ignored) { }
+    }
+
+    /** Stop and Back. Shared links not yet saved can wait for the next time you open Xave, or be dropped. */
+    private void stopImport() {
+        int left = bookmarks(importing.size()) - bookmarks(importAt);
+        if (!importShared || importEnding || left == 0) { finishImport(); return; }
+        show(new AlertDialog.Builder(this).setTitle("Stop saving shared links?")
+            .setMessage(left + (left == 1 ? " link hasn't" : " links haven't") + " saved yet.")
+            .setNeutralButton("Keep saving", null)
+            // The queue changes now, since saves still finishing can hold up the end of the import.
+            .setNegativeButton("Discard", (d,w) -> { importDiscard = true; forgetShared(); finishImport(); })
+            .setPositiveButton("Save later", (d,w) -> finishImport()));
+    }
+
+    /**
+     * Takes the shared links that failed, except pages that didn't load, out of the queue, and with Discard, every link
+     * not yet tried too. Saved links leave as their text is stored.
+     */
+    private void forgetShared() {
+        List<String> done = new ArrayList<>();
+        for (JSONObject item : importFailed) {
+            if (!item.optBoolean("linked") && (importDiscard || !item.optBoolean("retry"))) done.add(item.optString("url"));
+        }
+        if (importDiscard) {
+            for (JSONObject item : importing.subList(importAt, importing.size())) {
+                if (!item.optBoolean("linked")) done.add(item.optString("url"));
+            }
+        }
+        done.removeIf(link -> !importForgotten.add(link));
+        unqueue(done);
+    }
+
+    private void unqueue(List<String> links) {
+        ShareQueue queue = new ShareQueue(getFilesDir());
+        // Static, so it outlives this screen, since a save's callback can arrive after it closed.
+        queueing.execute(() -> { try { queue.remove(links); } catch (Exception ignored) { } });
     }
 
     /** Ends the import, when it's done or you stop it. Anything that didn't save is listed with the reason. */
@@ -1404,12 +1612,17 @@ public class MainActivity extends Activity {
         }
         if (following != null) { land(); return; }
         int tried = bookmarks(importAt), total = bookmarks(importing.size()), saved = imported, articles = importedLinked;
+        if (importShared) forgetShared();
         List<JSONObject> failed = new ArrayList<>(importFailed);
-        String stopped = importAt < importing.size() ? "Stopped after " + tried + " of " + total + ". " : "";
+        String stopped = importAt < importing.size() ? "Stopped after " + tried + " of " + total + ". "
+            + (importShared && !importDiscard ? "The rest save next time you open Xave. " : "") : "";
         String alsoSaved = articles == 0 ? "" : articles + (articles == 1 ? " linked article" : " linked articles");
+        boolean retrying = false;
+        for (JSONObject item : failed) retrying |= importShared && !importDiscard && !item.optBoolean("linked") && item.optBoolean("retry");
+        String noun = importShared ? " shared link" : " bookmark";
         if (failed.isEmpty()) {
             showLibrary();
-            Toast.makeText(this, "Saved " + saved + (stopped.isEmpty() ? "" : " of " + total) + (saved == 1 && stopped.isEmpty() ? " bookmark" : " bookmarks")
+            Toast.makeText(this, "Saved " + saved + (stopped.isEmpty() ? "" : " of " + total) + noun + (saved == 1 && stopped.isEmpty() ? "" : "s")
                 + (alsoSaved.isEmpty() ? "" : "\nand " + alsoSaved), Toast.LENGTH_LONG).show();
             return;
         }
@@ -1424,7 +1637,8 @@ public class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         LinearLayout entries = new LinearLayout(this); entries.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(entries); screen.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        String notes = (stopped + (alsoSaved.isEmpty() ? "" : "Also saved " + alsoSaved + ".")).trim();
+        String notes = (stopped + (alsoSaved.isEmpty() ? "" : "Also saved " + alsoSaved + ". ")
+            + (retrying ? "Links that didn't load save next time you open Xave." : "")).trim();
         if (!notes.isEmpty()) {
             TextView note = label(notes, 15); note.setTextColor(muted()); note.setPadding(0, dp(12), 0, 0);
             entries.addView(note);
@@ -1438,7 +1652,8 @@ public class MainActivity extends Activity {
             row.setPadding(0, dp(12), 0, dp(12));
             TextView item = label(headline(bookmark), 18);
             item.setPadding(0, 0, 0, 0); clamp(item);
-            TextView author = label((bookmark.optBoolean("linked") ? "Linked from @" : "@") + bookmark.optString("author"), 14);
+            TextView author = label(bookmark.optString("author").isEmpty() ? "Shared link"
+                : (bookmark.optBoolean("linked") ? "Linked from @" : "@") + bookmark.optString("author"), 14);
             author.setPadding(0, dp(3), 0, 0); author.setTextColor(muted());
             TextView reason = label(bookmark.optString("reason"), 15);
             reason.setPadding(0, dp(6), 0, 0); reason.setTypeface(Typeface.DEFAULT_BOLD);
@@ -1555,7 +1770,9 @@ public class MainActivity extends Activity {
             && (ReaderDocument.imageFile(name) || ReaderDocument.clipFile(name)) ? name : null;
     }
 
-    private void showReader(JSONObject doc, File file, Map<String, ReaderDocument.Picture> pictures, boolean captured) {
+    /** pending, when doc was read while its images were still downloading. */
+    private void showReader(JSONObject doc, File file, Map<String, ReaderDocument.Picture> pictures, boolean captured, boolean pending) {
+        readerRestoreY = -1;
         // Back returns to a loaded page only from the capture just made, not from a saved item opened afterwards.
         if (!captured) destroySource();
         if (captured && "online".equals(mode) && browser != null) {
@@ -1568,16 +1785,19 @@ public class MainActivity extends Activity {
             }
         }
         layout("reader"); document = doc; documentPictures = pictures; currentFile = file;
+        documentSaving = pending;
         LinearLayout top = bar();
         top.addView(icon("‹", "Back to library", v -> showLibrary()));
         // Back returns to the loaded page, which a single post saved on load may need for the rest of its thread.
-        String hint = sourceBrowser == null ? "" : ReaderDocument.postCount(doc) == 1
+        readerHint = sourceBrowser == null ? "" : ReaderDocument.postCount(doc) == 1
             ? "Part of a thread? Press Back to load more." : "Missing something? Press Back to capture again.";
-        // The save confirmation sits in the bar, clear of the text. It goes on the first scroll, or after 3 seconds without a hint.
-        TextView saved = label(captured ? ReaderDocument.savedMessage(doc) + (hint.isEmpty() ? "" : "\n" + hint) : "", 14);
+        // The save confirmation sits in the bar, clear of the text. It goes on the first scroll, or after 3 seconds without a
+        // hint once the images are saved.
+        TextView saved = label("", 14);
+        readerNote = saved;
         saved.setTextColor(muted()); saved.setMaxLines(2); saved.setEllipsize(TextUtils.TruncateAt.END);
         top.addView(saved, new LinearLayout.LayoutParams(0, -2, 1));
-        if (captured && hint.isEmpty()) saved.postDelayed(() -> saved.setText(""), 3000);
+        if (captured) noteSaved(documentSaving ? ReaderDocument.savingMessage(doc, 0, 0) : ReaderDocument.savedMessage(doc), !documentSaving);
         top.addView(icon("⋮", "More options", this::readerOptions));
         divider(screen);
         browser = new WebView(this);
@@ -1621,9 +1841,17 @@ public class MainActivity extends Activity {
                 if (view != browser) return;
                 float ratio = getPreferences(0).getFloat("position:" + file.getName(), 0);
                 int load = documentLoads;
+                int restoreY = readerRestoreY;
+                readerRestoreY = -1;
                 view.postVisualStateCallback(0, new WebView.VisualStateCallback() {
                     @Override public void onComplete(long requestId) {
                         if (view != browser || load != documentLoads) return;
+                        if (restoreY >= 0) {
+                            view.scrollTo(0, restoreY);
+                            positioned = true;
+                            updateReadingProgress();
+                            return;
+                        }
                         if (ratio > 0 && view.getScrollY() == 0)
                             view.scrollTo(0, (int)(ratio * Math.max(0, view.getContentHeight() * view.getScale() - view.getHeight())));
                         positioned = true;
@@ -1653,12 +1881,58 @@ public class MainActivity extends Activity {
         findNext.setVisibility(View.GONE);
         footer.addView(findNext);
         loadDocument();
+        // The images finished between reading the save and showing it, so nothing else will show them.
+        if (documentSaving && !savingImages.contains(file.getName())) showSavedImages(file, null);
     }
 
     private void loadDocument() {
         positioned = false;
         documentLoads++;
-        browser.loadDataWithBaseURL("https://offline.xave.invalid/", ReaderDocument.html(document, dark, documentPictures::get), "text/html", "UTF-8", null);
+        browser.loadDataWithBaseURL("https://offline.xave.invalid/", ReaderDocument.html(document, dark, documentSaving, documentPictures::get), "text/html", "UTF-8", null);
+    }
+
+    /** Puts message in the reader bar, with the hint after it. fades clears it after 3 seconds when there is no hint. */
+    private void noteSaved(String message, boolean fades) {
+        TextView note = readerNote;
+        note.setText(message + (readerHint.isEmpty() ? "" : "\n" + readerHint));
+        if (fades && readerHint.isEmpty()) note.postDelayed(() -> { if (note == readerNote) note.setText(""); }, 3000);
+    }
+
+    private boolean reading(File file) {
+        return !isDestroyed() && "reader".equals(mode) && file.equals(currentFile);
+    }
+
+    /** Counts a new save's image downloads in the reader bar while the reader shows it. */
+    private void showSavingProgress(File file, int finished, int count) {
+        if (documentSaving && reading(file)) noteSaved(ReaderDocument.savingMessage(document, finished, count), false);
+    }
+
+    /**
+     * Swaps the placeholders of a save that opened before its images downloaded for what downloaded, at the same reading
+     * position. finished is the save with its images, or null to read it from storage.
+     */
+    private void showSavedImages(File file, JSONObject finished) {
+        if (!documentSaving || !reading(file)) return;
+        boolean light = !dark;
+        // Measuring the images decodes them, so it runs on io, as opening a save does.
+        io.execute(() -> {
+            JSONObject doc;
+            try { doc = finished != null ? finished : readSavedDocument(file); } catch (Exception e) { return; }
+            Map<String, ReaderDocument.Picture> pictures = pictures(doc, file, light);
+            runOnUiThread(() -> {
+                if (!documentSaving || !reading(file)) return;
+                documentSaving = false;
+                rememberPosition();
+                document = doc; documentPictures = pictures;
+                if (finding != null) clearFind();
+                noteSaved(ReaderDocument.savedMessage(doc), true);
+                // Placeholders hold each image's size, so the same offset keeps your place where a share of the length wouldn't.
+                // Only an image above it whose size the page didn't report can still move the text. A reader not yet at
+                // its saved place keeps going there instead.
+                if (positioned) readerRestoreY = browser.getScrollY();
+                loadDocument();
+            });
+        });
     }
 
     /** Shows one stored image on its own screen, where pinching enlarges text too small to read in the article. */
@@ -1727,7 +2001,7 @@ public class MainActivity extends Activity {
 
     private void readerOptions(View anchor) {
         List<String> items = new ArrayList<>(Arrays.asList("Text size", "Find", "Theme", "Share link", "Export", "Open original", "Delete"));
-        if (ImageDownloads.retryable(document, documentPictures::containsKey) > 0) items.add(items.size() - 1, "Retry missing images");
+        if (!documentSaving && ImageDownloads.retryable(document, documentPictures::containsKey) > 0) items.add(items.size() - 1, "Retry missing images");
         popup(anchor, items.toArray(new String[0]), which -> {
             String item = items.get(which);
             if ("Text size".equals(item)) {
@@ -1967,6 +2241,8 @@ public class MainActivity extends Activity {
     }
 
     private void exportDocument() {
+        // Both exports would show the images as missing.
+        if (documentSaving) { error("Images are still saving. Try again in a moment."); return; }
         new AlertDialog.Builder(this).setTitle("Export")
             .setItems(new String[]{"HTML file", "Print or save as PDF"}, (dialog,which) -> {
                 if (which == 1) {
@@ -2062,10 +2338,16 @@ public class MainActivity extends Activity {
         if (browser != null) { browser.onPause(); browser.pauseTimers(); }
         super.onPause();
     }
+    @Override protected void onRestart() {
+        super.onRestart();
+        // Coming back to an import isn't opening Xave, and the links it leaves for later must wait for the next time you do.
+        if (!"import".equals(mode)) checkShared = true;
+    }
     @Override protected void onResume() {
         super.onResume();
         foreground = true;
         if (browser != null) { browser.onResume(); syncTimers(); }
+        if (checkShared && "library".equals(mode)) { checkShared = false; saveShared(); }
     }
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
         // Touching the capture screen means you want to look first, such as to sign in or scroll.
@@ -2076,7 +2358,7 @@ public class MainActivity extends Activity {
         // Only the capture just made keeps its loaded page, so Back from it returns there.
         if ("reader".equals(mode) && sourceBrowser != null) openOnline(document.optString("source"));
         else if ("online".equals(mode) && browser != null && browser.canGoBack()) browser.goBack();
-        else if ("import".equals(mode)) finishImport();
+        else if ("import".equals(mode)) stopImport();
         else if ("bookmarks".equals(mode) && choices.getVisibility() == View.VISIBLE) showBookmarkPage();
         else if ("bookmarks".equals(mode) && browser != null && browser.canGoBack() && !bookmarksPage(browser.getUrl())) browser.goBack();
         else if ("library".equals(mode) && search.getVisibility() == View.VISIBLE) { search.setText(""); search.setVisibility(View.GONE); }

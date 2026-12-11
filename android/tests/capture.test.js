@@ -447,6 +447,18 @@ test('A shared i/web link keeps its collector when X rewrites it to the author p
   f.doc.body.innerHTML = ''; f.install();
   assert(f.summary().posts === 1 && !f.capture().error, 'Reset or refused the same post after a URL rewrite'); f.close();
 });
+test('A loaded image keeps its pixel size, so the reader can hold its space, and one still loading has none', () => {
+  const photos = `<div data-testid="tweetPhoto"><img src="https://pbs.twimg.com/media/loaded.jpg" alt="Loaded"></div><div data-testid="tweetPhoto"><img src="https://pbs.twimg.com/media/loading.jpg" alt="Loading"></div>`;
+  const f = fixture(post('alice', root, 'Two photos' + photos), `https://x.com/alice/status/${root}`);
+  const loaded = f.doc.querySelector('img[alt="Loaded"]');
+  Object.defineProperty(loaded, 'naturalWidth', {value: 1200});
+  Object.defineProperty(loaded, 'naturalHeight', {value: 800});
+  const images = f.capture().blocks.filter(b => b.kind === 'image');
+  const shown = images.find(b => b.text === 'Loaded'), pending = images.find(b => b.text === 'Loading');
+  assert(shown && shown.width === 1200 && shown.height === 800, 'Lost the loaded size: ' + JSON.stringify(images));
+  assert(pending && !('width' in pending) && !('height' in pending), 'Gave a loading image a size: ' + JSON.stringify(images));
+  f.close();
+});
 test('X preserves image-only posts in a thread', () => {
   const photo = `<article data-testid="tweet"><a href="https://x.com/alice/status/${reply}"><time datetime="2026-10-20">Today</time></a><div data-testid="tweetPhoto"><img src="https://pbs.twimg.com/media/test.jpg" alt="A diagram"></div></article>`;
   const f = fixture(post('alice', root, 'Thread introduction') + photo, `https://x.com/alice/status/${root}`);

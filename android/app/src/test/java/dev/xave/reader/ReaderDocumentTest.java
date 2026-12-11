@@ -155,6 +155,24 @@ public final class ReaderDocumentTest {
         assertEquals("Saved X Article · 3 images not saved", ReaderDocument.savedMessage(threeMissing));
     }
 
+    @Test public void whileImagesSaveTheConfirmationCountsDownloadsInsteadOfMissingImages() throws Exception {
+        JSONObject downloading = new JSONObject().put("title", "@alice · 2 posts").put("blocks", new JSONArray()
+            .put(new JSONObject().put("kind", "image"))
+            .put(new JSONObject().put("kind", "image")));
+        assertEquals("Saved 2 posts by @alice · Saving images…", ReaderDocument.savingMessage(downloading, 0, 0));
+        assertEquals("Saved 2 posts by @alice · Saving images 1/2", ReaderDocument.savingMessage(downloading, 1, 2));
+    }
+
+    @Test public void imagesStillDownloadingHoldTheirSpaceInsteadOfShowingAsUnavailable() throws Exception {
+        JSONObject downloading = new JSONObject().put("blocks", new JSONArray()
+            .put(new JSONObject().put("kind", "image").put("text", "A chart").put("width", 1200).put("height", 559))
+            .put(new JSONObject().put("kind", "image").put("text", "Unsized")));
+        String shown = ReaderDocument.html(downloading, false, true, name -> null);
+        assertTrue("Sized image space and caption not reserved", shown.contains("<figure><div class='pending' style='width:1200px;aspect-ratio:1200/559'>Saving image…</div><figcaption>A chart</figcaption></figure>"));
+        assertTrue("Unsized image not marked as saving", shown.contains("<p class='note'>Saving image…</p>"));
+        assertFalse("Downloading image shown as unavailable", shown.contains("unavailable offline"));
+    }
+
     @Test public void exportsCarryTheSaveDateAndSource() throws Exception {
         String exported = ReaderDocument.html(thread(), name -> null);
         assertTrue(exported.contains("Saved Oct 21, 2026 8:40 PM") && exported.contains("https://x.com/alice/status/1"));

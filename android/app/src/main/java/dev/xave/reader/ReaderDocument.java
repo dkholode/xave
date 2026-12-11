@@ -51,6 +51,7 @@ final class ReaderDocument {
         + ".post-meta{font:14px/1.4 sans-serif;margin:0 0 6px;break-after:avoid}"
         + ".post-meta a{display:flex;justify-content:space-between;color:inherit;text-decoration:none;opacity:.6}"
         + ".note{font:15px/1.4 sans-serif;white-space:normal;border:1px solid;border-radius:8px;padding:8px 12px}"
+        + ".pending{box-sizing:border-box;max-width:100%;display:flex;align-items:center;justify-content:center;font:15px/1.4 sans-serif;border:1px dashed;border-radius:8px;opacity:.6}"
         + "ul,ol{padding-left:1.4em;margin:.8em 0}li{margin:.4em 0;white-space:pre-wrap}"
         + "blockquote{border-left:3px solid;margin:1em 0;padding-left:14px;white-space:pre-wrap}"
         + "a{color:#000;text-decoration:underline}"
@@ -122,16 +123,22 @@ final class ReaderDocument {
 
     /** The confirmation shown once a capture is saved, such as "Saved 6 posts by @demo_dev", plus a count of images whose download failed. */
     static String savedMessage(JSONObject document) {
-        Matcher thread = THREAD_TITLE.matcher(document.optString("title"));
-        String message;
-        if (thread.matches()) {
-            message = "Saved " + thread.group(2) + (thread.group(2).equals("1") ? " post" : " posts") + " by @" + thread.group(1);
-        } else {
-            String source = document.optString("source"), handle = handle(source), site = site(source);
-            message = !site.isEmpty() ? "Saved article from " + site : handle.isEmpty() ? "Saved X Article" : "Saved X Article by @" + handle;
-        }
+        String message = whatSaved(document);
         int missing = imagesNotSaved(document);
         return missing == 0 ? message : message + " · " + missing + (missing == 1 ? " image" : " images") + " not saved";
+    }
+
+    /** The confirmation shown while a saved capture's images still download, with finished of count done once they start. */
+    static String savingMessage(JSONObject document, int finished, int count) {
+        return whatSaved(document) + " · Saving images" + (count > 0 ? " " + finished + "/" + count : "…");
+    }
+
+    /** The confirmation without its image count, which reads only the title and source, never the blocks. */
+    static String whatSaved(JSONObject document) {
+        Matcher thread = THREAD_TITLE.matcher(document.optString("title"));
+        if (thread.matches()) return "Saved " + thread.group(2) + (thread.group(2).equals("1") ? " post" : " posts") + " by @" + thread.group(1);
+        String source = document.optString("source"), handle = handle(source), site = site(source);
+        return !site.isEmpty() ? "Saved article from " + site : handle.isEmpty() ? "Saved X Article" : "Saved X Article by @" + handle;
     }
 
     /** Posts in a thread capture, read from its title; 0 for an Article, even one titled like a thread. */
@@ -469,15 +476,20 @@ final class ReaderDocument {
 
     /** Exported HTML files show the save date and source on screen. */
     static String html(JSONObject document, Function<String, Picture> image) {
-        return html(document, false, true, image);
+        return html(document, false, true, false, image);
     }
 
     /** Dark colors apply on screen only, so printing and PDF export stay black on white. Images open full size when tapped. */
     static String html(JSONObject document, boolean dark, Function<String, Picture> image) {
-        return html(document, dark, false, image);
+        return html(document, dark, false, false, image);
     }
 
-    private static String html(JSONObject document, boolean dark, boolean export, Function<String, Picture> image) {
+    /** saving marks images without a file as still downloading, in the space the page measured for them. */
+    static String html(JSONObject document, boolean dark, boolean saving, Function<String, Picture> image) {
+        return html(document, dark, false, saving, image);
+    }
+
+    private static String html(JSONObject document, boolean dark, boolean export, boolean saving, Function<String, Picture> image) {
         String title = document.optString("title");
         Matcher thread = THREAD_TITLE.matcher(title);
         boolean isThread = thread.matches();
@@ -518,7 +530,7 @@ final class ReaderDocument {
                 }
                 List<JSONObject> body = new ArrayList<>(posts.get(i));
                 body.remove(link);
-                renderBlocks(html, body, image, !export);
+                renderBlocks(html, body, image, !export, saving);
             }
         } else if (blocks != null) {
             List<JSONObject> all = new ArrayList<>();
@@ -526,7 +538,7 @@ final class ReaderDocument {
                 JSONObject block = blocks.optJSONObject(i);
                 if (block != null) all.add(block);
             }
-            renderBlocks(html, all, image, !export);
+            renderBlocks(html, all, image, !export, saving);
         }
 
         String savedAt = document.optString("savedAt");
@@ -537,12 +549,12 @@ final class ReaderDocument {
     }
 
     /** Consecutive list items share open lists, so screen readers announce them as lists; other blocks close every open list. */
-    private static void renderBlocks(StringBuilder html, List<JSONObject> blocks, Function<String, Picture> image, boolean zoom) {
+    private static void renderBlocks(StringBuilder html, List<JSONObject> blocks, Function<String, Picture> image, boolean zoom, boolean saving) {
         List<String> open = new ArrayList<>();
         for (JSONObject block : blocks) {
             if (!"listItem".equals(block.optString("kind"))) {
                 closeLists(html, open, 0);
-                block(html, block, image, zoom);
+                block(html, block, image, zoom, saving);
                 continue;
             }
             int depth = Math.max(1, Math.min(8, block.optInt("depth", 1)));
@@ -570,7 +582,7 @@ final class ReaderDocument {
         while (open.size() > level) html.append("</li></").append(open.remove(open.size() - 1)).append('>');
     }
 
-    private static void block(StringBuilder html, JSONObject block, Function<String, Picture> image, boolean zoom) {
+    private static void block(StringBuilder html, JSONObject block, Function<String, Picture> image, boolean zoom, boolean saving) {
         String text = inline(block);
         switch (block.optString("kind")) {
             case "divider":
@@ -615,6 +627,16 @@ final class ReaderDocument {
                     if (!label.isEmpty()) html.append("<figcaption>").append(label).append("</figcaption>");
 
                     html.append("</figure>");
+                } else if (saving && block.optInt("width") > 0 && block.optInt("height") > 0) {
+                    // The page's size for the image, so the article doesn't shift when the downloaded image replaces this.
+                    int width = block.optInt("width"), height = block.optInt("height");
+                    html.append("<figure><div class='pending' style='width:").append(width).append("px;aspect-ratio:").append(width).append('/').append(height)
+                        .append("'>Saving image…</div>");
+                    // The caption the downloaded image gets, so it takes the same lines now.
+                    if (!text.isEmpty() && !"Image".equals(text)) html.append("<figcaption>").append(caption).append("</figcaption>");
+                    html.append("</figure>");
+                } else if (saving) {
+                    html.append("<p class='note'>Saving image…</p>");
                 } else {
                     html.append("<p class='note'>Image unavailable offline: ").append(caption).append("</p>");
                 }

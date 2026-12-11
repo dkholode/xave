@@ -43,8 +43,15 @@ shows the version you have.
 1. Paste a link to an X post or Article, a Substack post, or a blog post, or use
    Share in the X or Substack app and pick Xave. A blog post saves only if its
    site has an RSS or Atom feed. A link you already saved opens your saved copy.
-2. Let the page load. A single post, an X Article, a Substack post, or a blog
-   post saves and opens by itself.
+   To keep reading where you are, pick **Xave later** instead. The link waits,
+   and the next time you open Xave it saves every waiting link one at a time,
+   the way bookmarks import. A link that doesn't load, such as when you're
+   offline, waits for the next time. Stopping asks whether to save the rest
+   later or discard them.
+2. Let the page load. A single post, a thread, an X Article, a Substack post,
+   or a blog post saves and opens by itself. A thread scrolls by itself until
+   no more of its posts load. If its images take more than a moment to
+   download, the text opens first and they appear once they download.
    If the post doesn't load, or the page can't load at all, Xave tells you and
    saves nothing. Tap **↻** to load the page again.
    When a post links to a Substack or blog post, Xave saves the post, then
@@ -54,11 +61,11 @@ shows the version you have.
 3. A paid Substack or Ghost post that shows only its free part waits for you:
    sign in with the link on the page to save all of it. If the free part is
    long enough to save, you can tap **Capture** to save just that.
-4. A thread waits for you, because only scrolling loads all of its posts. Sign
-   in to X if it asks, expand long posts, scroll to load the posts you want,
-   then tap **Capture**. Touching the page before it saves also lets you do
-   this. Replies from other accounts aren't saved. If signing in with Google or
-   Apple doesn't work inside Xave, sign in with your X username and password.
+4. Touch the page before it saves to look it over first: Xave stops and waits
+   for you. Sign in to X if it asks, expand long posts, scroll to load the posts
+   you want, then tap **Capture**. Replies from other accounts aren't saved. If
+   signing in with Google or Apple doesn't work inside Xave, sign in with your X
+   username and password.
 5. If something is missing, press Back to return to the loaded page, scroll
    further, and capture again. The new capture replaces the old one, after
    asking if it has fewer posts or images. A different post you tapped through
