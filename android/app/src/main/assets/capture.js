@@ -23,7 +23,8 @@
   const severalPosts = () => document.querySelectorAll(substackBody).length > 1
     || !document.querySelector(substackBody) && document.querySelectorAll('article').length > 1;
   // A post page without an <article>, such as claude.dev's, still declares itself an article in its Open Graph type,
-  // while its index pages declare a website. Its post is then the one element marked as the post body.
+  // while its index pages declare a website. Its post is then the one element marked as the post body, where .prose
+  // also counts: it is how Tailwind's typography plugin styles post text.
   const declaresArticle = () => document.querySelector('meta[property="og:type"]')?.content.trim().toLowerCase() === 'article';
   function blogPost() {
     if (isX || !hasFeed()) return null;
@@ -31,26 +32,26 @@
     const bodies = document.querySelectorAll(substackBody);
     if (bodies.length) return bodies.length === 1 ? bodies[0] : null;
     if (articles.length || !declaresArticle()) return articles.length === 1 ? articles[0] : null;
-    const marked = outermost([...document.querySelectorAll(blogBody)].filter(el => visible(el) && el.innerText.trim()));
+    const marked = outermost([...document.querySelectorAll(blogBody + ', .prose')].filter(el => visible(el) && el.innerText.trim()));
     return marked.length === 1 ? marked[0] : null;
   }
-  // Blogs mark their post body with these classes; .prose is how Tailwind's typography plugin styles post text. What
-  // follows the body in the post, such as a subscribe line, related posts, or comments, is the site's, not the post's,
-  // except for endnotes.
-  const blogBody = '[itemprop="articleBody"], .e-content, .entry-content, .post-content, .post-body, .article-content, .gh-content, .prose';
+  // Blogs mark their post body with these classes. What follows the body in the post, such as a subscribe line, related
+  // posts, or comments, is the site's, not the post's, except for endnotes.
+  const blogBody = '[itemprop="articleBody"], .e-content, .entry-content, .post-content, .post-body, .article-content, .gh-content';
   // Nested matches, such as .entry-content inside .post-content, are one body.
   const outermost = els => els.filter(b => !els.some(outer => outer !== b && outer.contains(b)));
   const endnotes = '[role="doc-endnotes"], .footnotes, #footnotes';
   // Substack and Ghost show these in place of the rest of a paid or members-only post.
   const paywall = '.paywall, [data-testid="paywall"], .gh-post-upgrade-cta, .post-access-cta';
   const signupWidgets = paywall + ', .kg-signup-card, .wp-block-jetpack-subscriptions, #mc_embed_signup';
-  // Only a gate that shows text inside the post counts; Substack's sits beside the body, within the post's <article>.
+  // Only a gate that shows text inside the post counts; Substack's sits beside the body, within the post's <article>, and
+  // on a page without one, a gate sits beside the marked body.
   // A theme may keep a gate in place but faded out or hidden from screen readers until it applies.
   const shownGate = el => {
     for (let e = el; e; e = e.parentElement) if (e.getAttribute('aria-hidden') === 'true' || getComputedStyle(e).opacity === '0') return false;
     return el.getClientRects().length > 0 && !!el.innerText.trim();
   };
-  const paywalled = post => [...(post.closest('article') || post).querySelectorAll(paywall)].some(shownGate);
+  const paywalled = post => [...(post.closest('article') || post.parentElement || post).querySelectorAll(paywall)].some(shownGate);
   const status = isX && location.pathname.match(/^\/(?:([^/]+)|i\/web)\/status(?:es)?\/(\d+)/);
   const posts = new Map();
   let last = null;
@@ -141,16 +142,18 @@
 
   // X drops a link from the end of a post's text and shows it as a card, often several anchors to one t.co link: an
   // image, its site and title, or a "From site" line. The longest text names the link, as its first two lines, so the
-  // title wins; anchors without text fall back to their label.
+  // title wins; anchors without text fall back to their label. A card with neither is named by its image's description,
+  // or else its link.
   function cards(own, text) {
-    const found = new Map();
+    const found = new Map(), unnamed = new Map();
     own('a[href]').forEach(a => {
       const url = safeLink(a.getAttribute('href'));
       if (!url || new URL(url).hostname !== 't.co' || text?.contains(a) || !visible(a)) return;
       const label = clean(a.innerText).split(/\s*\n\s*/).filter(Boolean).slice(0, 2).join(' · ') || clean(a.getAttribute('aria-label'));
-      if (label.length > (found.get(url) || '').length) found.set(url, label);
+      if (!found.has(url)) { found.set(url, ''); unnamed.set(url, clean(a.querySelector('img[alt]')?.alt) || url); }
+      if (label.length > found.get(url).length) found.set(url, label);
     });
-    return [...found].map(([url, label]) => ({kind: 'text', text: label, runs: [{text: label, url}]}));
+    return [...found].map(([url, label]) => { const name = label || unnamed.get(url); return {kind: 'text', text: name, runs: [{text: name, url}]}; });
   }
 
   // Your bookmarks page lists posts by many authors. Each is kept once, in page order, as X scrolls it away.

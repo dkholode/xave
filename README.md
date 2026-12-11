@@ -62,8 +62,10 @@ shows the version you have.
 5. If something is missing, press Back to return to the loaded page, scroll
    further, and capture again. The new capture replaces the old one, after
    asking if it has fewer posts or images. A different post you tapped through
-   to is saved separately. **‹** returns to the library, and a save that is
-   still downloading images finishes in the background.
+   to is saved separately. After Xave opens a post's links, Back returns to
+   the library instead; use **⋮ > Open original** to load the post again.
+   **‹** returns to the library, and a save that is still downloading images
+   finishes in the background.
 6. In the reader, the **⋮** menu has text size, find, theme, share link,
    export, open original, and delete, plus retry missing images when a save
    is missing some. Your reading position is saved. Text starts at your system

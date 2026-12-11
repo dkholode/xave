@@ -235,6 +235,8 @@ public final class ReaderDocumentTest {
             .put(new JSONObject().put("text", "a source").put("url", "https://example.org/source")));
         JSONObject blogPost = new JSONObject().put("title", "Brute force").put("source", "https://example.org/post").put("blocks", new JSONArray().put(runs));
         assertTrue(ReaderDocument.linkedPages(blogPost).isEmpty());
+        blogPost.put("title", "@alice · 2 posts");
+        assertTrue("A blog post titled like a thread led to pages", ReaderDocument.linkedPages(blogPost).isEmpty());
     }
 
     @Test public void onlyXHostsAreTreatedAsX() {

@@ -164,6 +164,17 @@ test('A page without an article element is refused unless it declares an article
   assert(!!twoBodies.capture().error && twoBodies.summary().article === false, 'Saved a page with two post bodies');
   twoBodies.close();
 });
+test('A paid post without an article element waits when its paywall sits beside its marked body', () => {
+  const f = fixture(`${feed}<meta property="og:type" content="article"><h1>Members post</h1><div class="prose"><p>${paragraph}</p></div>`
+    + `<aside class="gh-post-upgrade-cta"><p>This post is for paying subscribers only.</p><a href="#/portal/signup">Subscribe now</a></aside>`, 'https://example.org/blog/members');
+  assert(f.summary().paywall === true, 'Missed the paywall beside the post body');
+  f.close();
+});
+test('A Tailwind .prose block inside an article does not cut off the article after it', () => {
+  const f = fixture(`${feed}<article><h1>Post</h1><div class="prose"><p>${paragraph}</p></div><p>The rest of the post.</p></article>`);
+  assert(JSON.stringify(f.capture().blocks).includes('The rest of the post.'), 'Dropped the article after its .prose block');
+  f.close();
+});
 test('A blog post keeps what comes before its body but drops the subscribe line and related posts after it', () => {
   const f = fixture(`${feed}<article><header><h1>Body</h1><p class="lede">A short lede.</p></header><div class="post-body"><section><p>${paragraph}</p><p>Last real paragraph.</p></section></div><hr><p>If you liked this post, consider <a href="https://example.org/newsletter">subscribing</a>.</p><p>Here's a preview of a related post.</p><blockquote><p>Another post entirely.</p></blockquote></article>`);
   const text = JSON.stringify(f.capture().blocks);
@@ -449,6 +460,20 @@ test('A large link card is named by its title, not the line naming its site', ()
   const linked = f.capture().blocks.filter(b => b.runs?.some(r => r.url === 'https://t.co/card4'));
   assert(linked.length === 1, 'Card not kept once: ' + JSON.stringify(linked));
   assertRuns(linked[0].runs, [{text: 'Our PRs doubled / example Blog', url: 'https://t.co/card4'}]);
+  f.close();
+});
+test('A post whose card has only an image keeps the card, named by the image', () => {
+  const f = fixture(`<main><article><a href="https://t.co/card5"><div><img alt="Chart of results" src="https://pbs.twimg.com/card_img/5.jpg"></div></a>`
+    + `<a href="https://m.x.com/alice/status/${root}?launch_app_store=true&ct=engagement_view_post">4:08 PM</a></article></main>`, `https://x.com/alice/status/${root}`);
+  const doc = f.capture();
+  assert(!doc.error, 'Refused a post with only an image card: ' + doc.error);
+  assertRuns(doc.blocks.find(b => b.runs)?.runs, [{text: 'Chart of results', url: 'https://t.co/card5'}]);
+  f.close();
+});
+test('A card with an unlabeled image and a site line is named by the site line, not the link', () => {
+  const f = fixture(`<main><article><a href="https://t.co/card6"><div><img src="https://pbs.twimg.com/card_img/6.jpg"></div></a><a href="https://t.co/card6"><div>From example.com</div></a>`
+    + `<a href="https://m.x.com/alice/status/${root}?launch_app_store=true&ct=engagement_view_post">4:08 PM</a></article></main>`, `https://x.com/alice/status/${root}`);
+  assertRuns(f.capture().blocks.find(b => b.runs)?.runs, [{text: 'From example.com', url: 'https://t.co/card6'}]);
   f.close();
 });
 test('A bookmark with only a link card is listed by the card', () => {

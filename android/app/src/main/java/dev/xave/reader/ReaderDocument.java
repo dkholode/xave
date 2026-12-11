@@ -144,11 +144,12 @@ final class ReaderDocument {
     /**
      * The web pages off X that a thread's posts link to, in order, each with the longest text that links there, so Xave
      * can save the articles among them. X wraps them in t.co links, which lead to the page. Articles link to
-     * their sources, so they lead to none.
+     * their sources, so they lead to none, even a blog post titled like a thread.
      */
     static Map<String, String> linkedPages(JSONObject document) {
         Map<String, String> pages = new LinkedHashMap<>();
-        JSONArray blocks = postCount(document) > 0 ? document.optJSONArray("blocks") : null;
+        boolean thread = postCount(document) > 0 && !handle(document.optString("source")).isEmpty();
+        JSONArray blocks = thread ? document.optJSONArray("blocks") : null;
         for (int i = 0; blocks != null && i < blocks.length(); ++i) {
             JSONObject block = blocks.optJSONObject(i);
             JSONArray runs = block == null ? null : block.optJSONArray("runs");

@@ -1156,7 +1156,7 @@ public class MainActivity extends Activity {
                 return !ReaderDocument.webUrl(link) || !link.startsWith("https://");
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError e) {
-                if (!request.isForMainFrame() || view != browser || !"import".equals(mode) || busy || importEnding || importAt >= importing.size()) return;
+                if (!request.isForMainFrame() || view != browser || !"import".equals(mode) || busy || importEnding || importLanding || importAt >= importing.size()) return;
                 // A load the next bookmark cut short can still report its error, so only this bookmark's own link counts.
                 // A linked page's link redirects, so for it, any page but the one it left counts.
                 JSONObject item = importing.get(importAt);
@@ -1263,7 +1263,8 @@ public class MainActivity extends Activity {
             JSONObject doc = captured(encoded, url == null ? "" : url);
             String source = doc.optString("source"), key = ReaderDocument.postKey(source);
             boolean linked = bookmark.optBoolean("linked");
-            if (!doc.has("error") && (linked ? !ReaderDocument.xHost(Uri.parse(source).getHost()) : Objects.equals(key, ReaderDocument.postKey(bookmark.optString("url"))))) {
+            // A linked page that never replaced the one before it can't be told from that page, so it isn't captured.
+            if (!doc.has("error") && (linked ? opened && !ReaderDocument.xHost(Uri.parse(source).getHost()) : Objects.equals(key, ReaderDocument.postKey(bookmark.optString("url"))))) {
                 if (linked && (importKnown.contains(key) || saving.contains(key))) { importAt++; importNext(); return; }
                 importKnown.add(key);
                 importWriting++;
@@ -1298,11 +1299,14 @@ public class MainActivity extends Activity {
     private void land() {
         importLanding = true;
         ui.removeCallbacks(poll);
+        // A capture still running on the page would otherwise save and open the next link once it returns.
+        importLoads++;
         if (browser != null) browser.stopLoading();
         File target = importArticle != null ? importArticle : importPost;
         if (target == null) { showLibrary(); error("Could not save this capture. Check available storage and retry."); return; }
         JSONObject post = target == importArticle ? following : null;
-        String failure = importFailed.isEmpty() ? "" : importFailed.get(0).optString("reason");
+        String failure = importPost == null ? "Xave couldn't store the post. Check your free space."
+            : importFailed.isEmpty() ? "" : importFailed.get(0).optString("reason");
         status.setText("Downloading images for offline reading…");
         tip.setText("");
         int token = generation;
@@ -1310,7 +1314,7 @@ public class MainActivity extends Activity {
         // Saves run on captures one at a time, so this runs once every save queued before it has stored its images.
         captures.execute(() -> {
             // On the article, the bar names it, so a note names the post, with its count of images that didn't download.
-            // A toast shows two lines, so a linked page that didn't save takes its place.
+            // A toast shows two lines, so a page that didn't save takes its place.
             String note = !failure.isEmpty() || post == null ? failure : ReaderDocument.savedMessage(post);
             JSONObject doc;
             try { doc = readSavedDocument(target); } catch (Exception e) { doc = null; }
