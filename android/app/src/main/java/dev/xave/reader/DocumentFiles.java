@@ -54,8 +54,8 @@ final class DocumentFiles {
     }
 
     /**
-     * Deleting moves an article and its summary into the trash, where Undo can bring them back until the trash is emptied
-     * the next time Xave starts. Its images stay where they are until then.
+     * Deleting moves an article and its summary into the trash, where Undo can bring them back until it leaves the trash,
+     * once Undo goes away or the next time Xave starts. Its images stay where they are until then.
      */
     static File trash(File article) throws Exception {
         File trash = new File(article.getParentFile().getParentFile(), "trash");
