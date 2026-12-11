@@ -1315,7 +1315,11 @@ public class MainActivity extends Activity {
             @Override public void onReceivedHttpError(WebView view, WebResourceRequest request, android.webkit.WebResourceResponse response) {
                 if (!request.isForMainFrame() || view != browser || !"import".equals(mode) || importAt >= importing.size()) return;
                 // X's pages don't tell the capture script their status, so an X that's busy or down shows only here.
-                if (Objects.equals(ReaderDocument.postKey(request.getUrl().toString()), ReaderDocument.postKey(importing.get(importAt).optString("url"))))
+                // As in onReceivedError, a link that redirects counts any page but the one it left, such as a t.co link's X post.
+                JSONObject item = importing.get(importAt);
+                String page = ReaderDocument.postKey(request.getUrl().toString());
+                if (redirects(item) ? !Objects.equals(page, ReaderDocument.postKey(importLeft))
+                    : Objects.equals(page, ReaderDocument.postKey(item.optString("url"))))
                     importHttpStatus = response.getStatusCode();
             }
             @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
@@ -1430,6 +1434,7 @@ public class MainActivity extends Activity {
             JSONObject doc = captured(encoded, url == null ? "" : url);
             String source = doc.optString("source"), key = ReaderDocument.postKey(source);
             boolean linked = bookmark.optBoolean("linked"), loose = redirects(bookmark);
+            int status = Math.max(found.optInt("httpStatus"), importHttpStatus);
             // A linked page that never replaced the one before it can't be told from that page, so it isn't captured.
             if (!doc.has("error") && (loose ? opened && !(linked && ReaderDocument.xHost(Uri.parse(source).getHost())) : Objects.equals(key, ReaderDocument.postKey(bookmark.optString("url"))))) {
                 // Two links can lead to one post, such as a shared t.co link and the post's own.
@@ -1464,8 +1469,7 @@ public class MainActivity extends Activity {
                 importNext();
             } else if (loose && !opened) {
                 skipUnloaded((linked ? "Linked page" : "Page") + " timed out. Check your connection.");
-            } else if (loose && found.optInt("httpStatus") >= 400) {
-                int status = found.optInt("httpStatus");
+            } else if (loose && status >= 400) {
                 String reason = (linked ? "Linked page" : "Page") + " returned error " + status + ".";
                 if (busySite(status)) skipUnloaded(reason); else skipBookmark(reason);
             } else if (linked) {
@@ -1477,7 +1481,7 @@ public class MainActivity extends Activity {
             } else {
                 // X shows its own error page, without test IDs, when its data doesn't load, so a lost connection can look like a missing post.
                 if (!opened) { skipUnloaded("X opened a different page instead of this post."); return; }
-                if (busySite(importHttpStatus)) { skipUnloaded("X returned error " + importHttpStatus + "."); return; }
+                if (busySite(status)) { skipUnloaded("X returned error " + status + "."); return; }
                 skipBookmark(found.optBoolean("article") ? "The Article's text didn't load."
                     : !found.optBoolean("linked") ? "X didn't show this post. It may be deleted or private."
                     : "Xave couldn't read this post.");
