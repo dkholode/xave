@@ -789,6 +789,7 @@ test('A row span counts only the shown rows of its own group', () => {
   assert(!('rowspan' in table.rows[1][0]), 'Spanned a hidden row: ' + JSON.stringify(table.rows[1]));
   assert(JSON.stringify(table.rows[2]) === '[{"text":"B","rowspan":3},{"text":"Cy"},{"text":"5"}]', 'Wrong span to the end of the group: ' + JSON.stringify(table.rows[2]));
   assert(table.text === 'Group\tName\tScore\nA\tAnn\t9\nB\tCy\t5\nDi\t4\nEd\t3\nTotal\tFour\t21', 'Wrong table text: ' + JSON.stringify(table.text));
+  f.close();
 });
 test('A row span leaves out a row whose cells are all hidden, so the next row keeps its columns', () => {
   const f = fixture(`${feed}<article><h1>Groups</h1><p>${paragraph}</p><table><tr><th>Group</th><th>Name</th><th>Score</th></tr><tr><td rowspan="2">A</td><td>Ann</td><td>9</td></tr><tr><td hidden>Bob</td></tr><tr><td>B</td><td>Cy</td><td>5</td></tr></table></article>`);
