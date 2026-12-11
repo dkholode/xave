@@ -790,6 +790,27 @@ test('A row span counts only the shown rows of its own group', () => {
   assert(JSON.stringify(table.rows[2]) === '[{"text":"B","rowspan":3},{"text":"Cy"},{"text":"5"}]', 'Wrong span to the end of the group: ' + JSON.stringify(table.rows[2]));
   assert(table.text === 'Group\tName\tScore\nA\tAnn\t9\nB\tCy\t5\nDi\t4\nEd\t3\nTotal\tFour\t21', 'Wrong table text: ' + JSON.stringify(table.text));
 });
+test('A row span leaves out a row whose cells are all hidden, so the next row keeps its columns', () => {
+  const f = fixture(`${feed}<article><h1>Groups</h1><p>${paragraph}</p><table><tr><th>Group</th><th>Name</th><th>Score</th></tr><tr><td rowspan="2">A</td><td>Ann</td><td>9</td></tr><tr><td hidden>Bob</td></tr><tr><td>B</td><td>Cy</td><td>5</td></tr></table></article>`);
+  const table = f.capture().blocks.find(b => b.kind === 'table');
+  assert(table, 'Lost the table');
+  assert(JSON.stringify(table.rows) === '[[{"text":"Group","header":true},{"text":"Name","header":true},{"text":"Score","header":true}],[{"text":"A"},{"text":"Ann"},{"text":"9"}],[{"text":"B"},{"text":"Cy"},{"text":"5"}]]', 'Spanned a row that was left out: ' + JSON.stringify(table.rows));
+  f.close();
+});
+test('A table leaves out a collapsed row', () => {
+  const f = fixture(`${feed}<article><h1>Scores</h1><p>${paragraph}</p><table><tr><th>Name</th><th>Score</th></tr><tr style="visibility:collapse"><td>secret</td><td>0</td></tr><tr><td>Ann</td><td>9</td></tr></table></article>`);
+  const table = f.capture().blocks.find(b => b.kind === 'table');
+  assert(table, 'Lost the table');
+  assert(table.text === 'Name\tScore\nAnn\t9', 'Kept the collapsed row: ' + JSON.stringify(table.text));
+  f.close();
+});
+test('A table of empty cells still loading does not count as post text', () => {
+  const f = fixture(`${feed}<article><h1>Results</h1><table>${'<tr><td></td><td></td><td></td><td></td><td></td></tr>'.repeat(30)}</table></article>`);
+  assert(f.summary().articleLength === 0 && f.summary().article === false, 'Counted empty cells as loaded: ' + JSON.stringify(f.summary()));
+  f.doc.querySelector('td').textContent = 'Ann';
+  assert(f.summary().articleLength === 3, 'Wrong length once a cell has text: ' + f.summary().articleLength);
+  f.close();
+});
 
 test('A table keeps links in its caption and leaves hidden parts out of links in its cells', () => {
   const f = fixture(`${feed}<article><h1>Scores</h1><p>${paragraph}</p><table><caption>Results from <a href="/runs">the runs</a></caption><tr><th><a href="/stats">Score<span aria-hidden="true"> SORT</span></a></th><th>Name</th></tr><tr><td>9</td><td>Ann</td></tr></table></article>`);

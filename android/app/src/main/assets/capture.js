@@ -81,7 +81,7 @@
   const clean = s => (s || '').replace(/\u00a0/g, ' ').trim();
   // display:contents wrappers have no boxes of their own but still show their children.
   const visible = el => !!(el.getClientRects().length || getComputedStyle(el).display === 'contents')
-    && getComputedStyle(el).visibility !== 'hidden';
+    && !['hidden', 'collapse'].includes(getComputedStyle(el).visibility);
   // A loaded image's pixel size lets the reader hold its space while the saved copy downloads.
   const image = el => ({kind: 'image', url: el.currentSrc || el.src,
     text: el.alt || 'Image', ...(el.naturalWidth > 0 && el.naturalHeight > 0 ? {width: el.naturalWidth, height: el.naturalHeight} : {})});
@@ -304,21 +304,30 @@
     const dataTable = node => ![...node.querySelectorAll('table, img, video, audio, iframe, h1, h2, h3, h4, h5, h6, ul, ol, pre, blockquote')].some(showsPart)
       && [...node.rows].some(row => showsPart(row) && [...row.cells].filter(showsPart).length > 1);
     function table(node) {
-      const rows = [...node.rows].filter(showsPart).map(row => [...row.cells].filter(showsPart).map(cell => {
+      const cells = new Map([...node.rows].map(row => [row, showsPart(row) ? [...row.cells].filter(showsPart) : []]));
+      // Each group counts its kept rows once, as running totals, so a span is one subtraction even in a long table.
+      const totals = new Map();
+      const keptBefore = group => {
+        if (!totals.has(group)) { const sums = [0]; for (const row of group.rows) sums.push(sums[sums.length - 1] + (cells.get(row).length ? 1 : 0)); totals.set(group, sums); }
+        return totals.get(group);
+      };
+      const rows = [...node.rows].filter(row => cells.get(row).length).map(row => cells.get(row).map(cell => {
         const runs = textRuns(cell, base, excluded);
         const kept = {text: clean(runs.map(run => run.text).join(''))};
         if (runs.some(run => run.url)) kept.runs = runs;
         if (cell.tagName === 'TH') kept.header = true;
         if (cell.colSpan > 1) kept.colspan = Math.min(cell.colSpan, 50);
-        // A span counts the shown rows it covers in its own group, and 0 covers the rest of the group.
-        const group = [...row.parentElement.rows], from = group.indexOf(row);
-        const down = group.slice(from, cell.rowSpan === 0 ? group.length : from + cell.rowSpan).filter(showsPart).length;
-        if (down > 1) kept.rowspan = Math.min(down, 50);
+        // A span counts the kept rows it covers in its own group, and 0 covers the rest of the group.
+        if (cell.rowSpan !== 1) {
+          const sums = keptBefore(row.parentElement), from = row.sectionRowIndex, end = sums.length - 1;
+          const down = sums[cell.rowSpan === 0 ? end : Math.min(from + cell.rowSpan, end)] - sums[from];
+          if (down > 1) kept.rowspan = Math.min(down, 50);
+        }
         return kept;
-      })).filter(row => row.length);
+      }));
       const captionRuns = node.caption && showsPart(node.caption) ? textRuns(node.caption, base, excluded) : [];
       const caption = clean(captionRuns.map(run => run.text).join(''));
-      // The cells as text, a row to a line, so search and the loaded-text count read the table too.
+      // The cells as text, a row to a line, so search reads the table too.
       const text = [caption, ...rows.map(row => row.map(cell => cell.text).join('\t'))].filter(Boolean).join('\n');
       return {kind: 'table', rows, ...(caption ? {caption} : {}), ...(captionRuns.some(run => run.url) ? {captionRuns} : {}), text};
     }
@@ -400,9 +409,10 @@
 
   const articleView = '[data-testid="twitterArticleReadView"], [data-testid="twitterArticleRichTextView"], [data-article-part="body"]';
   // Text capture keeps, without titles, page clutter, or images, so loading and saving judge the same thing. Off X the
-  // notes Xave adds for embeds don't count either, so a post of unloaded embeds waits for its text.
+  // notes Xave adds for embeds don't count either, so a post of unloaded embeds waits for its text. A table counts its
+  // caption and cells but not the tabs and line breaks between them, so a table of empty cells still loading waits too.
   const readable = result => result.blocks.filter(b => isX ? b.kind !== 'image' : b.kind === 'code' || b.kind === 'table' || b.runs)
-    .map(b => b.text || '').join('').length;
+    .map(b => b.kind === 'table' ? (b.caption || '') + b.rows.flat().map(cell => cell.text).join('') : b.text || '').join('').length;
   // Polled by the app so the capture screen can say how much of the thread has loaded, and so it can
   // save without a tap once the linked post or the Article's text stops changing.
   function summary() {
