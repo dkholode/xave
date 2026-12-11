@@ -143,21 +143,23 @@ final class ReaderDocument {
      * them: it shows dates formatted.
      */
     static String findText(JSONObject document, String query) {
-        String q = query.trim().toLowerCase(Locale.ROOT);
+        String q = query.trim();
         JSONArray blocks = document.optJSONArray("blocks");
         if (q.isEmpty() || blocks == null) return null;
+        Pattern words = Pattern.compile(Pattern.quote(q), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
         for (int i = 0; i < blocks.length(); i++) {
             JSONObject block = blocks.optJSONObject(i);
             if (block == null || "image".equals(block.optString("kind")) || "link".equals(block.optString("kind"))) continue;
             String text = plainText(block).replaceAll("\\s+", " ").trim();
-            int at = text.toLowerCase(Locale.ROOT).indexOf(q);
-            if (at < 0 || at + q.length() > text.length()) continue;
+            Matcher found = words.matcher(text);
+            if (!found.find()) continue;
             if (text.length() <= 120) return text;
-            int start = Math.max(0, at - 40), end = Math.min(text.length(), at + q.length() + 70);
+            int at = found.start(), after = found.end();
+            int start = Math.max(0, at - 40), end = Math.min(text.length(), after + 70);
             int space = text.indexOf(' ', start);
             if (start > 0 && space >= 0 && space < at) start = space + 1;
             space = text.lastIndexOf(' ', end);
-            if (end < text.length() && space > at + q.length()) end = space;
+            if (end < text.length() && space > after) end = space;
             return (start > 0 ? "…" : "") + text.substring(start, end) + (end < text.length() ? "…" : "");
         }
         return null;

@@ -481,6 +481,11 @@ public final class ReaderDocumentTest {
         assertNull("Matched a post date the reader shows formatted", ReaderDocument.findText(doc, "2026-12-11"));
     }
 
+    @Test public void searchFindsAMatchAfterALetterThatGrowsWhenLowercased() throws Exception {
+        JSONObject doc = new JSONObject().put("title", "Travel").put("blocks", new JSONArray().put(text("Old İstanbul cats")));
+        assertEquals("Old İstanbul cats", ReaderDocument.findText(doc, "CATS"));
+    }
+
     @Test public void aMatchInALongParagraphShowsOnlyTheWordsAroundIt() throws Exception {
         String before = "Words that come well before the match keep going for a while so the paragraph gets long enough to be cut, ";
         String after = " and then the paragraph carries on with more words after it until it is far too long to show whole in one row.";
