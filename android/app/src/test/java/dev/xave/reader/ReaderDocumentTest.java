@@ -179,6 +179,10 @@ public final class ReaderDocumentTest {
             + "<tr><td colspan=\"2\">No &lt;large&gt; run</td></tr></table></div>"));
     }
 
+    @Test public void aWideTablePrintsAllItsColumns() throws Exception {
+        assertTrue(ReaderDocument.html(article(), false, false, name -> null).contains("@media print{.table{overflow:visible}th,td{overflow-wrap:anywhere;padding:2px 4px}}"));
+    }
+
     @Test public void anEpubChapterIsWellFormedXhtmlWithItsImagesButNotItsClips() throws Exception {
         JSONObject doc = new JSONObject().put("title", "@alice · 2 posts").put("source", "https://x.com/alice/status/1").put("savedAt", "Dec 11, 2026")
             .put("blocks", new JSONArray()

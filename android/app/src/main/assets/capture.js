@@ -105,16 +105,21 @@
   };
   // Runs keep link destinations for the app to render. Like innerText they skip hidden text, and X shows post text pre-wrapped, so line breaks stay.
   // skip names parts a page keeps for itself, such as buttons, which a table's cells leave out, inside links too.
-  function textRuns(el, from = source, skip = null) {
+  // collapse shows source line breaks and indents as single spaces, as the browser does, for text that isn't pre-wrapped.
+  function textRuns(el, from = source, skip = null, collapse = false) {
     const runs = [];
     const add = (text, url) => {
-      if (!text) return;
       const last = runs[runs.length - 1];
+      if (collapse && last) {
+        if (/[ \n]$/.test(last.text)) text = text.replace(/^ /, '');
+        if (text.startsWith('\n')) last.text = last.text.replace(/ $/, '');
+      }
+      if (!text) return;
       if (last && last.url === url) last.text += text;
       else runs.push(url ? {text, url} : {text});
     };
     const walk = (node, linked) => {
-      if (node.nodeType === Node.TEXT_NODE) { add(node.textContent.replace(/\u00a0/g, ' '), linked); return; }
+      if (node.nodeType === Node.TEXT_NODE) { add((collapse ? node.textContent.replace(/[ \t\n\r\f]+/g, ' ') : node.textContent).replace(/\u00a0/g, ' '), linked); return; }
       if (node.nodeType !== Node.ELEMENT_NODE || !visible(node) || skip && node.matches(skip)) return;
       if (node.tagName === 'IMG') { if (emoji(node)) add(node.alt, linked); return; }
       if (node.tagName === 'BR') { add('\n', linked); return; }
@@ -312,7 +317,7 @@
         return totals.get(group);
       };
       const rows = [...node.rows].filter(row => cells.get(row).length).map(row => cells.get(row).map(cell => {
-        const runs = textRuns(cell, base, excluded);
+        const runs = textRuns(cell, base, excluded, true);
         const kept = {text: clean(runs.map(run => run.text).join(''))};
         if (runs.some(run => run.url)) kept.runs = runs;
         if (cell.tagName === 'TH') kept.header = true;
@@ -325,7 +330,7 @@
         }
         return kept;
       }));
-      const captionRuns = node.caption && showsPart(node.caption) ? textRuns(node.caption, base, excluded) : [];
+      const captionRuns = node.caption && showsPart(node.caption) ? textRuns(node.caption, base, excluded, true) : [];
       const caption = clean(captionRuns.map(run => run.text).join(''));
       // The cells as text, a row to a line, so search reads the table too.
       const text = [caption, ...rows.map(row => row.map(cell => cell.text).join('\t'))].filter(Boolean).join('\n');
@@ -409,10 +414,10 @@
 
   const articleView = '[data-testid="twitterArticleReadView"], [data-testid="twitterArticleRichTextView"], [data-article-part="body"]';
   // Text capture keeps, without titles, page clutter, or images, so loading and saving judge the same thing. Off X the
-  // notes Xave adds for embeds don't count either, so a post of unloaded embeds waits for its text. A table counts its
-  // caption and cells but not the tabs and line breaks between them, so a table of empty cells still loading waits too.
+  // notes Xave adds for embeds don't count either, so a post of unloaded embeds waits for its text. A table counts only
+  // its cells, not its caption or the tabs and line breaks between them, so a table of empty cells still loading waits too.
   const readable = result => result.blocks.filter(b => isX ? b.kind !== 'image' : b.kind === 'code' || b.kind === 'table' || b.runs)
-    .map(b => b.kind === 'table' ? (b.caption || '') + b.rows.flat().map(cell => cell.text).join('') : b.text || '').join('').length;
+    .map(b => b.kind === 'table' ? b.rows.flat().map(cell => cell.text).join('') : b.text || '').join('').length;
   // Polled by the app so the capture screen can say how much of the thread has loaded, and so it can
   // save without a tap once the linked post or the Article's text stops changing.
   function summary() {

@@ -805,8 +805,30 @@ test('A table leaves out a collapsed row', () => {
   assert(table.text === 'Name\tScore\nAnn\t9', 'Kept the collapsed row: ' + JSON.stringify(table.text));
   f.close();
 });
+test('A table shows line breaks and indents in its page source as single spaces, but keeps its own line breaks', () => {
+  const f = fixture(`${feed}<article><h1>Scores</h1><p>${paragraph}</p><table><caption>Results
+      from <a href="/runs">the runs</a></caption><tr><td><span>A</span>
+              <span>B</span></td><td><a href="/a">A</a>
+              <span>B</span></td></tr><tr><td>
+        One<br>
+        Two
+      </td><td>Three</td></tr></table></article>`);
+  const table = f.capture().blocks.find(b => b.kind === 'table');
+  assert(table, 'Lost the table');
+  assert(table.caption === 'Results from the runs', 'Kept source line breaks in the caption: ' + JSON.stringify(table.caption));
+  assert(table.rows[0][0].text === 'A B', 'Kept source line breaks in a cell: ' + JSON.stringify(table.rows[0][0]));
+  assertRuns(table.rows[0][1].runs, [{text: 'A', url: 'https://example.org/a'}, {text: ' B'}]);
+  assert(table.rows[1][0].text === 'One\nTwo', 'Wrong line break in a cell: ' + JSON.stringify(table.rows[1][0]));
+  f.close();
+});
+test('Indents in the page source of a short table do not count as post text', () => {
+  const f = fixture(`${feed}<article><h1>Results</h1><table>${`<tr>${`<td><span>A</span>
+                    <span>B</span></td>`.repeat(3)}</tr>`.repeat(2)}</table></article>`);
+  assert(f.summary().articleLength === 18 && f.summary().article === false, 'Counted source indents as text: ' + JSON.stringify(f.summary()));
+  f.close();
+});
 test('A table of empty cells still loading does not count as post text', () => {
-  const f = fixture(`${feed}<article><h1>Results</h1><table>${'<tr><td></td><td></td><td></td><td></td><td></td></tr>'.repeat(30)}</table></article>`);
+  const f = fixture(`${feed}<article><h1>Results</h1><table><caption>${'Scores from every run of the benchmark, '.repeat(3)}</caption>${'<tr><td></td><td></td><td></td><td></td><td></td></tr>'.repeat(30)}</table></article>`);
   assert(f.summary().articleLength === 0 && f.summary().article === false, 'Counted empty cells as loaded: ' + JSON.stringify(f.summary()));
   f.doc.querySelector('td').textContent = 'Ann';
   assert(f.summary().articleLength === 3, 'Wrong length once a cell has text: ' + f.summary().articleLength);

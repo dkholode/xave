@@ -61,6 +61,8 @@ final class ReaderDocument {
         + ".table{overflow-x:auto;margin:1em 0}table{border-collapse:collapse;font-size:.85em}"
         + "caption{font:15px/1.5 sans-serif;text-align:left;padding-bottom:4px}"
         + "th,td{border:1px solid;padding:4px 8px;text-align:left;vertical-align:top;white-space:pre-line;overflow-wrap:normal}"
+        // Print has no sideways scroll, so a wide table breaks words to fit the page instead of losing columns.
+        + "@media print{.table{overflow:visible}th,td{overflow-wrap:anywhere;padding:2px 4px}}"
         + ".print-info{font:11px/1.4 sans-serif;margin-top:32px}";
 
     /**
