@@ -757,6 +757,128 @@ test('Bookmarks X scrolls away stay listed once, in their place, with their long
   assert(listed.map(b => b.text).join('|') === 'Full first post|Second, expanded|Third', 'Wrong bookmarks: ' + JSON.stringify(listed));
   f.close();
 });
+test('A blog post keeps a table as rows of cells, with its header cells, spans, and links', () => {
+  const f = fixture(`<base href="https://example.org/archive/">${feed}<article><h1>Benchmarks</h1><p>${paragraph}</p><table><caption>Results</caption><thead><tr><th>Model</th><th>Score</th></tr></thead><tbody><tr><td>Small</td><td><a href="small">71%</a></td></tr><tr><td colspan="2">No large run</td></tr></tbody></table><p>After the table.</p></article>`, 'https://example.org/posts/bench');
+  const doc = f.capture();
+  const table = doc.blocks.find(b => b.kind === 'table');
+  assert(table, 'Lost the table: ' + JSON.stringify(doc.blocks));
+  assert(table.caption === 'Results', 'Lost the caption');
+  assert(JSON.stringify(table.rows[0]) === '[{"text":"Model","header":true},{"text":"Score","header":true}]', 'Wrong header row: ' + JSON.stringify(table.rows[0]));
+  assert(table.rows[1][0].text === 'Small' && !table.rows[1][0].header, 'Wrong body cell');
+  assertRuns(table.rows[1][1].runs, [{text: '71%', url: 'https://example.org/archive/small'}]);
+  assert(table.rows[2][0].colspan === 2 && table.rows[2].length === 1, 'Lost the column span');
+  assert(table.text === 'Results\nModel\tScore\nSmall\t71%\nNo large run', 'Wrong table text: ' + JSON.stringify(table.text));
+  assert(!doc.blocks.some(b => b.kind === 'text' && /Small|Model/.test(b.text)), 'Also saved the cells as paragraphs');
+  assert(doc.blocks[doc.blocks.length - 1].text === 'After the table.', 'Lost the text after the table');
+  f.close();
+});
+test('A table keeps row spans and leaves out hidden captions, rows, cells, and buttons', () => {
+  const f = fixture(`${feed}<article><h1>Groups</h1><p>${paragraph}</p><table><caption style="display:none">Hidden caption</caption><tr><th>Group</th><th>Name</th><th>Score <button>Sort</button></th></tr><tr><td rowspan="2">A</td><td>Ann</td><td>9</td></tr><tr><td>Bob</td><td>7<span aria-hidden="true"> hidden note</span></td></tr><tr aria-hidden="true"><td>Ghost</td><td>Row</td><td>0</td></tr><tr><td>B</td><td>Cy</td><td hidden>Hidden cell</td><td>5</td></tr></table><img hidden src="https://example.org/pixel.png"></article>`);
+  const doc = f.capture();
+  const table = doc.blocks.find(b => b.kind === 'table');
+  assert(table, 'Lost the table: ' + JSON.stringify(doc.blocks));
+  assert(table.rows[1][0].text === 'A' && table.rows[1][0].rowspan === 2, 'Lost the row span: ' + JSON.stringify(table.rows[1]));
+  assert(table.text === 'Group\tName\tScore\nA\tAnn\t9\nBob\t7\nB\tCy\t5', 'Kept hidden parts: ' + JSON.stringify(table.text));
+  assert(!('caption' in table), 'Kept the hidden caption');
+  f.close();
+});
+test('A row span counts only the shown rows of its own group', () => {
+  const f = fixture(`${feed}<article><h1>Groups</h1><p>${paragraph}</p><table><thead><tr><th>Group</th><th>Name</th><th>Score</th></tr></thead><tbody><tr><td rowspan="2">A</td><td>Ann</td><td>9</td></tr><tr hidden><td>Bob</td><td>7</td></tr></tbody><tbody><tr><td rowspan="0">B</td><td>Cy</td><td>5</td></tr><tr><td>Di</td><td>4</td></tr><tr aria-hidden="true"><td>Ghost</td><td>0</td></tr><tr><td>Ed</td><td>3</td></tr></tbody><tfoot><tr><td>Total</td><td>Four</td><td>21</td></tr></tfoot></table></article>`);
+  const table = f.capture().blocks.find(b => b.kind === 'table');
+  assert(table, 'Lost the table');
+  assert(!('rowspan' in table.rows[1][0]), 'Spanned a hidden row: ' + JSON.stringify(table.rows[1]));
+  assert(JSON.stringify(table.rows[2]) === '[{"text":"B","rowspan":3},{"text":"Cy"},{"text":"5"}]', 'Wrong span to the end of the group: ' + JSON.stringify(table.rows[2]));
+  assert(table.text === 'Group\tName\tScore\nA\tAnn\t9\nB\tCy\t5\nDi\t4\nEd\t3\nTotal\tFour\t21', 'Wrong table text: ' + JSON.stringify(table.text));
+  f.close();
+});
+test('A row span leaves out a row whose cells are all hidden, so the next row keeps its columns', () => {
+  const f = fixture(`${feed}<article><h1>Groups</h1><p>${paragraph}</p><table><tr><th>Group</th><th>Name</th><th>Score</th></tr><tr><td rowspan="2">A</td><td>Ann</td><td>9</td></tr><tr><td hidden>Bob</td></tr><tr><td>B</td><td>Cy</td><td>5</td></tr></table></article>`);
+  const table = f.capture().blocks.find(b => b.kind === 'table');
+  assert(table, 'Lost the table');
+  assert(JSON.stringify(table.rows) === '[[{"text":"Group","header":true},{"text":"Name","header":true},{"text":"Score","header":true}],[{"text":"A"},{"text":"Ann"},{"text":"9"}],[{"text":"B"},{"text":"Cy"},{"text":"5"}]]', 'Spanned a row that was left out: ' + JSON.stringify(table.rows));
+  f.close();
+});
+test('A table keeps an empty place for a cell the page hides but leaves room for, and spans past 50 rows', () => {
+  const weeks = [...Array(51)].map((_, i) => `<tr><td>W${i + 2}</td><td>${i + 2}</td></tr>`).join('');
+  const f = fixture(`${feed}<article><h1>Scores</h1><p>${paragraph}</p><table><tr><th>Name</th><th>Age</th><th>Score</th></tr><tr><td>Ann</td><td style="visibility:hidden">9</td><td>76</td></tr></table><table><tr><td rowspan="52">Team</td><td>W1</td><td>1</td></tr>${weeks}</table></article>`);
+  const [hidden, season] = f.capture().blocks.filter(b => b.kind === 'table');
+  assert(JSON.stringify(hidden.rows[1]) === '[{"text":"Ann"},{"text":""},{"text":"76"}]', 'Moved a value under the wrong header: ' + JSON.stringify(hidden.rows[1]));
+  assert(season.rows[0][0].rowspan === 52, 'Cut the row span short: ' + JSON.stringify(season.rows[0]));
+  f.close();
+});
+test('A table leaves out a collapsed row', () => {
+  const f = fixture(`${feed}<article><h1>Scores</h1><p>${paragraph}</p><table><tr><th>Name</th><th>Score</th></tr><tr style="visibility:collapse"><td>secret</td><td>0</td></tr><tr><td>Ann</td><td>9</td></tr></table></article>`);
+  const table = f.capture().blocks.find(b => b.kind === 'table');
+  assert(table, 'Lost the table');
+  assert(table.text === 'Name\tScore\nAnn\t9', 'Kept the collapsed row: ' + JSON.stringify(table.text));
+  f.close();
+});
+test('A table shows line breaks and indents in its page source as single spaces, but keeps its own line breaks', () => {
+  const f = fixture(`${feed}<article><h1>Scores</h1><p>${paragraph}</p><table><caption>Results
+      from <a href="/runs">the runs</a></caption><tr><td><span>A</span>
+              <span>B</span></td><td><a href="/a">A</a>
+              <span>B</span></td></tr><tr><td>
+        One<br>
+        Two
+      </td><td>Three</td></tr></table></article>`);
+  const table = f.capture().blocks.find(b => b.kind === 'table');
+  assert(table, 'Lost the table');
+  assert(table.caption === 'Results from the runs', 'Kept source line breaks in the caption: ' + JSON.stringify(table.caption));
+  assert(table.rows[0][0].text === 'A B', 'Kept source line breaks in a cell: ' + JSON.stringify(table.rows[0][0]));
+  assertRuns(table.rows[0][1].runs, [{text: 'A', url: 'https://example.org/a'}, {text: ' B'}]);
+  assert(table.rows[1][0].text === 'One\nTwo', 'Wrong line break in a cell: ' + JSON.stringify(table.rows[1][0]));
+  f.close();
+});
+test('A table cell keeps flex and grid boxes on their own lines, without an empty run between links', () => {
+  const f = fixture(`${feed}<article><h1>Scores</h1><p>${paragraph}</p><table><tr><td><div style="display:flex">12</div><div style="display:flex">34</div></td><td><div style="display:grid">56</div><div style="display:grid">78</div></td></tr><tr><td><a href="/a">A</a> <a href="/b"><br>B</a></td><td>C</td></tr></table></article>`);
+  const table = f.capture().blocks.find(b => b.kind === 'table');
+  assert(table, 'Lost the table');
+  assert(table.rows[0][0].text === '12\n34' && table.rows[0][1].text === '56\n78', 'Joined boxes: ' + JSON.stringify(table.rows[0]));
+  assertRuns(table.rows[1][0].runs, [{text: 'A', url: 'https://example.org/a'}, {text: '\nB', url: 'https://example.org/b'}]);
+  f.close();
+});
+test('Indents in the page source of a short table do not count as post text', () => {
+  const f = fixture(`${feed}<article><h1>Results</h1><table>${`<tr>${`<td><span>A</span>
+                    <span>B</span></td>`.repeat(3)}</tr>`.repeat(2)}</table></article>`);
+  assert(f.summary().articleLength === 18 && f.summary().article === false, 'Counted source indents as text: ' + JSON.stringify(f.summary()));
+  f.close();
+});
+test('A table of empty cells still loading does not count as post text', () => {
+  const f = fixture(`${feed}<article><h1>Results</h1><table><caption>${'Scores from every run of the benchmark, '.repeat(3)}</caption>${'<tr><td></td><td></td><td></td><td></td><td></td></tr>'.repeat(30)}</table></article>`);
+  assert(f.summary().articleLength === 0 && f.summary().article === false, 'Counted empty cells as loaded: ' + JSON.stringify(f.summary()));
+  f.doc.querySelector('td').textContent = 'Ann';
+  assert(f.summary().articleLength === 3, 'Wrong length once a cell has text: ' + f.summary().articleLength);
+  f.close();
+});
+
+test('A table keeps links in its caption and leaves hidden parts out of links in its cells', () => {
+  const f = fixture(`${feed}<article><h1>Scores</h1><p>${paragraph}</p><table><caption>Results from <a href="/runs">the runs</a></caption><tr><th><a href="/stats">Score<span aria-hidden="true"> SORT</span></a></th><th>Name</th></tr><tr><td>9</td><td>Ann</td></tr></table></article>`);
+  const table = f.capture().blocks.find(b => b.kind === 'table');
+  assert(table, 'Lost the table');
+  assert(table.caption === 'Results from the runs', 'Wrong caption: ' + JSON.stringify(table.caption));
+  assertRuns(table.captionRuns, [{text: 'Results from '}, {text: 'the runs', url: 'https://example.org/runs'}]);
+  assert(table.rows[0][0].text === 'Score', 'Kept a hidden part of a link: ' + JSON.stringify(table.rows[0][0]));
+  assertRuns(table.rows[0][0].runs, [{text: 'Score', url: 'https://example.org/stats'}]);
+  assert(table.text === 'Results from the runs\nScore\tName\n9\tAnn', 'Wrong table text: ' + JSON.stringify(table.text));
+});
+
+test('A table with a video lays out the page, and a hidden image inside a data table does not', () => {
+  const layout = fixture(`${feed}<article><h1>Clips</h1><p>${paragraph}</p><table><tr><td><video poster="https://example.org/poster.jpg" src="https://example.org/clip.mp4"></video></td><td>Watch this first.</td></tr></table></article>`);
+  const blocks = layout.capture().blocks;
+  assert(!blocks.some(b => b.kind === 'table'), 'Saved a layout table around a video as data');
+  assert(blocks.some(b => b.kind === 'image' && b.url === 'https://example.org/poster.jpg'), 'Lost the video poster: ' + JSON.stringify(blocks));
+  layout.close();
+  const data = fixture(`${feed}<article><h1>Scores</h1><p>${paragraph}</p><table><tr><th>Name</th><th>Score</th></tr><tr><td>Ann<img hidden src="https://example.org/pixel.png"></td><td>9</td></tr></table></article>`);
+  assert(data.capture().blocks.some(b => b.kind === 'table'), 'A hidden image turned a data table into paragraphs');
+  data.close();
+});
+test('A table that lays out a page, around images or headings, is read as the blocks inside it', () => {
+  const f = fixture(`${feed}<article><h1>Old layout</h1><table><tr><td><h2>Section</h2><p>${paragraph}</p></td><td><img src="https://example.org/side.png" width="300" height="200" alt="Side"></td></tr></table></article>`);
+  const doc = f.capture();
+  assert(!doc.blocks.some(b => b.kind === 'table'), 'Saved a layout table as data');
+  assert(doc.blocks.some(b => b.kind === 'heading' && b.text === 'Section'), 'Lost the heading inside the layout table');
+  f.close();
+});
 document.getElementById('results').textContent = results.join('\n');
 document.title = 'Xave capture: ' + results.filter(x => x.startsWith('PASS')).length + '/' + results.length + ' passed' + (results.some(x => x.startsWith('FAIL')) ? ' FAILED' : '');
 document.getElementById('summary').textContent = results.filter(x => x.startsWith('PASS')).length + '/' + results.length + ' passed';

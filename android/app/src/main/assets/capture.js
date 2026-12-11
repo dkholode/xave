@@ -81,7 +81,7 @@
   const clean = s => (s || '').replace(/\u00a0/g, ' ').trim();
   // display:contents wrappers have no boxes of their own but still show their children.
   const visible = el => !!(el.getClientRects().length || getComputedStyle(el).display === 'contents')
-    && getComputedStyle(el).visibility !== 'hidden';
+    && !['hidden', 'collapse'].includes(getComputedStyle(el).visibility);
   // A loaded image's pixel size lets the reader hold its space while the saved copy downloads.
   const image = el => ({kind: 'image', url: el.currentSrc || el.src,
     text: el.alt || 'Image', ...(el.naturalWidth > 0 && el.naturalHeight > 0 ? {width: el.naturalWidth, height: el.naturalHeight} : {})});
@@ -97,36 +97,44 @@
   }
   const emoji = el => (el.currentSrc || el.src || '').includes('/emoji/') && !!el.alt;
   // Only web links without credentials stay links; javascript: and user:pass@ links fall back to plain text.
-  const safeLink = href => {
+  const safeLink = (href, from = source) => {
     try {
-      const link = new URL(href, source);
+      const link = new URL(href, from);
       return /^https?:$/.test(link.protocol) && !link.username && !link.password ? link.href : null;
     } catch (_) { return null; }
   };
   // Runs keep link destinations for the app to render. Like innerText they skip hidden text, and X shows post text pre-wrapped, so line breaks stay.
-  function textRuns(el) {
+  // skip names parts a page keeps for itself, such as buttons, which a table's cells leave out, inside links too.
+  // collapse shows source line breaks and indents as single spaces, as the browser does, for text that isn't pre-wrapped.
+  function textRuns(el, from = source, skip = null, collapse = false) {
     const runs = [];
     const add = (text, url) => {
+      let last = runs[runs.length - 1];
+      if (collapse && last) {
+        if (/[ \n]$/.test(last.text)) text = text.replace(/^ /, '');
+        if (text.startsWith('\n')) last.text = last.text.replace(/ $/, '');
+        if (!last.text) { runs.pop(); last = runs[runs.length - 1]; }
+      }
       if (!text) return;
-      const last = runs[runs.length - 1];
       if (last && last.url === url) last.text += text;
       else runs.push(url ? {text, url} : {text});
     };
-    const walk = node => {
-      if (node.nodeType === Node.TEXT_NODE) { add(node.textContent.replace(/\u00a0/g, ' ')); return; }
-      if (node.nodeType !== Node.ELEMENT_NODE || !visible(node)) return;
-      if (node.tagName === 'IMG') { if (emoji(node)) add(node.alt); return; }
-      if (node.tagName === 'BR') { add('\n'); return; }
-      // innerText breaks the line around each block box, and `text` comes from innerText, so runs match it.
-      const block = /^(block|list-item)$/.test(getComputedStyle(node).display);
-      const newLine = () => { if (block && runs.length && !runs[runs.length - 1].text.endsWith('\n')) add('\n'); };
+    const walk = (node, linked) => {
+      if (node.nodeType === Node.TEXT_NODE) { add((collapse ? node.textContent.replace(/[ \t\n\r\f]+/g, ' ') : node.textContent).replace(/\u00a0/g, ' '), linked); return; }
+      if (node.nodeType !== Node.ELEMENT_NODE || !visible(node) || skip && node.matches(skip)) return;
+      if (node.tagName === 'IMG') { if (emoji(node)) add(node.alt, linked); return; }
+      if (node.tagName === 'BR') { add('\n', linked); return; }
+      // innerText breaks the line around each block box, and `text` comes from innerText, so runs match it. Table cells also
+      // count flex and grid boxes, as innerText does; other text keeps the narrower rule its X fixtures cover.
+      const block = (collapse ? /^(block|list-item|flex|grid|flow-root|table)$/ : /^(block|list-item)$/).test(getComputedStyle(node).display);
+      const newLine = () => { if (block && runs.length && !runs[runs.length - 1].text.endsWith('\n')) add('\n', linked); };
       newLine();
-      const url = node.tagName === 'A' && node.hasAttribute('href') ? safeLink(node.getAttribute('href')) : null;
-      if (url) add(node.innerText.replace(/\u00a0/g, ' '), url);
-      else node.childNodes.forEach(walk);
+      const url = node.tagName === 'A' && node.hasAttribute('href') ? safeLink(node.getAttribute('href'), from) : null;
+      if (url && !skip) add(node.innerText.replace(/\u00a0/g, ' '), url);
+      else node.childNodes.forEach(child => walk(child, url || linked));
       newLine();
     };
-    el.childNodes.forEach(walk);
+    el.childNodes.forEach(child => walk(child));
     while (runs.length && !runs[0].text.trim()) runs.shift();
     while (runs.length && !runs[runs.length - 1].text.trim()) runs.pop();
     if (runs.length) {
@@ -297,6 +305,40 @@
       if (last && ['bold','italic','code','url'].every(key => last[key] === marks[key])) last.text += text;
       else pending.push({...marks, text});
     }
+    // A table of data keeps its rows and columns. One that lays out the page, around images, media, headings, lists,
+    // code, or another table, is read as the blocks inside it. Only the parts the page shows count, but a cell the page
+    // hides and still leaves room for stays as an empty cell, so the cells after it keep their columns.
+    const showsPart = el => visible(el) && !el.closest(excluded);
+    const dataTable = node => ![...node.querySelectorAll('table, img, video, audio, iframe, h1, h2, h3, h4, h5, h6, ul, ol, pre, blockquote')].some(showsPart)
+      && [...node.rows].some(row => showsPart(row) && [...row.cells].filter(showsPart).length > 1);
+    function table(node) {
+      const cells = new Map([...node.rows].map(row => [row, showsPart(row) ? [...row.cells].filter(cell => cell.getClientRects().length) : []]));
+      // Each group counts its kept rows once, as running totals, so a span is one subtraction even in a long table.
+      const totals = new Map();
+      const keptBefore = group => {
+        if (!totals.has(group)) { const sums = [0]; for (const row of group.rows) sums.push(sums[sums.length - 1] + (cells.get(row).length ? 1 : 0)); totals.set(group, sums); }
+        return totals.get(group);
+      };
+      const rows = [...node.rows].filter(row => cells.get(row).length).map(row => cells.get(row).map(cell => {
+        const runs = showsPart(cell) ? textRuns(cell, base, excluded, true) : [];
+        const kept = {text: clean(runs.map(run => run.text).join(''))};
+        if (runs.some(run => run.url)) kept.runs = runs;
+        if (cell.tagName === 'TH') kept.header = true;
+        if (cell.colSpan > 1) kept.colspan = cell.colSpan;
+        // A span counts the kept rows it covers in its own group, and 0 covers the rest of the group.
+        if (cell.rowSpan !== 1) {
+          const sums = keptBefore(row.parentElement), from = row.sectionRowIndex, end = sums.length - 1;
+          const down = sums[cell.rowSpan === 0 ? end : Math.min(from + cell.rowSpan, end)] - sums[from];
+          if (down > 1) kept.rowspan = down;
+        }
+        return kept;
+      }));
+      const captionRuns = node.caption && showsPart(node.caption) ? textRuns(node.caption, base, excluded, true) : [];
+      const caption = clean(captionRuns.map(run => run.text).join(''));
+      // The cells as text, a row to a line, so search reads the table too.
+      const text = [caption, ...rows.map(row => row.map(cell => cell.text).join('\t'))].filter(Boolean).join('\n');
+      return {kind: 'table', rows, ...(caption ? {caption} : {}), ...(captionRuns.some(run => run.url) ? {captionRuns} : {}), text};
+    }
     const inNotes = node => !!(node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement)?.closest(endnotes);
     function walk(node, context = {kind:'text'}, marks = {}) {
       // The header and cover image before the body stay; everything after it but endnotes goes.
@@ -328,6 +370,7 @@
       if (tag === 'PRE') {
         flush(); blocks.push({kind:'code', text:node.innerText.replace(/^\n|\n$/g, '')}); return;
       }
+      if (tag === 'TABLE' && dataTable(node)) { flush(); blocks.push(table(node)); return; }
       if (tag === 'UL' || tag === 'OL') {
         flush();
         let number = Number(node.getAttribute('start')) || 1;
@@ -374,9 +417,10 @@
 
   const articleView = '[data-testid="twitterArticleReadView"], [data-testid="twitterArticleRichTextView"], [data-article-part="body"]';
   // Text capture keeps, without titles, page clutter, or images, so loading and saving judge the same thing. Off X the
-  // notes Xave adds for embeds don't count either, so a post of unloaded embeds waits for its text.
-  const readable = result => result.blocks.filter(b => isX ? b.kind !== 'image' : b.kind === 'code' || b.runs)
-    .map(b => b.text || '').join('').length;
+  // notes Xave adds for embeds don't count either, so a post of unloaded embeds waits for its text. A table counts only
+  // its cells, not its caption or the tabs and line breaks between them, so a table of empty cells still loading waits too.
+  const readable = result => result.blocks.filter(b => isX ? b.kind !== 'image' : b.kind === 'code' || b.kind === 'table' || b.runs)
+    .map(b => b.kind === 'table' ? b.rows.flat().map(cell => cell.text).join('') : b.text || '').join('').length;
   // Polled by the app so the capture screen can say how much of the thread has loaded, and so it can
   // save without a tap once the linked post or the Article's text stops changing.
   function summary() {

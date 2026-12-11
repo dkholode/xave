@@ -4,9 +4,13 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collections;
+import java.util.List;
 import org.json.JSONObject;
 
 final class DocumentFiles {
@@ -49,6 +53,50 @@ final class DocumentFiles {
         removeUnusedImages(article.getParentFile().getParentFile(), article.getName());
     }
 
+    /**
+     * Deleting moves an article and its summary into the trash, where Undo can bring them back until it leaves the trash,
+     * once Undo goes away or the next time Xave starts. Its images stay where they are until then.
+     */
+    static File trash(File article) throws Exception {
+        File trash = new File(article.getParentFile().getParentFile(), "trash");
+        trash.mkdirs();
+        File trashed = new File(trash, article.getName());
+        // The article first, so the library stops listing it before its summary moves. Once it has moved, the item is in
+        // the trash, and a summary that can't follow is dropped, since the library rebuilds a missing one.
+        Files.move(article.toPath(), trashed.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        File meta = new File(article + ".meta");
+        try {
+            if (meta.exists()) Files.move(meta.toPath(), new File(trashed + ".meta").toPath(), StandardCopyOption.REPLACE_EXISTING);
+        } catch (Exception e) {
+            try { Files.deleteIfExists(meta.toPath()); } catch (Exception ignored) { }
+        }
+        return trashed;
+    }
+
+    static void untrash(File trashed, File library) throws Exception {
+        File article = new File(library, trashed.getName());
+        File meta = new File(trashed + ".meta");
+        // An article saved under its name since, such as from a backup, stays.
+        if (article.exists()) throw new FileAlreadyExistsException(article.getPath());
+        // The summary first, so the article's row has it as soon as the library lists it.
+        if (meta.exists()) Files.move(meta.toPath(), new File(article + ".meta").toPath(), StandardCopyOption.REPLACE_EXISTING);
+        Files.move(trashed.toPath(), article.toPath());
+    }
+
+    /** Deletes what's in the trash, with its articles' images, and returns the names of the articles that were there. */
+    static List<String> emptyTrash(File root) throws Exception {
+        List<String> names = new ArrayList<>();
+        File[] files = new File(root, "trash").listFiles();
+        if (files == null) return names;
+        for (File file : files) {
+            if (file.getName().endsWith(".json")) names.add(file.getName());
+            Files.deleteIfExists(file.toPath());
+        }
+        for (String name : names) removeUnusedImages(root, name);
+        Collections.sort(names);
+        return names;
+    }
+
     /** A capture interrupted before its article was written leaves images that no article can reach. */
     static void removeOrphanImages(File root) throws Exception {
         File[] folders = new File(root, "images").listFiles();
@@ -57,7 +105,7 @@ final class DocumentFiles {
 
     private static void removeUnusedImages(File root, String name) throws Exception {
         File article = new File(new File(root, "library"), name);
-        if (article.exists()) return;
+        if (article.exists() || new File(new File(root, "trash"), name).exists()) return;
         File images = images(article);
         File[] files = images.listFiles();
         if (files != null) for (File image : files) Files.deleteIfExists(image.toPath());

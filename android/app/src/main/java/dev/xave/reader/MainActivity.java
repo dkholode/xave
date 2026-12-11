@@ -3,6 +3,9 @@ package dev.xave.reader;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Dialog;
+import android.content.ClipData;
+import android.content.ClipDescription;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -119,11 +122,29 @@ public class MainActivity extends Activity {
     private boolean busy;
     private int zoom;
     private String pendingExportFile;
+    private ArrayList<String> pendingEpub;
+    private TextView exportPill;
     private boolean dark;
     // Set when dark mode switched during a capture; the new theme waits until you leave the loaded page.
     private boolean themeStale;
     private Dialog imageViewer;
     private LinearLayout libraryEntries;
+    private ScrollView libraryScroll;
+    // Where the library was scrolled when you opened an item from it, for Back to return to, or -1.
+    private int libraryReturnY = -1;
+    // Bumped for each search, so a slower search of the saved text drops its results once you type more.
+    private volatile int searchRun;
+    // Deleted items Undo can bring back, while the library you deleted them from shows.
+    private List<File> trashed;
+    // An item opened from a match in its text, which opens showing the matches.
+    private String pendingFind;
+    // Opened at a search match, so where Find left the page isn't where you read up to until you scroll it yourself.
+    private boolean foundOpen;
+    // Where the page was when you first touched it or pressed a key after it opened at a match, or -1. Only a scroll away
+    // from there is yours, since a tap or a key such as Back can't move the page. Previous and Next reset it, since their
+    // jump isn't yours either.
+    private int foundFrom = -1;
+    private LinearLayout copiedOffer;
     private String filter = "";
     private EditText search;
     // Set while the reader shows search matches.
@@ -202,10 +223,33 @@ public class MainActivity extends Activity {
         try (InputStream in = getAssets().open("capture.js")) {
             collector = new String(ImageDownloads.readLimited(in, 200000, Long.MAX_VALUE), StandardCharsets.UTF_8);
         } catch (Exception e) { error("Xave couldn't load a required file. Close Xave and open it again."); return; }
+        boolean sameProcess = orphansChecked;
         if (!orphansChecked) {
             orphansChecked = true;
             // Queued ahead of this screen's captures, and later screens never sweep, so no capture in flight is touched.
-            captures.execute(() -> { try { DocumentFiles.removeOrphanImages(getFilesDir()); } catch (Exception ignored) { } });
+            SharedPreferences positions = getPreferences(0);
+            captures.execute(() -> {
+                try {
+                    // What you deleted while Xave last ran can't be undone anymore.
+                    SharedPreferences.Editor edit = positions.edit();
+                    // Undo can move an article back while the sweep runs, so the sweep waits for it.
+                    synchronized (deleting) {
+                        for (String name : DocumentFiles.emptyTrash(getFilesDir())) edit.remove("position:" + name);
+                        DocumentFiles.removeOrphanImages(getFilesDir());
+                    }
+                    edit.apply();
+                } catch (Exception ignored) { }
+            });
+        }
+        if (state != null) {
+            filter = state.getString("libraryFilter", "");
+            if (state.getString("savedItem") == null) libraryReturnY = state.getInt("libraryY", -1);
+            // A theme change rebuilds the library you deleted from, which keeps its Undo. A new process has emptied the trash.
+            ArrayList<String> undo = state.getStringArrayList("trashed");
+            if (sameProcess && undo != null) {
+                trashed = new ArrayList<>();
+                for (String path : undo) if (new File(path).isFile()) trashed.add(new File(path));
+            }
         }
         showLibrary();
         // Also when Android restarts Xave from saved state, which is how you often come back after sharing to "Xave later".
@@ -213,9 +257,13 @@ public class MainActivity extends Activity {
         if (state == null) handleIntent(getIntent());
         else {
             pendingExportFile = state.getString("pendingExportFile");
+            pendingEpub = state.getStringArrayList("pendingEpub");
             String savedItem = state.getString("savedItem");
             if (savedItem != null && savedItem.equals(new File(savedItem).getName())
-                    && new File(library(), savedItem).isFile()) openSaved(new File(library(), savedItem));
+                    && new File(library(), savedItem).isFile()) {
+                openSaved(new File(library(), savedItem));
+                libraryReturnY = state.getInt("libraryY", -1);
+            }
             else if (state.getString("onlineUrl") != null) {
                 // Only the link survives Android restarting Xave, so posts loaded by scrolling must load again.
                 openOnline(state.getString("onlineUrl"), true);
@@ -238,6 +286,14 @@ public class MainActivity extends Activity {
         if ("reader".equals(mode) && currentFile != null) state.putString("savedItem", currentFile.getName());
         if ("online".equals(mode) && browser != null) state.putString("onlineUrl", browser.getUrl());
         state.putString("pendingExportFile", pendingExportFile);
+        state.putStringArrayList("pendingEpub", pendingEpub);
+        state.putString("libraryFilter", filter);
+        if ("library".equals(mode) && trashed != null) {
+            ArrayList<String> undo = new ArrayList<>();
+            for (File file : trashed) undo.add(file.getPath());
+            state.putStringArrayList("trashed", undo);
+        }
+        state.putInt("libraryY", "library".equals(mode) && libraryScroll != null ? libraryScroll.getScrollY() : libraryReturnY);
         super.onSaveInstanceState(state);
     }
 
@@ -267,6 +323,7 @@ public class MainActivity extends Activity {
     private void layout(String nextMode) {
         rememberPosition();
         generation++;
+        searchRun++;
         busy = false;
         ui.removeCallbacks(poll);
         if (imageViewer != null) imageViewer.dismiss();
@@ -275,6 +332,7 @@ public class MainActivity extends Activity {
             if (browser.getParent() != null) ((android.view.ViewGroup)browser.getParent()).removeView(browser);
             browser.destroy(); browser = null;
         }
+        if (!"library".equals(nextMode)) endUndo();
         mode = nextMode;
         screen = new LinearLayout(this);
         screen.setOrientation(LinearLayout.VERTICAL);
@@ -396,6 +454,23 @@ public class MainActivity extends Activity {
         return files;
     }
 
+    /** Undo is over, so the items leave the trash now and a backup can bring them back before the next start. */
+    private void endUndo() {
+        if (trashed == null) return;
+        List<File> gone = trashed;
+        trashed = null;
+        SharedPreferences positions = getPreferences(0);
+        io.execute(() -> {
+            SharedPreferences.Editor edit = positions.edit();
+            synchronized (deleting) {
+                for (File file : gone) {
+                    try { DocumentFiles.delete(file); edit.remove("position:" + file.getName()); } catch (Exception ignored) { }
+                }
+            }
+            edit.apply();
+        });
+    }
+
     private void showLibrary() {
         destroySource();
         layout("library"); document = null; currentFile = null;
@@ -403,7 +478,7 @@ public class MainActivity extends Activity {
         TextView name = label("Xave", 28); name.setTypeface(Typeface.DEFAULT_BOLD); name.setPadding(0, 0, 0, 0);
         top.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
         search = new EditText(this);
-        top.addView(icon("⋮", "More options", v -> popup(v, new String[]{"Search", "Delete", "Import X bookmarks", "Auto-save", "Theme",
+        top.addView(icon("⋮", "More options", v -> popup(v, new String[]{"Search", "Select", "Import X bookmarks", "Auto-save", "Theme",
                 "Back up library", "Restore from backup", "Sign out of all sites", "About"}, which -> {
             if (which == 0) { search.setVisibility(View.VISIBLE); search.requestFocus(); }
             else if (which == 1) showSelection(null);
@@ -429,9 +504,12 @@ public class MainActivity extends Activity {
         });
         field.addView(url, new LinearLayout.LayoutParams(0, -2, 1));
         field.addView(pill("Open", true, () -> open(url.getText().toString())));
-        filter = "";
+        copiedOffer = bar();
+        copiedOffer.setVisibility(View.GONE);
         search.setTextSize(17); search.setSingleLine(true); search.setHint("Search library");
         search.setTextColor(fg()); search.setHintTextColor(muted()); search.setVisibility(View.GONE);
+        // A search you came back to from an item stays, so Back returns to its results.
+        if (!filter.isEmpty()) { search.setText(filter); search.setVisibility(View.VISIBLE); }
         search.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) { }
             @Override public void onTextChanged(CharSequence text, int start, int before, int count) { }
@@ -441,30 +519,117 @@ public class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         libraryEntries = new LinearLayout(this); libraryEntries.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(libraryEntries); screen.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        libraryScroll = scroll;
+        if (trashed != null && !trashed.isEmpty()) {
+            LinearLayout undo = bar();
+            undo.setPadding(0, dp(6), 0, dp(6));
+            undo.addView(label("Deleted " + trashed.size() + (trashed.size() == 1 ? " item" : " items"), 16), new LinearLayout.LayoutParams(0, -2, 1));
+            undo.addView(pill("Undo", true, () -> undoDelete(undo)));
+        }
         fillLibrary();
         if (checkShared) { checkShared = false; saveShared(); }
+        // Focus that came back while the reader showed didn't look at the clipboard.
+        if (hasWindowFocus() && !busy) offerCopiedLink();
     }
 
     /** Rebuilds only the list, so a save finishing in the background shows up without clearing a link you are typing. */
     private void fillLibrary() {
         libraryEntries.removeAllViews();
+        int run = ++searchRun;
         File[] files = newestFirst(library());
-        List<File> shown = new ArrayList<>();
-        for (File file : files) if (filter.isEmpty() || matches(file, filter)) shown.add(file);
-        section(libraryEntries, filter.isEmpty() ? "Saved · " + files.length : "Matches · " + shown.size() + " of " + files.length);
+        boolean unread = getPreferences(0).getBoolean("unreadOnly", false);
+        String query = filter;
+        List<File> shown = new ArrayList<>(), rest = new ArrayList<>();
+        for (File file : files) {
+            if (unread && "Read".equals(readState(file))) continue;
+            if (query.isEmpty() || matches(file, query)) shown.add(file); else rest.add(file);
+        }
+        TextView title = heading(!query.isEmpty() ? "Matches · " + shown.size() + " of " + files.length
+            : unread ? "Unread · " + shown.size() + " of " + files.length : "Saved · " + files.length, files.length > 0, unread);
+        TextView empty = null;
         if (shown.isEmpty()) {
-            TextView empty = label(files.length > 0 ? "Nothing saved matches \"" + filter + "\"."
-                : "Share a post to Xave, or paste its link above.\n\n"
-                + (getPreferences(0).getBoolean("review", false) ? "Review each page, then tap Capture."
-                    : "Posts, threads, and articles save once they load."), 17);
+            empty = label(files.length == 0 ? "Share a post to Xave, or paste its link above.\n\n"
+                    + (getPreferences(0).getBoolean("review", false) ? "Review each page, then tap Capture."
+                        : "Posts, threads, and articles save once they load.")
+                : !query.isEmpty() ? (rest.isEmpty() ? "Nothing saved matches \"" + query + "\"." : "Searching saved text…")
+                : "Everything here is read.", 17);
             empty.setTextColor(muted()); empty.setPadding(0, dp(8), 0, dp(8));
             libraryEntries.addView(empty);
         }
-        for (File file : shown) {
-            LinearLayout row = entry(libraryEntries, file);
-            row.setOnClickListener(v -> openSaved(file));
-            row.setOnLongClickListener(v -> { showSelection(file); return true; });
+        for (File file : shown) libraryRow(file, null, null);
+        if (!query.isEmpty() && !rest.isEmpty()) searchText(run, query, rest, empty,
+            more -> title.setText(("Matches · " + (shown.size() + more) + " of " + files.length).toUpperCase(java.util.Locale.ROOT)));
+        else restoreLibraryScroll();
+    }
+
+    /** A section heading, with a switch between every item and those you haven't finished. Returns its text, to recount. */
+    private TextView heading(String text, boolean toggle, boolean unread) {
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.BOTTOM);
+        section(head, text);
+        head.getChildAt(0).setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        if (toggle) {
+            TextView flip = label(unread ? "Show all" : "Show unread", 14);
+            flip.setTextColor(muted()); flip.setPadding(dp(12), dp(18), dp(4), dp(4));
+            flip.setOnClickListener(v -> { getPreferences(0).edit().putBoolean("unreadOnly", !unread).apply(); fillLibrary(); });
+            announceAsButton(flip);
+            head.addView(flip);
         }
+        libraryEntries.addView(head);
+        return (TextView) head.getChildAt(0);
+    }
+
+    /** match is the text around a search match in the item's text, which also opens it showing the matches. */
+    private void libraryRow(File file, String match, String query) {
+        LinearLayout row = entry(libraryEntries, file);
+        if (match != null) {
+            TextView quote = label(match, 14);
+            quote.setPadding(0, dp(4), 0, 0); quote.setMaxLines(2); quote.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            ((LinearLayout)row.getChildAt(0)).addView(quote);
+        }
+        row.setOnClickListener(v -> openSaved(file, query));
+        row.setOnLongClickListener(v -> { showSelection(file); return true; });
+    }
+
+    /** Searches the saved text of the items whose titles didn't match, once typing pauses, off the screen's thread.
+     * recount takes how many more items matched, for the heading. */
+    private void searchText(int run, String query, List<File> files, TextView empty, IntConsumer recount) {
+        ui.postDelayed(() -> {
+            if (run != searchRun) return;
+            io.execute(() -> {
+                List<File> found = new ArrayList<>();
+                List<String> matches = new ArrayList<>();
+                for (File file : files) {
+                    if (run != searchRun) return;
+                    try {
+                        String match = ReaderDocument.findText(readSavedDocument(file), query);
+                        if (match != null) { found.add(file); matches.add(match); }
+                    } catch (Exception ignored) { }
+                }
+                runOnUiThread(() -> {
+                    if (run != searchRun || !"library".equals(mode)) return;
+                    if (empty != null && found.isEmpty()) empty.setText("Nothing saved matches \"" + query + "\".");
+                    else if (empty != null) libraryEntries.removeView(empty);
+                    if (!found.isEmpty()) { recount.accept(found.size()); section(libraryEntries, "In the text · " + found.size()); }
+                    for (int i = 0; i < found.size(); i++) libraryRow(found.get(i), matches.get(i), query);
+                    restoreLibraryScroll();
+                });
+            });
+        }, 300);
+    }
+
+    private void restoreLibraryScroll() {
+        if (libraryReturnY < 0 || libraryScroll == null) return;
+        int y = libraryReturnY;
+        libraryReturnY = -1;
+        ScrollView scroll = libraryScroll;
+        scroll.post(() -> scroll.scrollTo(0, y));
+    }
+
+    private String readState(File file) {
+        String key = "position:" + file.getName();
+        SharedPreferences prefs = getPreferences(0);
+        return ReaderDocument.readState(prefs.contains(key) ? prefs.getFloat(key, 0) : null);
     }
 
     /** Search reads each row's summary, so it finds titles, first posts, and authors without opening the articles. */
@@ -490,7 +655,7 @@ public class MainActivity extends Activity {
         LinearLayout text = new LinearLayout(this); text.setOrientation(LinearLayout.VERTICAL);
         TextView item = label(title, 18);
         item.setPadding(0, 0, 0, 0); clamp(item);
-        TextView detail = label(withDate(summary.optString("detail"), file), 14);
+        TextView detail = label(withDate(summary.optString("detail"), file) + " · " + readState(file), 14);
         detail.setPadding(0, dp(3), 0, 0); detail.setTextColor(muted());
         text.addView(item); text.addView(detail);
         row.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
@@ -506,7 +671,7 @@ public class MainActivity extends Activity {
                     runOnUiThread(() -> {
                         if (token == generation && !isFinishing()) {
                             item.setText(fresh.optString("title"));
-                            detail.setText(withDate(fresh.optString("detail"), file));
+                            detail.setText(withDate(fresh.optString("detail"), file) + " · " + readState(file));
                         }
                     });
                 } catch (Exception e) {
@@ -530,9 +695,12 @@ public class MainActivity extends Activity {
         if (first != null) selected.add(first);
         LinearLayout top = bar();
         top.addView(icon("‹", "Back to library", v -> showLibrary()));
-        TextView heading = label("Select items to delete", 19);
+        TextView heading = label("Select items", 19);
         heading.setTypeface(Typeface.DEFAULT_BOLD);
         top.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+        exportPill = pill("Export", false, this::exportSelection);
+        exportPill.setContentDescription("Export as EPUB");
+        top.addView(exportPill);
         TextView action = pill("Delete", true, this::applySelection);
         top.addView(action);
         divider(screen);
@@ -543,7 +711,7 @@ public class MainActivity extends Activity {
         if (files.length > 0) section(entries, "Saved · " + files.length);
         for (File file : files) selectable(entries, file, action);
         if (files.length == 0) {
-            TextView empty = label("Nothing to delete.", 17);
+            TextView empty = label("Nothing saved yet.", 17);
             empty.setTextColor(muted()); empty.setPadding(0, dp(16), 0, dp(8));
             entries.addView(empty);
         }
@@ -565,16 +733,46 @@ public class MainActivity extends Activity {
 
     private void updateSelection(TextView action) {
         action.setText("Delete" + (selected.isEmpty() ? "" : " " + selected.size()));
-        action.setEnabled(!selected.isEmpty()); action.setAlpha(selected.isEmpty() ? 0.35f : 1);
+        for (TextView pill : new TextView[]{action, exportPill}) { pill.setEnabled(!selected.isEmpty()); pill.setAlpha(selected.isEmpty() ? 0.35f : 1); }
     }
 
+    /** Exports the selected items, in library order, as one EPUB book with a chapter for each. */
+    private void exportSelection() {
+        if (busy || selected.isEmpty()) return;
+        ArrayList<String> names = new ArrayList<>();
+        for (File file : newestFirst(library())) {
+            if (!selected.contains(file)) continue;
+            // The book would show the images as missing.
+            if (savingImages.contains(file.getName())) { error("Images are still saving. Try again in a moment."); return; }
+            names.add(file.getName());
+        }
+        if (names.isEmpty()) return;
+        String title = names.size() == 1 ? fileTitle(summaryTitle(new File(library(), names.get(0))))
+            : "xave-" + new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(new Date());
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/epub+zip")
+            .putExtra(Intent.EXTRA_TITLE, title + ".epub");
+        pendingEpub = names;
+        try { startActivityForResult(intent, 4); }
+        catch (android.content.ActivityNotFoundException e) { pendingEpub = null; error("This device has no file picker."); }
+    }
+
+    private static String summaryTitle(File file) {
+        try {
+            return new JSONObject(new String(Files.readAllBytes(new File(file + ".meta").toPath()), StandardCharsets.UTF_8)).optString("title");
+        } catch (Exception e) { return ""; }
+    }
+
+    /** A title as a file name: letters, digits, spaces, and . _ - only, at most 80 characters, or xave. */
+    private static String fileTitle(String title) {
+        String name = title.replaceAll("[^\\p{L}\\p{N} ._-]", "").trim();
+        if (name.isEmpty()) name = "xave";
+        return name.substring(0, Math.min(80, name.length()));
+    }
+
+    /** Deleting asks nothing, since the library shows Undo afterwards. */
     private void applySelection() {
         if (busy || selected.isEmpty()) return;
-        List<File> targets = new ArrayList<>(selected);
-        String items = targets.size() + (targets.size() == 1 ? " item" : " items");
-        new AlertDialog.Builder(this).setTitle("Delete " + items + "?").setMessage("This can't be undone.")
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Delete", (dialog,which) -> deleteSelection(targets)).show();
+        deleteSelection(new ArrayList<>(selected));
     }
 
     private void deleteSelection(List<File> targets) {
@@ -582,30 +780,56 @@ public class MainActivity extends Activity {
         busy = true;
         int token = generation;
         io.execute(() -> {
-            int failed = 0;
+            List<File> moved = new ArrayList<>();
             for (File target : targets) {
-                try { synchronized (deleting) { DocumentFiles.delete(target); } } catch (Exception e) { failed++; }
+                try { synchronized (deleting) { moved.add(DocumentFiles.trash(target)); } } catch (Exception ignored) { }
             }
-            int missed = failed, done = targets.size() - failed;
+            int missed = targets.size() - moved.size();
             runOnUiThread(() -> {
-                if (token != generation) return;
-                SharedPreferences.Editor prefs = getPreferences(0).edit();
-                for (File target : targets) if (!target.exists()) prefs.remove("position:" + target.getName());
-                prefs.apply();
+                // Back while the items move still lands in the library, which then offers Undo for them.
+                if (isDestroyed() || token != generation && !"library".equals(mode)) return;
+                trashed = moved;
                 showLibrary();
                 if (missed > 0) error("Couldn't delete " + missed + " of " + targets.size() + " items.");
-                else Toast.makeText(this, "Deleted " + done + (done == 1 ? " item" : " items"), Toast.LENGTH_SHORT).show();
             });
         });
     }
 
-    private void openSaved(File file) {
-        if (busy) return;
-        busy = true;
-        load(file);
+    private void undoDelete(View bar) {
+        List<File> back = trashed;
+        trashed = null;
+        screen.removeView(bar);
+        if (back == null) return;
+        File library = library();
+        int token = generation;
+        io.execute(() -> {
+            List<File> failed = new ArrayList<>();
+            for (File file : back) {
+                try { synchronized (deleting) { DocumentFiles.untrash(file, library); } } catch (Exception e) { failed.add(file); }
+            }
+            runOnUiThread(() -> {
+                if (token != generation) return;
+                // What didn't come back keeps its Undo, to try again.
+                if (failed.isEmpty()) { fillLibrary(); if (checkShared) { checkShared = false; saveShared(); } }
+                else { trashed = failed; showLibrary(); }
+                if (!failed.isEmpty()) error("Couldn't restore " + failed.size() + " of " + back.size() + " items.");
+            });
+        });
     }
 
-    private void load(File file) {
+    private void openSaved(File file) { openSaved(file, null); }
+
+    /** find is a search to show the matches of once the item opens. */
+    private void openSaved(File file, String find) {
+        if (busy) return;
+        busy = true;
+        if ("library".equals(mode) && libraryScroll != null) libraryReturnY = libraryScroll.getScrollY();
+        // A text search still running would hold up the item behind it and use up the offset meant for coming back.
+        searchRun++;
+        load(file, find);
+    }
+
+    private void load(File file, String find) {
         int token = generation;
         boolean light = !dark;
         io.execute(() -> {
@@ -614,7 +838,7 @@ public class MainActivity extends Activity {
                 boolean pending = savingImages.contains(file.getName());
                 JSONObject doc = readSavedDocument(file);
                 Map<String, ReaderDocument.Picture> pictures = pictures(doc, file, light);
-                runOnUiThread(() -> { if (token == generation && !isFinishing()) showReader(doc, file, pictures, false, pending); });
+                runOnUiThread(() -> { if (token == generation && !isFinishing()) showReader(doc, file, pictures, false, pending, find); });
             } catch (Exception e) {
                 runOnUiThread(() -> { if (token == generation) { busy = false; error("Couldn't open this item."); } });
             }
@@ -658,7 +882,7 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (token != generation || isFinishing()) return;
                 if (saved == null) { openOnline(target); return; }
-                load(saved);
+                load(saved, null);
                 Toast.makeText(this, "Already saved.\nRecapture: ⋮ > Open original", Toast.LENGTH_LONG).show();
             });
         });
@@ -962,7 +1186,7 @@ public class MainActivity extends Activity {
                 // and they appear once they download.
                 AtomicBoolean opened = new AtomicBoolean(!open);
                 Runnable early = () -> {
-                    if (!opened.getAndSet(true) && token == generation && !isFinishing()) showReader(textOnly, file, new HashMap<>(), true, images);
+                    if (!opened.getAndSet(true) && token == generation && !isFinishing()) showReader(textOnly, file, new HashMap<>(), true, images, null);
                 };
                 if (open) ui.postDelayed(early, images ? READER_WAIT_MS : 0);
                 // Folders earlier downloads left behind, when the app was killed or a late download wrote into one.
@@ -989,7 +1213,7 @@ public class MainActivity extends Activity {
                         MainActivity now = onScreen.get();
                         if (!opened.getAndSet(true) && token == generation && !isFinishing()) {
                             ui.removeCallbacks(early);
-                            showReader(textOnly, file, new HashMap<>(), true, false);
+                            showReader(textOnly, file, new HashMap<>(), true, false, null);
                         } else if (now != null && now.reading(file)) now.showSavedImages(file, textOnly);
                         if (now != null && now.reading(file)) now.error("Saved without images. Check available storage.");
                         else Toast.makeText(app, "Saved without images.\nCheck available storage.", Toast.LENGTH_LONG).show();
@@ -1006,7 +1230,7 @@ public class MainActivity extends Activity {
                     MainActivity now = onScreen.get();
                     if (!opened.getAndSet(true) && token == generation && !isFinishing()) {
                         ui.removeCallbacks(early);
-                        showReader(saved, file, pictures, true, false);
+                        showReader(saved, file, pictures, true, false, null);
                     } else {
                         if (now != null && images) now.showSavedImages(file, saved);
                         // You left the reader, or the capture screen before it opened, so confirm the save wherever you are now.
@@ -1035,8 +1259,9 @@ public class MainActivity extends Activity {
 
     /** Saves the links shared with "Xave later", the way bookmarks import, when you open Xave on the library. */
     private void saveShared() {
-        // Restoring a reader opens it from the library screen, so the check waits until you're back there.
-        if (!"library".equals(mode) || busy) { checkShared = true; return; }
+        // Restoring a reader opens it from the library screen, so the check waits until you're back there. Saving leaves
+        // the library, which would end Undo, so it also waits while Undo shows.
+        if (!"library".equals(mode) || busy || trashed != null && !trashed.isEmpty()) { checkShared = true; return; }
         ShareQueue queue = new ShareQueue(getFilesDir());
         int token = generation;
         queueing.execute(() -> {
@@ -1055,8 +1280,8 @@ public class MainActivity extends Activity {
                 if (stored.contains(key)) { done.add(link); continue; }
                 // Another capture of it is saving now, and the link stays queued in case that save never finishes.
                 if (savingNow.contains(key)) continue;
-                // Shown while it saves: the link without https:// or its query, which on X only tracks the share.
-                String shown = link.replaceFirst("^https://(www\\.)?", "").replaceFirst("\\?.*$", "");
+                // Shown while it saves.
+                String shown = ReaderDocument.shortLink(link);
                 try { items.add(new JSONObject().put("url", link).put("author", "").put("text", shown).put("shared", true)); }
                 catch (Exception ignored) { }
             }
@@ -1533,7 +1758,7 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (token != generation || isFinishing()) return;
                 if (saved == null) { showLibrary(); return; }
-                showReader(saved, target, pictures, true, pending);
+                showReader(saved, target, pictures, true, pending, null);
                 if (!note.isEmpty()) Toast.makeText(this, note, Toast.LENGTH_LONG).show();
             });
         });
@@ -1770,9 +1995,10 @@ public class MainActivity extends Activity {
             && (ReaderDocument.imageFile(name) || ReaderDocument.clipFile(name)) ? name : null;
     }
 
-    /** pending, when doc was read while its images were still downloading. */
-    private void showReader(JSONObject doc, File file, Map<String, ReaderDocument.Picture> pictures, boolean captured, boolean pending) {
-        readerRestoreY = -1;
+    /** pending, when doc was read while its images were still downloading. find is a search to show the matches of, or null. */
+    private void showReader(JSONObject doc, File file, Map<String, ReaderDocument.Picture> pictures, boolean captured, boolean pending, String find) {
+        readerRestoreY = -1; pendingFind = find;
+        foundOpen = false; foundFrom = -1;
         // Back returns to a loaded page only from the capture just made, not from a saved item opened afterwards.
         if (!captured) destroySource();
         if (captured && "online".equals(mode) && browser != null) {
@@ -1843,13 +2069,21 @@ public class MainActivity extends Activity {
                 int load = documentLoads;
                 int restoreY = readerRestoreY;
                 readerRestoreY = -1;
+                String find = pendingFind;
+                pendingFind = null;
                 view.postVisualStateCallback(0, new WebView.VisualStateCallback() {
                     @Override public void onComplete(long requestId) {
                         if (view != browser || load != documentLoads) return;
                         if (restoreY >= 0) {
                             view.scrollTo(0, restoreY);
-                            positioned = true;
+                            positioned = !foundOpen;
                             updateReadingProgress();
+                            return;
+                        }
+                        // Opened from a search, so it goes to the first match instead of where you left off.
+                        if (find != null) {
+                            foundOpen = true;
+                            startFind(find);
                             return;
                         }
                         if (ratio > 0 && view.getScrollY() == 0)
@@ -1862,13 +2096,27 @@ public class MainActivity extends Activity {
         });
         browser.setOnScrollChangeListener((view,x,y,oldX,oldY) -> {
             if (y != oldY) saved.setText("");
+            if (foundOpen && foundFrom >= 0 && Math.abs(y - foundFrom) > dp(8)) { foundOpen = false; positioned = true; }
             updateReadingProgress();
+        });
+        browser.setOnTouchListener((view, event) -> {
+            if (foundOpen && foundFrom < 0 && event.getActionMasked() == MotionEvent.ACTION_DOWN) foundFrom = view.getScrollY();
+            return false;
+        });
+        // A page turn key or a mouse wheel scrolls the reader without touching it.
+        browser.setOnKeyListener((view, code, event) -> {
+            if (foundOpen && foundFrom < 0 && event.getAction() == KeyEvent.ACTION_DOWN) foundFrom = view.getScrollY();
+            return false;
+        });
+        browser.setOnGenericMotionListener((view, event) -> {
+            if (foundOpen && foundFrom < 0 && event.getActionMasked() == MotionEvent.ACTION_SCROLL) foundFrom = view.getScrollY();
+            return false;
         });
         screen.addView(browser, new LinearLayout.LayoutParams(-1, 0, 1));
         divider(screen);
         LinearLayout footer = bar(); footer.setPadding(0, dp(8), 0, dp(8));
         finding = null;
-        findPrev = pill("Previous", false, () -> browser.findNext(false));
+        findPrev = pill("Previous", false, () -> { foundFrom = -1; browser.findNext(false); });
         findPrev.setContentDescription("Previous match");
         findPrev.setVisibility(View.GONE);
         footer.addView(findPrev);
@@ -1876,7 +2124,7 @@ public class MainActivity extends Activity {
         readingProgress.setGravity(Gravity.CENTER);
         readingProgress.setOnClickListener(v -> { if (finding != null) clearFind(); });
         footer.addView(readingProgress, new LinearLayout.LayoutParams(0, -2, 1));
-        findNext = pill("Next", false, () -> browser.findNext(true));
+        findNext = pill("Next", false, () -> { foundFrom = -1; browser.findNext(true); });
         findNext.setContentDescription("Next match");
         findNext.setVisibility(View.GONE);
         footer.addView(findNext);
@@ -1886,7 +2134,9 @@ public class MainActivity extends Activity {
     }
 
     private void loadDocument() {
-        positioned = false;
+        // Right after a capture the reader keeps the loaded page with WebView timers paused, which can hold back
+        // onPageFinished. A new save has no position to go back to, so where you scroll counts from the start.
+        positioned = sourceBrowser != null && readerRestoreY < 0 && !getPreferences(0).contains("position:" + currentFile.getName());
         documentLoads++;
         browser.loadDataWithBaseURL("https://offline.xave.invalid/", ReaderDocument.html(document, dark, documentSaving, documentPictures::get), "text/html", "UTF-8", null);
     }
@@ -1924,12 +2174,15 @@ public class MainActivity extends Activity {
                 documentSaving = false;
                 rememberPosition();
                 document = doc; documentPictures = pictures;
+                String again = finding;
                 if (finding != null) clearFind();
                 noteSaved(ReaderDocument.savedMessage(doc), true);
                 // Placeholders hold each image's size, so the same offset keeps your place where a share of the length wouldn't.
                 // Only an image above it whose size the page didn't report can still move the text. A reader not yet at
                 // its saved place keeps going there instead.
                 if (positioned) readerRestoreY = browser.getScrollY();
+                // Opened at a match and not yet scrolled, so it goes back to the match, and the reload's jump isn't yours.
+                if (foundOpen) { pendingFind = again; foundFrom = -1; }
                 loadDocument();
             });
         });
@@ -2100,7 +2353,10 @@ public class MainActivity extends Activity {
                         || ImageDownloads.retryable(doc, pictures::containsKey) >= ImageDownloads.retryable(document, documentPictures::containsKey)) return;
                 rememberPosition();
                 document = doc; documentPictures = pictures;
+                String again = finding;
                 if (finding != null) clearFind();
+                // Opened at a match and not yet scrolled, so it goes back to the match, and the reload's jump isn't yours.
+                if (foundOpen) { pendingFind = again; foundFrom = -1; }
                 loadDocument();
             });
         });
@@ -2128,14 +2384,20 @@ public class MainActivity extends Activity {
             .setPositiveButton("Find", (d,w) -> {
                 String words = query.getText().toString().trim();
                 if (words.isEmpty() || browser == null) return;
-                finding = words;
-                findPrev.setVisibility(View.VISIBLE);
-                findNext.setVisibility(View.VISIBLE);
-                browser.setFindListener((active, count, done) -> {
-                    if (done && finding != null) readingProgress.setText(count == 0 ? "No matches · tap to clear" : (active + 1) + " of " + count + " · tap to clear");
-                });
-                browser.findAllAsync(words);
+                startFind(words);
             }).show();
+    }
+
+    private void startFind(String words) {
+        finding = words;
+        findPrev.setVisibility(View.VISIBLE);
+        findNext.setVisibility(View.VISIBLE);
+        browser.setFindListener((active, count, done) -> {
+            if (done && finding != null) readingProgress.setText(count == 0 ? "No matches · tap to clear" : (active + 1) + " of " + count + " · tap to clear");
+        });
+        // The jump to the first match isn't your scroll.
+        foundFrom = -1;
+        browser.findAllAsync(words);
     }
 
     private void clearFind() {
@@ -2176,21 +2438,15 @@ public class MainActivity extends Activity {
     private void deleteCurrent() {
         File target = currentFile;
         if (target == null || busy) return;
-        new AlertDialog.Builder(this).setTitle("Delete this item?").setMessage("This can't be undone.")
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Delete", (dialog,which) -> {
-                busy = true; int token = generation;
-                io.execute(() -> {
-                    try {
-                        synchronized (deleting) { DocumentFiles.delete(target); }
-                        runOnUiThread(() -> { if (token == generation) {
-                            showLibrary();
-                            // Cleared after leaving the reader, which records the position on exit.
-                            getPreferences(0).edit().remove("position:" + target.getName()).apply();
-                        } });
-                    } catch (Exception e) { runOnUiThread(() -> { if (token == generation) { busy = false; error("Couldn't delete this item."); } }); }
-                });
-            }).show();
+        busy = true; int token = generation;
+        io.execute(() -> {
+            try {
+                File moved;
+                synchronized (deleting) { moved = DocumentFiles.trash(target); }
+                // Back while it moves still lands in the library, which then offers Undo for it.
+                runOnUiThread(() -> { if (!isDestroyed() && (token == generation || "library".equals(mode))) { trashed = Collections.singletonList(moved); showLibrary(); } });
+            } catch (Exception e) { runOnUiThread(() -> { if (token == generation) { busy = false; error("Couldn't delete this item."); } }); }
+        });
     }
 
     private void changeZoom(int size) {
@@ -2254,9 +2510,7 @@ public class MainActivity extends Activity {
                     pendingExportFile = currentFile.getName();
                     Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
                     intent.addCategory(Intent.CATEGORY_OPENABLE); intent.setType("text/html");
-                    String title = document.optString("title", "xave").replaceAll("[^\\p{L}\\p{N} ._-]", "").trim();
-                    if (title.isEmpty()) title = "xave";
-                    intent.putExtra(Intent.EXTRA_TITLE, title.substring(0, Math.min(80, title.length())) + ".html");
+                    intent.putExtra(Intent.EXTRA_TITLE, fileTitle(document.optString("title", "xave")) + ".html");
                     try { startActivityForResult(intent, 1); }
                     catch (android.content.ActivityNotFoundException e) {
                         pendingExportFile = null;
@@ -2291,6 +2545,18 @@ public class MainActivity extends Activity {
                     runOnUiThread(() -> Toast.makeText(this, "Exported", Toast.LENGTH_SHORT).show());
                 } catch (Exception e) { runOnUiThread(() -> error("Couldn't export the file.")); }
             });
+        } else if (request == 4) {
+            ArrayList<String> names = pendingEpub; pendingEpub = null;
+            if (result != RESULT_OK || data == null || data.getData() == null || names == null) return;
+            Uri target = data.getData();
+            io.execute(() -> {
+                try {
+                    int added = exportBook(names, target);
+                    runOnUiThread(() -> Toast.makeText(this, "Exported " + added + (added == 1 ? " item" : " items"), Toast.LENGTH_SHORT).show());
+                } catch (Exception e) {
+                    runOnUiThread(() -> error("Couldn't export the book. Check available storage."));
+                }
+            });
         } else if ((request == 2 || request == 3) && result == RESULT_OK && data != null && data.getData() != null) {
             Uri target = data.getData();
             io.execute(() -> {
@@ -2322,12 +2588,51 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Writes one chapter at a time, skipping items deleted since you chose them, and returns how many it added. */
+    private int exportBook(List<String> names, Uri target) throws Exception {
+        OutputStream opened = getContentResolver().openOutputStream(target);
+        if (opened == null) throw new Exception("File picker returned no output stream");
+        try (OutputStream out = opened) {
+            Epub book = new Epub(out);
+            String first = null;
+            int added = 0;
+            for (String name : names) {
+                File saved = new File(library(), name);
+                JSONObject doc;
+                try { doc = readSavedDocument(saved); } catch (java.nio.file.NoSuchFileException gone) { continue; }
+                File images = DocumentFiles.images(saved);
+                Map<String, ReaderDocument.Picture> sizes = pictures(doc, saved, false);
+                Map<String, File> used = new LinkedHashMap<>();
+                String chapter = ReaderDocument.xhtml(doc, file -> {
+                    ReaderDocument.Picture size = sizes.get(file);
+                    if (size == null) return null;
+                    used.put(file, new File(images, file));
+                    return new ReaderDocument.Picture(book.imageHref(file), size.width, size.height, 1);
+                });
+                String title = ReaderDocument.summary(doc).optString("title");
+                book.add(title, chapter, used);
+                if (first == null) first = title;
+                added++;
+            }
+            if (added == 0) throw new Exception("Every item was deleted");
+            book.finish(added == 1 ? first : "Xave · " + added + " items");
+            return added;
+        } catch (Exception e) {
+            // Writing had begun, so the file the picker gave, new or one being replaced, holds half a book, which is a broken one.
+            try { android.provider.DocumentsContract.deleteDocument(getContentResolver(), target); } catch (Exception ignored) { }
+            throw e;
+        }
+    }
+
     private File library() { File dir = new File(getFilesDir(), "library"); dir.mkdirs(); return dir; }
 
     private void rememberPosition() {
         if (!positioned || !"reader".equals(mode) || browser == null || currentFile == null) return;
+        // A page that hasn't laid out yet measures nothing, which would look like an item that fits on the screen.
+        if (browser.getContentHeight() == 0 || browser.getHeight() == 0) return;
         float range = browser.getContentHeight() * browser.getScale() - browser.getHeight();
-        float ratio = range <= dp(2) ? 0 : Math.max(0, Math.min(1, browser.getScrollY() / range));
+        // An item that fits on the screen has been read once it shows.
+        float ratio = range <= dp(2) ? 1 : Math.max(0, Math.min(1, browser.getScrollY() / range));
         getPreferences(0).edit().putFloat("position:" + currentFile.getName(), ratio).apply();
     }
 
@@ -2349,6 +2654,52 @@ public class MainActivity extends Activity {
         if (browser != null) { browser.onResume(); syncTimers(); }
         if (checkShared && "library".equals(mode)) { checkShared = false; saveShared(); }
     }
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        // Android lets an app read the clipboard only while it has focus.
+        if (hasFocus && "library".equals(mode) && !busy) offerCopiedLink();
+    }
+
+    /** Offers to save an X or Substack link you copied since Xave last looked, once per copy. */
+    private void offerCopiedLink() {
+        ClipboardManager clipboard = (ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+        ClipDescription about = clipboard == null ? null : clipboard.getPrimaryClipDescription();
+        if (about == null) return;
+        SharedPreferences prefs = getPreferences(0);
+        // Reading the clip makes Android tell you Xave pasted it, so only a newer copy than the last one is read.
+        long copied = about.getTimestamp();
+        if (copied <= prefs.getLong("copiedSeen", 0)) return;
+        prefs.edit().putLong("copiedSeen", copied).apply();
+        // A newer copy replaces the offer for the one before, even when it isn't a link.
+        copiedOffer.setVisibility(View.GONE);
+        if (!about.hasMimeType("text/*")) return;
+        ClipData clip = clipboard.getPrimaryClip();
+        // Not coerceToText, which reads a copied file on this thread.
+        CharSequence text = clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).getText();
+        String link = text == null ? null : ReaderDocument.sharedLink(text.toString());
+        if (link == null || !ReaderDocument.capturable(link)) return;
+        String host = Uri.parse(link).getHost();
+        // Any web page could be a blog post, so only links that are clearly posts are offered.
+        if (!ReaderDocument.xHost(host) && !"t.co".equalsIgnoreCase(host) && (host == null || !host.toLowerCase(java.util.Locale.ROOT).matches("(.+\\.)?substack\\.com"))) return;
+        String url = ReaderDocument.loadable(link), key = ReaderDocument.postKey(url);
+        int token = generation;
+        io.execute(() -> {
+            boolean known = key != null && savedKeys().contains(key);
+            runOnUiThread(() -> {
+                if (!known && token == generation && "library".equals(mode) && copied == prefs.getLong("copiedSeen", 0)) showCopied(url);
+            });
+        });
+    }
+
+    private void showCopied(String url) {
+        copiedOffer.removeAllViews();
+        TextView ask = label("Save the link you copied?\n" + ReaderDocument.shortLink(url), 15);
+        copiedOffer.addView(ask, new LinearLayout.LayoutParams(0, -2, 1));
+        copiedOffer.addView(pill("Save", true, () -> { copiedOffer.setVisibility(View.GONE); openLink(url); }));
+        copiedOffer.addView(icon("×", "Dismiss", v -> copiedOffer.setVisibility(View.GONE)));
+        copiedOffer.setVisibility(View.VISIBLE);
+    }
+
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
         // Touching the capture screen means you want to look first, such as to sign in or scroll.
         if ("online".equals(mode) && autoSave != null && event.getActionMasked() == MotionEvent.ACTION_DOWN) stopAutoSave(REVIEW_TIP);
@@ -2367,10 +2718,14 @@ public class MainActivity extends Activity {
     }
     @Override protected void onDestroy() {
         generation++;
+        searchRun++;
         ui.removeCallbacks(poll);
         if (imageViewer != null) imageViewer.dismiss();
         if (browser != null) browser.destroy();
         destroySource();
+        // Leaving for good ends Undo; recreated for a configuration change, the batch comes back from instance state.
+        // shutdown, not shutdownNow, so the deletion queued here still runs.
+        if (isFinishing()) endUndo();
         io.shutdown();
         super.onDestroy();
     }
