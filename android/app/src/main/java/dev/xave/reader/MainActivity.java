@@ -179,6 +179,8 @@ public class MainActivity extends Activity {
     private AutoSave importStep;
     // Counts bookmark loads, so a late callback from the previous bookmark's page can't act on the next one.
     private int importLoads;
+    // The HTTP status of the page the current item loaded, when it reported an error.
+    private int importHttpStatus;
     // Set while the import saves links shared with "Xave later", and when you chose to drop the ones it hasn't reached.
     private boolean importShared, importDiscard;
     // Set when Xave opens or comes back to the front, so links shared with "Xave later" start saving once the library
@@ -1310,6 +1312,12 @@ public class MainActivity extends Activity {
                 skipUnloaded(item.optBoolean("linked") ? "Linked page couldn't load. Check your connection."
                     : "Page couldn't load. Check your connection.");
             }
+            @Override public void onReceivedHttpError(WebView view, WebResourceRequest request, android.webkit.WebResourceResponse response) {
+                if (!request.isForMainFrame() || view != browser || !"import".equals(mode) || importAt >= importing.size()) return;
+                // X's pages don't tell the capture script their status, so an X that's busy or down shows only here.
+                if (Objects.equals(ReaderDocument.postKey(request.getUrl().toString()), ReaderDocument.postKey(importing.get(importAt).optString("url"))))
+                    importHttpStatus = response.getStatusCode();
+            }
             @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
                 return renderGone(view);
             }
@@ -1335,6 +1343,7 @@ public class MainActivity extends Activity {
         if (importAt >= importing.size()) { finishImport(); return; }
         JSONObject bookmark = importing.get(importAt);
         importLoads++;
+        importHttpStatus = 0;
         importStep = new AutoSave(SystemClock.uptimeMillis(), true);
         importLeft = browser.getUrl();
         if (following != null) {
@@ -1458,8 +1467,7 @@ public class MainActivity extends Activity {
             } else if (loose && found.optInt("httpStatus") >= 400) {
                 int status = found.optInt("httpStatus");
                 String reason = (linked ? "Linked page" : "Page") + " returned error " + status + ".";
-                // A site that's busy or down for now, which a shared link tries again next time.
-                if (status == 408 || status == 429 || status >= 500) skipUnloaded(reason); else skipBookmark(reason);
+                if (busySite(status)) skipUnloaded(reason); else skipBookmark(reason);
             } else if (linked) {
                 // Most links lead to pages that aren't Substack or blog posts, so passing one over isn't worth a note.
                 importAt++;
@@ -1469,6 +1477,7 @@ public class MainActivity extends Activity {
             } else {
                 // X shows its own error page, without test IDs, when its data doesn't load, so a lost connection can look like a missing post.
                 if (!opened) { skipUnloaded("X opened a different page instead of this post."); return; }
+                if (busySite(importHttpStatus)) { skipUnloaded("X returned error " + importHttpStatus + "."); return; }
                 skipBookmark(found.optBoolean("article") ? "The Article's text didn't load."
                     : !found.optBoolean("linked") ? "X didn't show this post. It may be deleted or private."
                     : "Xave couldn't read this post.");
@@ -1525,6 +1534,9 @@ public class MainActivity extends Activity {
         importNext();
     }
 
+    /** A site that's busy or down for now, which a shared link tries again the next time you open Xave. */
+    private static boolean busySite(int status) { return status == 408 || status == 429 || status >= 500; }
+
     /** Skips a page that didn't load, which a shared link tries again the next time you open Xave. */
     private void skipUnloaded(String reason) {
         try { importing.get(importAt).put("retry", true); } catch (Exception ignored) { }
@@ -1542,7 +1554,8 @@ public class MainActivity extends Activity {
         show(new AlertDialog.Builder(this).setTitle("Stop saving shared links?")
             .setMessage(left + (left == 1 ? " link hasn't" : " links haven't") + " saved yet.")
             .setNeutralButton("Keep saving", null)
-            .setNegativeButton("Discard", (d,w) -> { importDiscard = true; finishImport(); })
+            // The queue changes now, since saves still finishing can hold up the end of the import.
+            .setNegativeButton("Discard", (d,w) -> { importDiscard = true; forgetShared(); finishImport(); })
             .setPositiveButton("Save later", (d,w) -> finishImport()));
     }
 
@@ -1747,6 +1760,7 @@ public class MainActivity extends Activity {
 
     /** pending, when doc was read while its images were still downloading. */
     private void showReader(JSONObject doc, File file, Map<String, ReaderDocument.Picture> pictures, boolean captured, boolean pending) {
+        readerRestoreY = -1;
         // Back returns to a loaded page only from the capture just made, not from a saved item opened afterwards.
         if (!captured) destroySource();
         if (captured && "online".equals(mode) && browser != null) {
