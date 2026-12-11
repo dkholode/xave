@@ -198,6 +198,8 @@ public class MainActivity extends Activity {
     private int importHttpStatus;
     // Set while the import saves links shared with "Xave later", and when you chose to drop the ones it hasn't reached.
     private boolean importShared, importDiscard;
+    // Links this run already took out of the queue. Taking one out again would drop the same link shared since.
+    private final Set<String> importForgotten = new HashSet<>();
     // Set when Xave opens or comes back to the front, so links shared with "Xave later" start saving once the library
     // shows, rather than pulling you out of what you were reading.
     private boolean checkShared;
@@ -1424,7 +1426,7 @@ public class MainActivity extends Activity {
         // The page has to stay on screen to load, so a screen that goes dark would stall the import.
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         importRun++;
-        importing = queue; importAt = 0; imported = 0; importedLinked = 0; importFailed.clear(); importWriting = 0; importEnding = false;
+        importing = queue; importAt = 0; imported = 0; importedLinked = 0; importFailed.clear(); importForgotten.clear(); importWriting = 0; importEnding = false;
         importShared = post == null && queue.get(0).optBoolean("shared"); importDiscard = false;
         following = post; importPost = null; importArticle = null; importLanding = false;
         LinearLayout top = bar();
@@ -1616,11 +1618,12 @@ public class MainActivity extends Activity {
                 if (!linked) importing.addAll(importAt + 1, linkedItems(doc, author));
                 importAt++;
                 importNext();
-            } else if (loose && !opened) {
-                skipUnloaded((linked ? "Linked page" : "Page") + " timed out. Check your connection.");
             } else if (loose && status >= 400) {
+                // Before the timeout below, since a t.co link that errors never opens a page of its own.
                 String reason = (linked ? "Linked page" : "Page") + " returned error " + status + ".";
                 if (busySite(status)) skipUnloaded(reason); else skipBookmark(reason);
+            } else if (loose && !opened) {
+                skipUnloaded((linked ? "Linked page" : "Page") + " timed out. Check your connection.");
             } else if (linked) {
                 // Most links lead to pages that aren't Substack or blog posts, so passing one over isn't worth a note.
                 importAt++;
@@ -1726,6 +1729,7 @@ public class MainActivity extends Activity {
                 if (!item.optBoolean("linked")) done.add(item.optString("url"));
             }
         }
+        done.removeIf(link -> !importForgotten.add(link));
         unqueue(done);
     }
 
@@ -2092,8 +2096,9 @@ public class MainActivity extends Activity {
                 if (finding != null) clearFind();
                 noteSaved(ReaderDocument.savedMessage(doc), true);
                 // Placeholders hold each image's size, so the same offset keeps your place where a share of the length wouldn't.
-                // Only an image above it whose size the page didn't report can still move the text.
-                readerRestoreY = browser.getScrollY();
+                // Only an image above it whose size the page didn't report can still move the text. A reader not yet at
+                // its saved place keeps going there instead.
+                if (positioned) readerRestoreY = browser.getScrollY();
                 loadDocument();
             });
         });
