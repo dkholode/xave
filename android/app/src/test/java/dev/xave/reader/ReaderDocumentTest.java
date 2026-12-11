@@ -163,6 +163,54 @@ public final class ReaderDocumentTest {
         assertEquals("Saved 2 posts by @alice · Saving images 1/2", ReaderDocument.savingMessage(downloading, 1, 2));
     }
 
+    @Test public void aTableKeepsItsCaptionHeaderCellsSpansAndLinks() throws Exception {
+        JSONArray rows = new JSONArray()
+            .put(new JSONArray().put(new JSONObject().put("text", "Model").put("header", true)).put(new JSONObject().put("text", "Score").put("header", true)))
+            .put(new JSONArray().put(new JSONObject().put("text", "Small").put("rowspan", 2))
+                .put(new JSONObject().put("text", "71%").put("runs", new JSONArray().put(new JSONObject().put("text", "71%").put("url", "https://example.org/small")))))
+            .put(new JSONArray().put(new JSONObject().put("text", "69%")))
+            .put(new JSONArray().put(new JSONObject().put("text", "No <large> run").put("colspan", 2)));
+        JSONObject doc = new JSONObject().put("title", "Benchmarks").put("blocks", new JSONArray()
+            .put(new JSONObject().put("kind", "table").put("caption", "Results & runs").put("rows", rows).put("text", "Results & runs\nModel\tScore")
+                .put("captionRuns", new JSONArray().put(new JSONObject().put("text", "Results & ")).put(new JSONObject().put("text", "runs").put("url", "https://example.org/runs")))));
+        String shown = ReaderDocument.html(doc, false, name -> null);
+        assertTrue(shown, shown.contains("<div class='table'><table><caption>Results &amp; <a href=\"https://example.org/runs\">runs</a></caption><tr><th>Model</th><th>Score</th></tr>"
+            + "<tr><td rowspan=\"2\">Small</td><td><a href=\"https://example.org/small\">71%</a></td></tr><tr><td>69%</td></tr>"
+            + "<tr><td colspan=\"2\">No &lt;large&gt; run</td></tr></table></div>"));
+    }
+
+    @Test public void aRowSpanCoversEveryRowItSpans() throws Exception {
+        JSONObject doc = new JSONObject().put("title", "Season").put("blocks", new JSONArray().put(new JSONObject().put("kind", "table").put("text", "Team")
+            .put("rows", new JSONArray().put(new JSONArray().put(new JSONObject().put("text", "Team").put("rowspan", 52)).put(new JSONObject().put("text", "W1"))))));
+        assertTrue(ReaderDocument.html(doc, false, name -> null).contains("<td rowspan=\"52\">Team</td>"));
+    }
+
+    @Test public void aWideTablePrintsAllItsColumns() throws Exception {
+        assertTrue(ReaderDocument.html(article(), false, false, name -> null).contains("@media print{.table{overflow:visible}th,td{overflow-wrap:anywhere;padding:2px 4px}}"));
+    }
+
+    @Test public void anEpubChapterIsWellFormedXhtmlWithItsImagesButNotItsClips() throws Exception {
+        JSONObject doc = new JSONObject().put("title", "@alice · 2 posts").put("source", "https://x.com/alice/status/1").put("savedAt", "Dec 11, 2026")
+            .put("blocks", new JSONArray()
+                .put(text("Fish & chips\u0001 <b>"))
+                .put(new JSONObject().put("kind", "image").put("text", "A chart").put("file", "0.jpg"))
+                .put(new JSONObject().put("kind", "divider"))
+                .put(new JSONObject().put("kind", "image").put("text", "GIF").put("file", "1.png").put("clip", "1.mp4"))
+                .put(new JSONObject().put("kind", "listItem").put("depth", 1).put("marker", "1.").put("text", "Step")));
+        String chapter = ReaderDocument.xhtml(doc, name -> new ReaderDocument.Picture("images/1/" + name, 640, 480, 1));
+        javax.xml.parsers.DocumentBuilderFactory factory = javax.xml.parsers.DocumentBuilderFactory.newInstance();
+        factory.setNamespaceAware(true);
+        org.w3c.dom.Document parsed = factory.newDocumentBuilder().parse(new org.xml.sax.InputSource(new java.io.StringReader(chapter)));
+        String xhtml = "http://www.w3.org/1999/xhtml";
+        assertEquals(xhtml, parsed.getDocumentElement().getNamespaceURI());
+        org.w3c.dom.NodeList images = parsed.getElementsByTagNameNS(xhtml, "img");
+        assertEquals(2, images.getLength());
+        assertEquals("images/1/0.jpg", ((org.w3c.dom.Element) images.item(0)).getAttribute("src"));
+        assertEquals("images/1/1.png", ((org.w3c.dom.Element) images.item(1)).getAttribute("src"));
+        assertEquals(0, parsed.getElementsByTagNameNS(xhtml, "video").getLength());
+        assertTrue(parsed.getDocumentElement().getTextContent().contains("Fish & chips <b>"));
+    }
+
     @Test public void imagesStillDownloadingHoldTheirSpaceInsteadOfShowingAsUnavailable() throws Exception {
         JSONObject downloading = new JSONObject().put("blocks", new JSONArray()
             .put(new JSONObject().put("kind", "image").put("text", "A chart").put("width", 1200).put("height", 559))
