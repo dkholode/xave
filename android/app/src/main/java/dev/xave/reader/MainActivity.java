@@ -665,7 +665,7 @@ public class MainActivity extends Activity {
         if (!url.contains("://")) url = "https://" + url;
         url = ReaderDocument.loadable(url);
         if (!ReaderDocument.capturable(url)) {
-            error("Paste a link to an X, Substack, or blog post."); return;
+            error("Paste an https link to an X, Substack, or blog post."); return;
         }
         File replaces = "reader".equals(mode) && document != null && url.equals(document.optString("source")) ? currentFile : null;
         WebView resumed = sourceBrowser != null && url.equals(sourceUrl) ? sourceBrowser : null;
@@ -921,7 +921,7 @@ public class MainActivity extends Activity {
                     }
                 } catch (Exception e) {
                     runOnUiThread(() -> {
-                        if (token == generation) { busy = false; error("Saved without images. Free up storage, then open it from your library and use ⋮ > Retry missing images."); }
+                        if (token == generation) { busy = false; error("Saved without images. Check available storage."); }
                         else Toast.makeText(app, "Saved without images.\nCheck available storage.", Toast.LENGTH_LONG).show();
                     });
                     return;
