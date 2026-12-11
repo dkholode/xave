@@ -82,4 +82,29 @@ public final class DocumentFilesTest {
         assertTrue(liveImage.isFile());
         assertFalse(lostImage.getParentFile().exists());
     }
+
+    @Test public void aTrashedArticleComesBackWithItsImagesUntilTheTrashIsEmptied() throws Exception {
+        File article = new File(library, "gone.json");
+        DocumentFiles.writeAtomic(article, doc.toString());
+        DocumentFiles.writeSummary(article, doc);
+        File image = new File(DocumentFiles.images(article), "0.png");
+        image.getParentFile().mkdirs();
+        Files.write(image.toPath(), new byte[]{1});
+
+        File trashed = DocumentFiles.trash(article);
+        assertFalse(article.exists());
+        assertFalse(new File(article + ".meta").exists());
+        DocumentFiles.removeOrphanImages(root);
+        assertTrue(image.isFile());
+
+        DocumentFiles.untrash(trashed, library);
+        assertEquals("A saved article", read(article).getString("title"));
+        assertEquals("A saved article", read(new File(article + ".meta")).getString("title"));
+
+        DocumentFiles.trash(article);
+        assertEquals(java.util.Collections.singletonList("gone.json"), DocumentFiles.emptyTrash(root));
+        DocumentFiles.removeOrphanImages(root);
+        assertFalse(image.getParentFile().exists());
+        assertEquals(java.util.Collections.emptyList(), DocumentFiles.emptyTrash(root));
+    }
 }

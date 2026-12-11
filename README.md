@@ -47,7 +47,8 @@ shows the version you have.
    and the next time you open Xave it saves every waiting link one at a time,
    the way bookmarks import. A link that doesn't load, such as when you're
    offline, waits for the next time. Stopping asks whether to save the rest
-   later or discard them.
+   later or discard them. If you copy a link to an X or substack.com post and
+   then open Xave, the library offers to save it.
 2. Let the page load. A single post, a thread, an X Article, a Substack post,
    or a blog post saves and opens by itself. A thread scrolls by itself until
    no more of its posts load. If its images take more than a moment to
@@ -82,8 +83,12 @@ shows the version you have.
    **Export** saves a self-contained HTML file or opens Android's
    Print / Save as PDF dialog, if a print service is installed.
 7. **⋮ > Search** in the library finds saved items by their first line or
-   author, and Back closes it. To delete items, long-press one or use
-   **⋮ > Delete**.
+   author, then by their saved text, with the words around the match. An item
+   found by its text opens with **Find** on your search, and Back returns to
+   the same results. Back closes the search. Each item shows how far you've
+   read it: New, a percentage, or Read. **Show unread** hides the ones you've
+   finished. To delete items, long-press one or use **⋮ > Delete**. **Undo**
+   brings them back until the next time Xave starts.
 8. To always look over the page and tap **Capture** yourself, choose
    **⋮ > Auto-save** in the library, then **Review the page, then tap Capture**.
 9. To save your X bookmarks in one go, choose **⋮ > Import X bookmarks** in the

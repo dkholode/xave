@@ -133,6 +133,54 @@ final class ReaderDocument {
         return whatSaved(document) + " · Saving images" + (count > 0 ? " " + finished + "/" + count : "…");
     }
 
+    /**
+     * The words around the first place query appears in the saved text, or null. A library row shows them under a match
+     * that its title doesn't explain. Image descriptions don't count, since the reader's Find can't reach them.
+     */
+    static String findText(JSONObject document, String query) {
+        String q = query.trim().toLowerCase(Locale.ROOT);
+        JSONArray blocks = document.optJSONArray("blocks");
+        if (q.isEmpty() || blocks == null) return null;
+        for (int i = 0; i < blocks.length(); i++) {
+            JSONObject block = blocks.optJSONObject(i);
+            if (block == null || "image".equals(block.optString("kind"))) continue;
+            String text = plainText(block).replaceAll("\\s+", " ").trim();
+            int at = text.toLowerCase(Locale.ROOT).indexOf(q);
+            if (at < 0 || at + q.length() > text.length()) continue;
+            if (text.length() <= 120) return text;
+            int start = Math.max(0, at - 40), end = Math.min(text.length(), at + q.length() + 70);
+            int space = text.indexOf(' ', start);
+            if (start > 0 && space >= 0 && space < at) start = space + 1;
+            space = text.lastIndexOf(' ', end);
+            if (end < text.length() && space > at + q.length()) end = space;
+            return (start > 0 ? "…" : "") + text.substring(start, end) + (end < text.length() ? "…" : "");
+        }
+        return null;
+    }
+
+    private static String plainText(JSONObject block) {
+        JSONArray runs = block.optJSONArray("runs");
+        if (runs == null || runs.length() == 0) return block.optString("text");
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < runs.length(); i++) {
+            JSONObject run = runs.optJSONObject(i);
+            if (run != null) text.append(run.optString("text"));
+        }
+        return text.toString();
+    }
+
+    /** A link as a tip or offer shows it: without https://, www., or the query, which on X only tracks the share. */
+    static String shortLink(String link) {
+        return link.replaceFirst("^https://(www\\.)?", "").replaceFirst("\\?.*$", "");
+    }
+
+    /** A library row's progress from its saved reading position: New until you scroll, then a percent, then Read. */
+    static String readState(Float position) {
+        if (position == null || position < 0.01f) return "New";
+        if (position >= 0.98f) return "Read";
+        return Math.round(position * 100) + "%";
+    }
+
     /** The confirmation without its image count, which reads only the title and source, never the blocks. */
     static String whatSaved(JSONObject document) {
         Matcher thread = THREAD_TITLE.matcher(document.optString("title"));

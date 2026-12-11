@@ -432,4 +432,38 @@ public final class ReaderDocumentTest {
         assertNull(ReaderDocument.imageExtension("image/svg+xml"));
         assertNull(ReaderDocument.imageExtension(null));
     }
+
+    @Test public void searchFindsTextBelowTheTitleAndQuotesTheSentenceAroundIt() throws Exception {
+        JSONObject doc = new JSONObject().put("title", "@bob · 2 posts").put("source", "https://x.com/bob/status/9").put("blocks", new JSONArray()
+            .put(text("@bob")).put(text("The first post talks about cats."))
+            .put(new JSONObject().put("kind", "image").put("text", "A picture of a dog"))
+            .put(new JSONObject().put("kind", "divider"))
+            .put(text("Second post:   Diffusion models learn to remove noise step by step.")));
+        assertEquals("Second post: Diffusion models learn to remove noise step by step.", ReaderDocument.findText(doc, "REMOVE noise"));
+        assertNull(ReaderDocument.findText(doc, "dog"));
+        assertNull(ReaderDocument.findText(doc, "giraffe"));
+    }
+
+    @Test public void aMatchInALongParagraphShowsOnlyTheWordsAroundIt() throws Exception {
+        String before = "Words that come well before the match keep going for a while so the paragraph gets long enough to be cut, ";
+        String after = " and then the paragraph carries on with more words after it until it is far too long to show whole in one row.";
+        JSONObject doc = new JSONObject().put("title", "A long one").put("blocks", new JSONArray().put(text(before + "the needle sits here" + after)));
+        String snippet = ReaderDocument.findText(doc, "needle");
+        assertTrue(snippet, snippet.startsWith("…") && snippet.endsWith("…"));
+        assertTrue(snippet, snippet.contains("the needle sits here"));
+        assertTrue(snippet, snippet.length() < 140);
+    }
+
+    @Test public void readStateIsNewUntilScrolledThenAPercentThenRead() {
+        assertEquals("New", ReaderDocument.readState(null));
+        assertEquals("New", ReaderDocument.readState(0.004f));
+        assertEquals("40%", ReaderDocument.readState(0.4f));
+        assertEquals("Read", ReaderDocument.readState(0.985f));
+        assertEquals("Read", ReaderDocument.readState(1f));
+    }
+
+    @Test public void aShortLinkDropsTheSchemeWwwAndTheTrackingQuery() {
+        assertEquals("x.com/jack/status/20", ReaderDocument.shortLink("https://www.x.com/jack/status/20?s=20&t=abc"));
+        assertEquals("writer.substack.com/p/productive-friction", ReaderDocument.shortLink("https://writer.substack.com/p/productive-friction"));
+    }
 }
