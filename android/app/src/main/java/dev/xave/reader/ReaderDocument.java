@@ -679,7 +679,8 @@ final class ReaderDocument {
                         JSONObject cell = cells.optJSONObject(c);
                         if (cell == null) continue;
                         String tag = cell.optBoolean("header") ? "th" : "td";
-                        int across = Math.max(1, Math.min(50, cell.optInt("colspan", 1))), down = Math.max(1, Math.min(50, cell.optInt("rowspan", 1)));
+                        // HTML's own span limits, so a long span keeps every row under it.
+                        int across = Math.max(1, Math.min(1000, cell.optInt("colspan", 1))), down = Math.max(1, Math.min(65534, cell.optInt("rowspan", 1)));
                         html.append('<').append(tag).append(across > 1 ? " colspan=\"" + across + "\"" : "").append(down > 1 ? " rowspan=\"" + down + "\"" : "").append('>')
                             .append(inline(cell)).append("</").append(tag).append('>');
                     }

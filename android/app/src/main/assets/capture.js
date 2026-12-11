@@ -306,12 +306,13 @@
       else pending.push({...marks, text});
     }
     // A table of data keeps its rows and columns. One that lays out the page, around images, media, headings, lists,
-    // code, or another table, is read as the blocks inside it. Only the parts the page shows count.
+    // code, or another table, is read as the blocks inside it. Only the parts the page shows count, but a cell the page
+    // hides and still leaves room for stays as an empty cell, so the cells after it keep their columns.
     const showsPart = el => visible(el) && !el.closest(excluded);
     const dataTable = node => ![...node.querySelectorAll('table, img, video, audio, iframe, h1, h2, h3, h4, h5, h6, ul, ol, pre, blockquote')].some(showsPart)
       && [...node.rows].some(row => showsPart(row) && [...row.cells].filter(showsPart).length > 1);
     function table(node) {
-      const cells = new Map([...node.rows].map(row => [row, showsPart(row) ? [...row.cells].filter(showsPart) : []]));
+      const cells = new Map([...node.rows].map(row => [row, showsPart(row) ? [...row.cells].filter(cell => cell.getClientRects().length) : []]));
       // Each group counts its kept rows once, as running totals, so a span is one subtraction even in a long table.
       const totals = new Map();
       const keptBefore = group => {
@@ -319,16 +320,16 @@
         return totals.get(group);
       };
       const rows = [...node.rows].filter(row => cells.get(row).length).map(row => cells.get(row).map(cell => {
-        const runs = textRuns(cell, base, excluded, true);
+        const runs = showsPart(cell) ? textRuns(cell, base, excluded, true) : [];
         const kept = {text: clean(runs.map(run => run.text).join(''))};
         if (runs.some(run => run.url)) kept.runs = runs;
         if (cell.tagName === 'TH') kept.header = true;
-        if (cell.colSpan > 1) kept.colspan = Math.min(cell.colSpan, 50);
+        if (cell.colSpan > 1) kept.colspan = cell.colSpan;
         // A span counts the kept rows it covers in its own group, and 0 covers the rest of the group.
         if (cell.rowSpan !== 1) {
           const sums = keptBefore(row.parentElement), from = row.sectionRowIndex, end = sums.length - 1;
           const down = sums[cell.rowSpan === 0 ? end : Math.min(from + cell.rowSpan, end)] - sums[from];
-          if (down > 1) kept.rowspan = Math.min(down, 50);
+          if (down > 1) kept.rowspan = down;
         }
         return kept;
       }));

@@ -179,6 +179,12 @@ public final class ReaderDocumentTest {
             + "<tr><td colspan=\"2\">No &lt;large&gt; run</td></tr></table></div>"));
     }
 
+    @Test public void aRowSpanCoversEveryRowItSpans() throws Exception {
+        JSONObject doc = new JSONObject().put("title", "Season").put("blocks", new JSONArray().put(new JSONObject().put("kind", "table").put("text", "Team")
+            .put("rows", new JSONArray().put(new JSONArray().put(new JSONObject().put("text", "Team").put("rowspan", 52)).put(new JSONObject().put("text", "W1"))))));
+        assertTrue(ReaderDocument.html(doc, false, name -> null).contains("<td rowspan=\"52\">Team</td>"));
+    }
+
     @Test public void aWideTablePrintsAllItsColumns() throws Exception {
         assertTrue(ReaderDocument.html(article(), false, false, name -> null).contains("@media print{.table{overflow:visible}th,td{overflow-wrap:anywhere;padding:2px 4px}}"));
     }

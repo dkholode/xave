@@ -798,6 +798,14 @@ test('A row span leaves out a row whose cells are all hidden, so the next row ke
   assert(JSON.stringify(table.rows) === '[[{"text":"Group","header":true},{"text":"Name","header":true},{"text":"Score","header":true}],[{"text":"A"},{"text":"Ann"},{"text":"9"}],[{"text":"B"},{"text":"Cy"},{"text":"5"}]]', 'Spanned a row that was left out: ' + JSON.stringify(table.rows));
   f.close();
 });
+test('A table keeps an empty place for a cell the page hides but leaves room for, and spans past 50 rows', () => {
+  const weeks = [...Array(51)].map((_, i) => `<tr><td>W${i + 2}</td><td>${i + 2}</td></tr>`).join('');
+  const f = fixture(`${feed}<article><h1>Scores</h1><p>${paragraph}</p><table><tr><th>Name</th><th>Age</th><th>Score</th></tr><tr><td>Ann</td><td style="visibility:hidden">9</td><td>76</td></tr></table><table><tr><td rowspan="52">Team</td><td>W1</td><td>1</td></tr>${weeks}</table></article>`);
+  const [hidden, season] = f.capture().blocks.filter(b => b.kind === 'table');
+  assert(JSON.stringify(hidden.rows[1]) === '[{"text":"Ann"},{"text":""},{"text":"76"}]', 'Moved a value under the wrong header: ' + JSON.stringify(hidden.rows[1]));
+  assert(season.rows[0][0].rowspan === 52, 'Cut the row span short: ' + JSON.stringify(season.rows[0]));
+  f.close();
+});
 test('A table leaves out a collapsed row', () => {
   const f = fixture(`${feed}<article><h1>Scores</h1><p>${paragraph}</p><table><tr><th>Name</th><th>Score</th></tr><tr style="visibility:collapse"><td>secret</td><td>0</td></tr><tr><td>Ann</td><td>9</td></tr></table></article>`);
   const table = f.capture().blocks.find(b => b.kind === 'table');
