@@ -1219,16 +1219,18 @@ public class MainActivity extends Activity {
             List<String> links;
             try { links = queue.links(); } catch (Exception e) { return; }
             if (links.isEmpty()) return;
+            // Before the stored files, so a save that finishes in between shows up in one of the two.
+            Set<String> savingNow = new HashSet<>(saving);
             Set<String> stored = storedKeys();
             Set<String> known = new HashSet<>(stored);
-            known.addAll(saving);
+            known.addAll(savingNow);
             List<String> done = new ArrayList<>();
             List<JSONObject> items = new ArrayList<>();
             for (String link : links) {
                 String key = ReaderDocument.postKey(link);
                 if (stored.contains(key)) { done.add(link); continue; }
                 // Another capture of it is saving now, and the link stays queued in case that save never finishes.
-                if (saving.contains(key)) continue;
+                if (savingNow.contains(key)) continue;
                 // Shown while it saves.
                 String shown = ReaderDocument.shortLink(link);
                 try { items.add(new JSONObject().put("url", link).put("author", "").put("text", shown).put("shared", true)); }
