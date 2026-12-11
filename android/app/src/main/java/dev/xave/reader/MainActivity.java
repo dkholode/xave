@@ -80,7 +80,7 @@ public class MainActivity extends Activity {
     private WebView browser;
     private TextView status;
     private TextView tip;
-    private static final String REVIEW_TIP = "For a thread, scroll and expand long posts first. Replies aren't saved.";
+    private static final String REVIEW_TIP = "Scroll and expand long posts first. Replies aren't saved.";
     // Set while a link may still save without a tap; null once it saves, stops, or you take over.
     private AutoSave autoSave;
     // The saved item this capture replaces, when you went back to its own post to capture it again.
@@ -173,7 +173,7 @@ public class MainActivity extends Activity {
         zoom = getPreferences(0).getInt("zoom", systemZoom());
         try (InputStream in = getAssets().open("capture.js")) {
             collector = new String(ImageDownloads.readLimited(in, 200000, Long.MAX_VALUE), StandardCharsets.UTF_8);
-        } catch (Exception e) { error("Cannot load capture tools."); return; }
+        } catch (Exception e) { error("Xave couldn't load a required file. Close Xave and open it again."); return; }
         if (!orphansChecked) {
             orphansChecked = true;
             // Queued ahead of this screen's captures, and later screens never sweep, so no capture in flight is touched.
@@ -189,7 +189,7 @@ public class MainActivity extends Activity {
             else if (state.getString("onlineUrl") != null) {
                 // Only the link survives Android restarting Xave, so posts loaded by scrolling must load again.
                 openOnline(state.getString("onlineUrl"), true);
-                if ("online".equals(mode)) tip.setText("Xave restarted, so the page reloaded. Scroll to load the posts you want again, then tap Capture.");
+                if ("online".equals(mode)) tip.setText("Xave restarted. Scroll to load posts again, then tap Capture.");
             }
         }
     }
@@ -223,7 +223,7 @@ public class MainActivity extends Activity {
         if (text == null) return;
         String link = ReaderDocument.sharedLink(text);
         if (link != null) open(link);
-        else error("The shared text has no web link.");
+        else error("The shared text doesn't contain a web link.");
     }
 
     private int dp(int value) { return (int)(value * getResources().getDisplayMetrics().density); }
@@ -266,11 +266,30 @@ public class MainActivity extends Activity {
         return "online".equals(mode) || "bookmarks".equals(mode) || "import".equals(mode) || "imported".equals(mode);
     }
 
+    // Lint wants LineBreaker's constant, which needs API 29; Layout's has the same value back to API 23.
+    @android.annotation.SuppressLint("WrongConstant")
     private TextView label(String text, int size) {
         TextView view = new TextView(this);
         view.setText(text); view.setTextSize(size); view.setTextColor(fg());
+        // Evens out wrapped lines; the default fills each line and can leave one word alone on the last.
+        view.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_BALANCED);
         view.setPadding(dp(4), dp(7), dp(4), dp(7));
         return view;
+    }
+
+    /** Two lines at most, cut off with "…". Balanced only once the text is known to fit, since balancing cut-off text shortens its first line. */
+    @android.annotation.SuppressLint("WrongConstant")
+    private static void clamp(TextView view) {
+        view.setMaxLines(2); view.setEllipsize(TextUtils.TruncateAt.END);
+        view.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_HIGH_QUALITY);
+        view.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
+                view.removeOnLayoutChangeListener(this);
+                android.text.Layout shown = view.getLayout();
+                if (shown != null && shown.getEllipsisCount(shown.getLineCount() - 1) == 0)
+                    view.post(() -> view.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_BALANCED));
+            }
+        });
     }
 
     private GradientDrawable outline(boolean filled) {
@@ -352,7 +371,7 @@ public class MainActivity extends Activity {
         top.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
         search = new EditText(this);
         top.addView(icon("⋮", "More options", v -> popup(v, new String[]{"Search", "Delete", "Import X bookmarks", "Auto-save", "Theme",
-                "Back up library", "Restore a backup", "Sign out of all sites", "About"}, which -> {
+                "Back up library", "Restore from backup", "Sign out of all sites", "About"}, which -> {
             if (which == 0) { search.setVisibility(View.VISIBLE); search.requestFocus(); }
             else if (which == 1) showSelection(null);
             else if (which == 2) showBookmarks();
@@ -378,7 +397,7 @@ public class MainActivity extends Activity {
         field.addView(url, new LinearLayout.LayoutParams(0, -2, 1));
         field.addView(pill("Open", true, () -> open(url.getText().toString())));
         filter = "";
-        search.setTextSize(17); search.setSingleLine(true); search.setHint("Search saved posts");
+        search.setTextSize(17); search.setSingleLine(true); search.setHint("Search library");
         search.setTextColor(fg()); search.setHintTextColor(muted()); search.setVisibility(View.GONE);
         search.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) { }
@@ -401,8 +420,9 @@ public class MainActivity extends Activity {
         section(libraryEntries, filter.isEmpty() ? "Saved · " + files.length : "Matches · " + shown.size() + " of " + files.length);
         if (shown.isEmpty()) {
             TextView empty = label(files.length > 0 ? "Nothing saved matches \"" + filter + "\"."
-                : "Share a post from the X or Substack app and pick Xave, or paste its link above.\n\n"
-                + "A single post or an Article saves once its page loads. For a thread, scroll to load the posts you want, then tap Capture.", 17);
+                : "Share a post to Xave, or paste its link above.\n\n"
+                + (getPreferences(0).getBoolean("review", false) ? "Review each page, then tap Capture."
+                    : "Single posts save on load. For a thread, scroll to load it, then tap Capture."), 17);
             empty.setTextColor(muted()); empty.setPadding(0, dp(8), 0, dp(8));
             libraryEntries.addView(empty);
         }
@@ -435,7 +455,7 @@ public class MainActivity extends Activity {
         row.setGravity(Gravity.CENTER_VERTICAL); row.setPadding(0, dp(12), 0, dp(12));
         LinearLayout text = new LinearLayout(this); text.setOrientation(LinearLayout.VERTICAL);
         TextView item = label(title, 18);
-        item.setPadding(0, 0, 0, 0); item.setMaxLines(2); item.setEllipsize(TextUtils.TruncateAt.END);
+        item.setPadding(0, 0, 0, 0); clamp(item);
         TextView detail = label(withDate(summary.optString("detail"), file), 14);
         detail.setPadding(0, dp(3), 0, 0); detail.setTextColor(muted());
         text.addView(item); text.addView(detail);
@@ -456,7 +476,7 @@ public class MainActivity extends Activity {
                         }
                     });
                 } catch (Exception e) {
-                    runOnUiThread(() -> { if (token == generation) detail.setText("Could not read this item · tap to retry"); });
+                    runOnUiThread(() -> { if (token == generation) detail.setText("Couldn't load this item · tap to try again"); });
                 }
             });
         }
@@ -476,7 +496,7 @@ public class MainActivity extends Activity {
         if (first != null) selected.add(first);
         LinearLayout top = bar();
         top.addView(icon("‹", "Back to library", v -> showLibrary()));
-        TextView heading = label("Select to delete", 19);
+        TextView heading = label("Select items to delete", 19);
         heading.setTypeface(Typeface.DEFAULT_BOLD);
         top.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
         TextView action = pill("Delete", true, this::applySelection);
@@ -518,8 +538,8 @@ public class MainActivity extends Activity {
         if (busy || selected.isEmpty()) return;
         List<File> targets = new ArrayList<>(selected);
         String items = targets.size() + (targets.size() == 1 ? " item" : " items");
-        new AlertDialog.Builder(this).setMessage("Delete " + items + "? This cannot be undone.")
-            .setNegativeButton("Keep", null)
+        new AlertDialog.Builder(this).setTitle("Delete " + items + "?").setMessage("This can't be undone.")
+            .setNegativeButton("Cancel", null)
             .setPositiveButton("Delete", (dialog,which) -> deleteSelection(targets)).show();
     }
 
@@ -539,7 +559,7 @@ public class MainActivity extends Activity {
                 for (File target : targets) if (!target.exists()) prefs.remove("position:" + target.getName());
                 prefs.apply();
                 showLibrary();
-                if (missed > 0) error("Could not delete " + missed + " of " + targets.size() + " items.");
+                if (missed > 0) error("Couldn't delete " + missed + " of " + targets.size() + " items.");
                 else Toast.makeText(this, "Deleted " + done + (done == 1 ? " item" : " items"), Toast.LENGTH_SHORT).show();
             });
         });
@@ -560,7 +580,7 @@ public class MainActivity extends Activity {
                 Map<String, ReaderDocument.Picture> pictures = pictures(doc, file, light);
                 runOnUiThread(() -> { if (token == generation && !isFinishing()) showReader(doc, file, pictures, false); });
             } catch (Exception e) {
-                runOnUiThread(() -> { if (token == generation) { busy = false; error("Could not open this saved item."); } });
+                runOnUiThread(() -> { if (token == generation) { busy = false; error("Couldn't open this item."); } });
             }
         });
     }
@@ -590,7 +610,7 @@ public class MainActivity extends Activity {
         String key = ReaderDocument.capturable(url) ? ReaderDocument.postKey(url) : null;
         if (key == null) { openOnline(url); return; }
         if (saving.contains(key)) {
-            Toast.makeText(this, "Still saving this post. It appears in your library when it's done.", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Still saving.\nIt'll appear in your library.", Toast.LENGTH_LONG).show();
             return;
         }
         // Taking the link ends this screen: its automatic save stops, and a capture finishing during the lookup saves in the background.
@@ -603,7 +623,7 @@ public class MainActivity extends Activity {
                 if (token != generation || isFinishing()) return;
                 if (saved == null) { openOnline(target); return; }
                 load(saved);
-                Toast.makeText(this, "Already saved. To capture it again, use ⋮ > Open original.", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "Already saved.\nRecapture: ⋮ > Open original", Toast.LENGTH_LONG).show();
             });
         });
     }
@@ -645,7 +665,7 @@ public class MainActivity extends Activity {
         if (!url.contains("://")) url = "https://" + url;
         url = ReaderDocument.loadable(url);
         if (!ReaderDocument.capturable(url)) {
-            error("Paste an https link to an X post, Substack post, or blog post."); return;
+            error("Paste an https link to an X, Substack, or blog post."); return;
         }
         File replaces = "reader".equals(mode) && document != null && url.equals(document.optString("source")) ? currentFile : null;
         WebView resumed = sourceBrowser != null && url.equals(sourceUrl) ? sourceBrowser : null;
@@ -661,7 +681,7 @@ public class MainActivity extends Activity {
         top.addView(status, new LinearLayout.LayoutParams(0, -2, 1));
         top.addView(icon("↻", "Reload page", v -> { if (browser != null) { pageFailed = false; browser.reload(); } }));
         top.addView(pill("Capture", true, this::capture));
-        tip = label(autoSave != null ? "Saves once the page loads. Touch the page to review it first." : REVIEW_TIP, 14);
+        tip = label(autoSave != null ? "Saves when the page loads. Touch it to review first." : REVIEW_TIP, 14);
         tip.setTextColor(muted()); screen.addView(tip);
         browser = resumed == null ? new WebView(this) : resumed;
         syncTimers();
@@ -671,7 +691,7 @@ public class MainActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 String link = request.getUrl().toString();
                 if (!ReaderDocument.webUrl(link) || !link.startsWith("https://")) {
-                    error("This app opens secure web pages only."); return true;
+                    error("Xave opens only secure (https) pages."); return true;
                 }
                 return loadPost(view, request);
             }
@@ -687,7 +707,7 @@ public class MainActivity extends Activity {
                 String key = ReaderDocument.postKey(loaded);
                 if (autoSave != null && key != null && saving.contains(key)) {
                     stopAutoSave(REVIEW_TIP);
-                    Toast.makeText(MainActivity.this, "Still saving this post. It appears in your library when it's done.", Toast.LENGTH_LONG).show();
+                    Toast.makeText(MainActivity.this, "Still saving.\nIt'll appear in your library.", Toast.LENGTH_LONG).show();
                 }
                 if (autoSave != null && key != null && !key.equals(checkedKey) && !saving.contains(key)) {
                     checkedKey = key;
@@ -702,7 +722,7 @@ public class MainActivity extends Activity {
                                 || autoSave == null || busy) return;
                             autoSave = null;
                             openSaved(saved);
-                            Toast.makeText(MainActivity.this, "Already saved. To capture it again, use ⋮ > Open original.", Toast.LENGTH_LONG).show();
+                            Toast.makeText(MainActivity.this, "Already saved.\nRecapture: ⋮ > Open original", Toast.LENGTH_LONG).show();
                         });
                     });
                 }
@@ -712,9 +732,9 @@ public class MainActivity extends Activity {
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError e) {
                 if (!request.isForMainFrame()) return;
-                pageFailed = true; status.setText("Page could not load. Tap ↻ to retry.");
+                pageFailed = true; status.setText("Couldn't load page");
                 // You may be waiting on the save elsewhere, so a failed load gets a dialog, not just the status line.
-                if (view == browser && autoSave != null) { stopAutoSave(REVIEW_TIP); error("Page could not load. Check Wi-Fi and the link, then tap ↻ to reload."); }
+                if (view == browser && autoSave != null) { stopAutoSave(REVIEW_TIP); error("Couldn't load this page. Check your connection and the link."); }
             }
             @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
                 return renderGone(view);
@@ -747,10 +767,10 @@ public class MainActivity extends Activity {
                     : found.getBoolean("status") ? "Loading posts…" : "Ready");
                 if (autoSave != null && !lookingUp) {
                     AutoSave.Step step = autoSave.next(found, SystemClock.uptimeMillis());
-                    if (step == AutoSave.Step.THREAD) stopAutoSave("This is a thread. Scroll to load the posts you want, then tap Capture. Replies aren't saved.");
+                    if (step == AutoSave.Step.THREAD) stopAutoSave("Scroll to load the thread, then tap Capture. Replies aren't saved.");
                     else if (step == AutoSave.Step.PAYWALL) stopAutoSave(found.getBoolean("article")
-                        ? "Only the free part of this post is showing. Sign in with the link on the page to save all of it, or tap Capture to save this part."
-                        : "This post is for paid subscribers. Sign in with the link on the page, then tap Capture.");
+                        ? "Only the preview loaded. Sign in to save it all, or tap Capture."
+                        : "Subscribers only. Sign in on the page, then tap Capture.");
                     else if (step == AutoSave.Step.SAVE) { stopAutoSave(REVIEW_TIP); capture(); }
                 }
             } catch (Exception | StackOverflowError ignored) { }
@@ -770,7 +790,7 @@ public class MainActivity extends Activity {
         File replaces = replacing;
         String page = browser.getUrl();
         String userAgent = browser.getSettings().getUserAgentString();
-        status.setText("Capturing loaded content…");
+        status.setText("Capturing…");
         // evaluateJavascript returns data only; websites cannot call native app methods.
         browser.evaluateJavascript(collector + "\nwindow.__xaveCollector.capture();", encoded -> {
             JSONObject doc = captured(encoded, page);
@@ -795,11 +815,11 @@ public class MainActivity extends Activity {
                     } else if (token != generation) {
                         save(doc, cookies, userAgent, null, token);
                     } else {
-                        new AlertDialog.Builder(this)
-                            .setMessage("Replace your saved copy? It has " + size(saved) + ". This capture has " + size(doc) + ".")
+                        show(new AlertDialog.Builder(this)
+                            .setTitle("Replace saved copy?").setMessage("Your saved copy has " + size(saved) + ". This capture has " + size(doc) + ".")
                             .setNegativeButton("Keep both", (d,w) -> save(doc, cookies, userAgent, null, token))
                             .setPositiveButton("Replace", (d,w) -> save(doc, cookies, userAgent, replaces, token))
-                            .setOnCancelListener(d -> busy = false).show();
+                            .setOnCancelListener(d -> busy = false));
                     }
                 });
             });
@@ -809,17 +829,17 @@ public class MainActivity extends Activity {
     /** The collector's capture of page, ready to save, or an object holding only the "error" to show. */
     private static JSONObject captured(String encoded, String page) {
         try {
-            if (!ReaderDocument.capturedFrom(page, page)) return failure("Xave saves secure (https) pages only.");
+            if (!ReaderDocument.capturedFrom(page, page)) return failure("Xave saves only secure (https) pages.");
             JSONObject doc = new JSONObject((String) new JSONTokener(encoded).nextValue());
             if (doc.has("error")) return failure(doc.getString("error"));
             doc.put("title", ReaderDocument.savedTitle(doc));
             doc.put("schemaVersion", 2);
             doc.put("savedAt", DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(new Date()));
             doc.getJSONArray("blocks");
-            if (!ReaderDocument.capturedFrom(page, doc.optString("source"))) return failure("The page changed. Reload the page before capturing this link.");
+            if (!ReaderDocument.capturedFrom(page, doc.optString("source"))) return failure("The page changed. Reload it, then tap Capture.");
             return doc;
         } catch (Exception | StackOverflowError e) {
-            return failure("Could not capture this page. Wait for it to load, then retry.");
+            return failure("Couldn't capture this page. Wait for it to load, then try again.");
         }
     }
 
@@ -863,7 +883,7 @@ public class MainActivity extends Activity {
             java.util.function.Consumer<File> written) {
         boolean open = written == null;
         int token = open ? screenToken : -1;
-        if (token == generation) status.setText("Downloading images for offline reading…");
+        if (token == generation) status.setText("Saving images…");
         Context app = getApplicationContext();
         String key = ReaderDocument.postKey(doc.optString("source"));
         if (key != null) saving.add(key);
@@ -881,8 +901,8 @@ public class MainActivity extends Activity {
                     try { DocumentFiles.delete(file); } catch (Exception ignored) { }
                     runOnUiThread(() -> {
                         if (!open) written.accept(null);
-                        else if (token == generation) { busy = false; error("Could not save this capture. Check available storage and retry."); }
-                        else Toast.makeText(app, "Could not save a capture. Check available storage and retry.", Toast.LENGTH_LONG).show();
+                        else if (token == generation) { busy = false; error("Couldn't save this capture. Check available storage."); }
+                        else Toast.makeText(app, "Couldn't save.\nCheck available storage.", Toast.LENGTH_LONG).show();
                     });
                     return;
                 }
@@ -890,7 +910,7 @@ public class MainActivity extends Activity {
                 clear(staging.getParentFile());
                 List<String> downloaded = ImageDownloads.save(doc, cookies, userAgent, Collections.emptyMap(), staging,
                     (finished, count) -> runOnUiThread(() -> {
-                        if (token == generation) status.setText("Downloading images for offline reading · " + finished + "/" + count);
+                        if (token == generation) status.setText("Saving images · " + finished + "/" + count);
                     }));
                 try {
                     synchronized (deleting) {
@@ -901,8 +921,8 @@ public class MainActivity extends Activity {
                     }
                 } catch (Exception e) {
                     runOnUiThread(() -> {
-                        if (token == generation) { busy = false; error("Saved without images. Check available storage and retry."); }
-                        else Toast.makeText(app, "Saved without images. Check available storage and retry.", Toast.LENGTH_LONG).show();
+                        if (token == generation) { busy = false; error("Saved without images. Check available storage."); }
+                        else Toast.makeText(app, "Saved without images.\nCheck available storage.", Toast.LENGTH_LONG).show();
                     });
                     return;
                 }
@@ -950,7 +970,7 @@ public class MainActivity extends Activity {
         top.addView(reload);
         choose = pill("Choose", true, () -> { if (choices.getVisibility() == View.VISIBLE) startImport(); else chooseBookmarks(); });
         top.addView(choose);
-        tip = label("Sign in to X if it asks. Scroll down to list older bookmarks, then tap Choose.", 14);
+        tip = label("Scroll to load older bookmarks, then tap Choose.", 14);
         tip.setTextColor(muted()); screen.addView(tip);
         browser = new WebView(this);
         syncTimers();
@@ -959,7 +979,7 @@ public class MainActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 String link = request.getUrl().toString();
                 if (!ReaderDocument.webUrl(link) || !link.startsWith("https://")) {
-                    error("This app opens secure web pages only."); return true;
+                    error("Xave opens only secure (https) pages."); return true;
                 }
                 return false;
             }
@@ -969,7 +989,7 @@ public class MainActivity extends Activity {
                 pollStatus();
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError e) {
-                if (request.isForMainFrame() && view == browser) status.setText("Page could not load. Tap ↻ to retry.");
+                if (request.isForMainFrame() && view == browser) status.setText("Couldn't load page");
             }
             @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
                 return renderGone(view);
@@ -996,8 +1016,8 @@ public class MainActivity extends Activity {
                 }
             } catch (Exception | StackOverflowError ignored) { }
             int count = listed.size();
-            status.setText(count > 0 ? count + (count == 1 ? " bookmark listed" : " bookmarks listed")
-                : bookmarksPage(page.getUrl()) ? "Loading bookmarks…" : "Sign in to X to list your bookmarks");
+            status.setText(count > 0 ? count + (count == 1 ? " bookmark found" : " bookmarks found")
+                : bookmarksPage(page.getUrl()) ? "Loading bookmarks…" : "Sign in to see bookmarks");
         });
         ui.postDelayed(poll, 1000);
     }
@@ -1012,7 +1032,7 @@ public class MainActivity extends Activity {
     /** Swaps the page for a list of the bookmarks it listed, each marked when the library already has it. */
     private void chooseBookmarks() {
         if (listed.isEmpty()) {
-            Toast.makeText(this, "No bookmarks listed yet. Sign in to X and wait for them to load.", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "No bookmarks found yet.\nWait for them to load.", Toast.LENGTH_LONG).show();
             return;
         }
         List<JSONObject> shown = new ArrayList<>(listed.values());
@@ -1036,7 +1056,7 @@ public class MainActivity extends Activity {
         status.setText("Choose bookmarks");
         LinearLayout head = new LinearLayout(this); head.setGravity(Gravity.BOTTOM);
         entries.addView(head);
-        section(head, shown.size() + " listed" + (have > 0 ? " · " + have + " already saved" : ""));
+        section(head, shown.size() + " found" + (have > 0 ? " · " + have + " already saved" : ""));
         head.getChildAt(0).setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         TextView all = label("Select all", 15);
         all.setTypeface(Typeface.DEFAULT_BOLD); all.setPadding(dp(12), dp(18), 0, dp(4));
@@ -1053,7 +1073,7 @@ public class MainActivity extends Activity {
             row.addView(box);
             LinearLayout text = new LinearLayout(this); text.setOrientation(LinearLayout.VERTICAL);
             TextView item = label(headline(bookmark), 18);
-            item.setPadding(0, 0, 0, 0); item.setMaxLines(2); item.setEllipsize(TextUtils.TruncateAt.END);
+            item.setPadding(0, 0, 0, 0); clamp(item);
             TextView detail = label("@" + bookmark.optString("author") + (bookmark.optBoolean("article") ? " · Article" : "")
                 + (done ? " · Already saved" : ""), 14);
             detail.setPadding(0, dp(3), 0, 0); detail.setTextColor(muted());
@@ -1083,7 +1103,7 @@ public class MainActivity extends Activity {
     }
 
     private void updateChoice(TextView all, int choosable) {
-        all.setText(choosable > 0 && chosen.size() == choosable ? "Select none" : "Select all");
+        all.setText(choosable > 0 && chosen.size() == choosable ? "Deselect all" : "Select all");
         all.setVisibility(choosable > 0 ? View.VISIBLE : View.GONE);
         choose.setText("Import" + (chosen.isEmpty() ? "" : " " + chosen.size()));
         choose.setEnabled(!chosen.isEmpty()); choose.setAlpha(chosen.isEmpty() ? 0.35f : 1);
@@ -1178,8 +1198,8 @@ public class MainActivity extends Activity {
                 String failed = ReaderDocument.postKey(request.getUrl().toString());
                 if (item.optBoolean("linked") ? Objects.equals(failed, ReaderDocument.postKey(importLeft))
                     : !Objects.equals(failed, ReaderDocument.postKey(item.optString("url")))) return;
-                skipBookmark(item.optBoolean("linked") ? "The linked page couldn't load. Check your internet connection."
-                    : "The page couldn't load. Check your internet connection.");
+                skipBookmark(item.optBoolean("linked") ? "Linked page couldn't load. Check your connection."
+                    : "Page couldn't load. Check your connection.");
             }
             @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
                 return renderGone(view);
@@ -1210,7 +1230,7 @@ public class MainActivity extends Activity {
         importLeft = browser.getUrl();
         if (following != null) {
             status.setText("Checking links · " + (importAt + 1) + " of " + importing.size());
-            tip.setText("Post saved. Opening its link: " + headline(bookmark));
+            tip.setText("Opening link: " + headline(bookmark));
         } else {
             status.setText("Saving " + bookmarks(importAt + 1) + " of " + bookmarks(importing.size()));
             tip.setText((bookmark.optBoolean("linked") ? "Linked from @" : "@") + bookmark.optString("author") + ": " + headline(bookmark));
@@ -1297,7 +1317,7 @@ public class MainActivity extends Activity {
                     importWriting--;
                     if (stored != null && linked) { importedLinked++; if (importArticle == null) importArticle = stored; }
                     else if (stored != null) imported++;
-                    else addFailure(bookmark, linked ? "Xave couldn't store the linked post. Check your free space." : "Xave couldn't store it. Check your free space.");
+                    else addFailure(bookmark, linked ? "Couldn't save the linked post. Check available storage." : "Couldn't save this post. Check available storage.");
                     if (importWriting == 0 && importEnding && !isDestroyed()) finishImport();
                 });
                 // The pages a post links to load right after it, and those that are Substack or blog posts save too.
@@ -1305,9 +1325,9 @@ public class MainActivity extends Activity {
                 importAt++;
                 importNext();
             } else if (linked && !opened) {
-                skipBookmark("The linked page didn't open in time. Check your internet connection.");
+                skipBookmark("Linked page timed out. Check your connection.");
             } else if (linked && found.optInt("httpStatus") >= 400) {
-                skipBookmark("The linked page couldn't load. The site answered with error " + found.optInt("httpStatus") + ".");
+                skipBookmark("Linked page returned error " + found.optInt("httpStatus") + ".");
             } else if (linked) {
                 // Most links lead to pages that aren't Substack or blog posts, so passing one over isn't worth a note.
                 importAt++;
@@ -1316,7 +1336,7 @@ public class MainActivity extends Activity {
                 // X shows its own error page, without test IDs, when its data doesn't load, so a lost connection can look like a missing post.
                 skipBookmark(!opened ? "X opened a different page instead of this post."
                     : found.optBoolean("article") ? "The Article's text didn't load."
-                    : !found.optBoolean("linked") ? "X didn't show this post. It may be deleted or private, or the connection dropped."
+                    : !found.optBoolean("linked") ? "X didn't show this post. It may be deleted or private."
                     : "Xave couldn't read this post.");
             }
         });
@@ -1330,11 +1350,11 @@ public class MainActivity extends Activity {
         importLoads++;
         if (browser != null) browser.stopLoading();
         File target = importArticle != null ? importArticle : importPost;
-        if (target == null) { showLibrary(); error("Could not save this capture. Check available storage and retry."); return; }
+        if (target == null) { showLibrary(); error("Couldn't save this capture. Check available storage."); return; }
         JSONObject post = target == importArticle ? following : null;
-        String failure = importPost == null ? "Xave couldn't store the post. Check your free space."
+        String failure = importPost == null ? "Couldn't save this post. Check available storage."
             : importFailed.isEmpty() ? "" : importFailed.get(0).optString("reason");
-        status.setText("Downloading images for offline reading…");
+        status.setText("Saving images…");
         tip.setText("");
         int token = generation;
         boolean light = !dark;
@@ -1389,8 +1409,8 @@ public class MainActivity extends Activity {
         String alsoSaved = articles == 0 ? "" : articles + (articles == 1 ? " linked article" : " linked articles");
         if (failed.isEmpty()) {
             showLibrary();
-            Toast.makeText(this, stopped + "Saved " + saved + (saved == 1 ? " bookmark" : " bookmarks")
-                + (alsoSaved.isEmpty() ? "" : " and " + alsoSaved), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Saved " + saved + (stopped.isEmpty() ? "" : " of " + total) + (saved == 1 && stopped.isEmpty() ? " bookmark" : " bookmarks")
+                + (alsoSaved.isEmpty() ? "" : "\nand " + alsoSaved), Toast.LENGTH_LONG).show();
             return;
         }
         layout("imported"); document = null; currentFile = null;
@@ -1409,15 +1429,15 @@ public class MainActivity extends Activity {
             TextView note = label(notes, 15); note.setTextColor(muted()); note.setPadding(0, dp(12), 0, 0);
             entries.addView(note);
         }
-        section(entries, "Didn't save · " + failed.size());
-        TextView hint = label("Tap one to open it, where you can see what's wrong and capture it yourself.", 15);
+        section(entries, "Not saved · " + failed.size());
+        TextView hint = label("Tap an item to open it and capture it yourself.", 15);
         hint.setTextColor(muted()); hint.setPadding(0, 0, 0, dp(4));
         entries.addView(hint);
         for (JSONObject bookmark : failed) {
             LinearLayout row = new LinearLayout(this); row.setOrientation(LinearLayout.VERTICAL);
             row.setPadding(0, dp(12), 0, dp(12));
             TextView item = label(headline(bookmark), 18);
-            item.setPadding(0, 0, 0, 0); item.setMaxLines(2); item.setEllipsize(TextUtils.TruncateAt.END);
+            item.setPadding(0, 0, 0, 0); clamp(item);
             TextView author = label((bookmark.optBoolean("linked") ? "Linked from @" : "@") + bookmark.optString("author"), 14);
             author.setPadding(0, dp(3), 0, 0); author.setTextColor(muted());
             TextView reason = label(bookmark.optString("reason"), 15);
@@ -1452,7 +1472,7 @@ public class MainActivity extends Activity {
         ((android.view.ViewGroup)browser.getParent()).removeView(browser);
         browser.destroy(); browser = null;
         showLibrary();
-        error("The page stopped unexpectedly, often because the device ran low on memory. Open it again from the library or the link.");
+        error("The page stopped unexpectedly, likely from low memory. Open it again.");
         return true;
     }
 
@@ -1592,9 +1612,9 @@ public class MainActivity extends Activity {
                 AlertDialog.Builder ask = new AlertDialog.Builder(MainActivity.this).setNegativeButton("Cancel", null);
                 if (x) ask.setMessage("Open this link online?\n" + link).setPositiveButton("Open", (d,w) -> openOnline(link, true));
                 else if (ReaderDocument.capturable(link)) ask.setMessage("Save this page in Xave, or open it in your browser?\n" + link)
-                    .setNeutralButton("Browser", (d,w) -> openInBrowser(link)).setPositiveButton("Save", (d,w) -> openLink(link));
+                    .setNeutralButton("Open in browser", (d,w) -> openInBrowser(link)).setPositiveButton("Save", (d,w) -> openLink(link));
                 else ask.setMessage("Open this link in your browser?\n" + link).setPositiveButton("Open", (d,w) -> openInBrowser(link));
-                ask.show();
+                show(ask);
                 return true;
             }
             @Override public void onPageFinished(WebView view, String url) {
@@ -1620,7 +1640,7 @@ public class MainActivity extends Activity {
         divider(screen);
         LinearLayout footer = bar(); footer.setPadding(0, dp(8), 0, dp(8));
         finding = null;
-        findPrev = pill("Prev", false, () -> browser.findNext(false));
+        findPrev = pill("Previous", false, () -> browser.findNext(false));
         findPrev.setContentDescription("Previous match");
         findPrev.setVisibility(View.GONE);
         footer.addView(findPrev);
@@ -1695,7 +1715,7 @@ public class MainActivity extends Activity {
 
     private void openInBrowser(String link) {
         try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(link))); }
-        catch (android.content.ActivityNotFoundException e) { error("No browser is installed to open this link."); }
+        catch (android.content.ActivityNotFoundException e) { error("No browser is installed."); }
     }
 
     private void updateReadingProgress() {
@@ -1738,7 +1758,7 @@ public class MainActivity extends Activity {
     private void retryImages() {
         File file = currentFile;
         if (!retrying.add(file.getName())) {
-            Toast.makeText(this, "Still downloading the missing images", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Still downloading images", Toast.LENGTH_SHORT).show();
             return;
         }
         Map<String, String> cookies = imageCookies(document.optJSONArray("blocks"), document.optString("source"));
@@ -1747,7 +1767,7 @@ public class MainActivity extends Activity {
         File images = DocumentFiles.images(file);
         // Downloads wait here and move in only if the save is unchanged, so a backup restored meanwhile keeps its images.
         File staging = staging();
-        Toast.makeText(this, "Downloading missing images…", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "Downloading images…", Toast.LENGTH_SHORT).show();
         // On captures, not io, because io stops when this screen closes and the download must still finish.
         captures.execute(() -> {
             try {
@@ -1776,16 +1796,16 @@ public class MainActivity extends Activity {
                     file.setLastModified(saved);
                 }
                 String message = missing == 0 ? "No images left to download"
-                    : downloaded == 0 ? "Could not download the missing images. Check your connection and retry."
-                    : downloaded < missing ? "Downloaded " + downloaded + " of " + missing + " missing images"
-                    : downloaded == 1 ? "Downloaded the missing image" : "Downloaded " + downloaded + " missing images";
+                    : downloaded == 0 ? "Couldn't download images.\nCheck your connection."
+                    : downloaded < missing ? "Downloaded " + downloaded + " of " + missing + " images"
+                    : downloaded == 1 ? "Downloaded 1 image" : "Downloaded " + downloaded + " images";
                 runOnUiThread(() -> {
                     Toast.makeText(app, message, Toast.LENGTH_LONG).show();
                     MainActivity now = onScreen.get();
                     if (now != null && !now.isDestroyed()) now.showRetried(file, doc);
                 });
             } catch (Exception e) {
-                runOnUiThread(() -> Toast.makeText(app, "Could not save the images. Check available storage and retry.", Toast.LENGTH_LONG).show());
+                runOnUiThread(() -> Toast.makeText(app, "Couldn't save images.\nCheck available storage.", Toast.LENGTH_LONG).show());
             } finally {
                 clear(staging);
                 retrying.remove(file.getName());
@@ -1825,10 +1845,10 @@ public class MainActivity extends Activity {
         folder.delete();
     }
 
-    /** Prev and Next appear to step through the matches until you tap the count, which hides them. */
+    /** Previous and Next appear to step through the matches until you tap the count, which hides them. */
     private void find() {
         EditText query = new EditText(this);
-        query.setSingleLine(true); query.setHint("Words to find");
+        query.setSingleLine(true); query.setHint("Text to find");
         if (finding != null) query.setText(finding);
         new AlertDialog.Builder(this).setTitle("Find").setView(query).setNegativeButton("Cancel", null)
             .setPositiveButton("Find", (d,w) -> {
@@ -1861,7 +1881,7 @@ public class MainActivity extends Activity {
         String[] values = {"system", "light", "dark"};
         int checked = Arrays.asList(values).indexOf(getPreferences(0).getString("theme", "system"));
         new AlertDialog.Builder(this).setTitle("Theme")
-            .setSingleChoiceItems(new String[]{"Follow system", "Light (best for e-ink)", "Dark"}, checked, (dialog,which) -> {
+            .setSingleChoiceItems(new String[]{"System default", "Light (best for e-ink)", "Dark"}, checked, (dialog,which) -> {
                 dialog.dismiss();
                 if (which == checked) return;
                 getPreferences(0).edit().putString("theme", values[which]).apply();
@@ -1875,14 +1895,15 @@ public class MainActivity extends Activity {
             .setSingleChoiceItems(new String[]{"Save when the page loads", "Review the page, then tap Capture"}, review ? 1 : 0, (dialog,which) -> {
                 dialog.dismiss();
                 getPreferences(0).edit().putBoolean("review", which == 1).apply();
+                fillLibrary();
             }).show();
     }
 
     private void deleteCurrent() {
         File target = currentFile;
         if (target == null || busy) return;
-        new AlertDialog.Builder(this).setMessage("Delete this from your library? This cannot be undone.")
-            .setNegativeButton("Keep", null)
+        new AlertDialog.Builder(this).setTitle("Delete this item?").setMessage("This can't be undone.")
+            .setNegativeButton("Cancel", null)
             .setPositiveButton("Delete", (dialog,which) -> {
                 busy = true; int token = generation;
                 io.execute(() -> {
@@ -1893,7 +1914,7 @@ public class MainActivity extends Activity {
                             // Cleared after leaving the reader, which records the position on exit.
                             getPreferences(0).edit().remove("position:" + target.getName()).apply();
                         } });
-                    } catch (Exception e) { runOnUiThread(() -> { if (token == generation) { busy = false; error("Could not delete this article."); } }); }
+                    } catch (Exception e) { runOnUiThread(() -> { if (token == generation) { busy = false; error("Couldn't delete this item."); } }); }
                 });
             }).show();
     }
@@ -1913,7 +1934,7 @@ public class MainActivity extends Activity {
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip")
             .putExtra(Intent.EXTRA_TITLE, "xave-library-" + new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(new Date()) + ".zip");
         try { startActivityForResult(intent, 2); }
-        catch (android.content.ActivityNotFoundException e) { error("This device has no file picker for saving a backup."); }
+        catch (android.content.ActivityNotFoundException e) { error("This device has no file picker."); }
     }
 
     private void restore() {
@@ -1921,39 +1942,38 @@ public class MainActivity extends Activity {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
             .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/zip", "application/x-zip-compressed", "application/octet-stream"});
         try { startActivityForResult(intent, 3); }
-        catch (android.content.ActivityNotFoundException e) { error("This device has no file picker for opening a backup."); }
+        catch (android.content.ActivityNotFoundException e) { error("This device has no file picker."); }
     }
 
     private void signOut() {
-        new AlertDialog.Builder(this).setMessage("Sign out of all sites? Xave forgets every sign-in in its browser on this device, including X and Substack. Your library stays.")
+        show(new AlertDialog.Builder(this).setTitle("Sign out of all sites?").setMessage("Xave signs you out of every site, including X and Substack. Your library stays.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Sign out", (d,w) -> {
                 CookieManager.getInstance().removeAllCookies(null);
                 CookieManager.getInstance().flush();
                 android.webkit.WebStorage.getInstance().deleteAllData();
                 Toast.makeText(this, "Signed out of all sites", Toast.LENGTH_SHORT).show();
-            }).show();
+            }));
     }
 
     private void about() {
         String version;
         try { version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { version = ""; }
-        new AlertDialog.Builder(this).setTitle("Xave " + version)
-            .setMessage("Saves X posts, threads, and Articles, plus Substack and blog posts, to read offline.\n\nIf a capture comes out wrong, report it with the post's link.")
+        show(new AlertDialog.Builder(this).setTitle("Xave " + version)
+            .setMessage("Save X posts, threads, and Articles, plus Substack and blog posts, to read offline.\n\nIf a capture looks wrong, report it and include the post's link.")
             .setPositiveButton("Close", null)
             .setNeutralButton("How to use", (d,w) -> openInBrowser("https://github.com/dkholode/xave#use"))
-            .setNegativeButton("Report a problem", (d,w) -> openInBrowser("https://github.com/dkholode/xave/issues/new?template=capture-problem.yml"))
-            .show();
+            .setNegativeButton("Report a problem", (d,w) -> openInBrowser("https://github.com/dkholode/xave/issues/new?template=capture-problem.yml")));
     }
 
     private void exportDocument() {
-        new AlertDialog.Builder(this).setTitle("Export saved reading")
-            .setItems(new String[]{"Self-contained HTML file", "Print / Save as PDF"}, (dialog,which) -> {
+        new AlertDialog.Builder(this).setTitle("Export")
+            .setItems(new String[]{"HTML file", "Print or save as PDF"}, (dialog,which) -> {
                 if (which == 1) {
                     if (browser.getProgress() < 100) { error("The article is still loading. Try again in a moment."); return; }
                     try {
                         ((PrintManager)getSystemService(PRINT_SERVICE)).print("Xave", browser.createPrintDocumentAdapter("Xave"), null);
-                    } catch (Exception e) { error("Printing is unavailable on this device. Export an HTML file instead."); }
+                    } catch (Exception e) { error("This device can't print. Export an HTML file instead."); }
                 } else {
                     pendingExportFile = currentFile.getName();
                     Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
@@ -1964,7 +1984,7 @@ public class MainActivity extends Activity {
                     try { startActivityForResult(intent, 1); }
                     catch (android.content.ActivityNotFoundException e) {
                         pendingExportFile = null;
-                        error("This device has no file picker for HTML export.");
+                        error("This device has no file picker.");
                     }
                 }
             }).show();
@@ -1993,7 +2013,7 @@ public class MainActivity extends Activity {
                         out.write(html.getBytes(StandardCharsets.UTF_8));
                     }
                     runOnUiThread(() -> Toast.makeText(this, "Exported", Toast.LENGTH_SHORT).show());
-                } catch (Exception e) { runOnUiThread(() -> error("Could not export the file.")); }
+                } catch (Exception e) { runOnUiThread(() -> error("Couldn't export the file.")); }
             });
         } else if ((request == 2 || request == 3) && result == RESULT_OK && data != null && data.getData() != null) {
             Uri target = data.getData();
@@ -2019,8 +2039,8 @@ public class MainActivity extends Activity {
                         if (request == 3 && now != null && "library".equals(now.mode) && !now.isDestroyed()) now.fillLibrary();
                     });
                 } catch (Exception e) {
-                    runOnUiThread(() -> error(request == 2 ? "Could not save the backup. Check available storage and retry."
-                        : "Could not read this backup. Choose a file made with Back up library."));
+                    runOnUiThread(() -> error(request == 2 ? "Couldn't save the backup. Check available storage."
+                        : "Couldn't read this backup. Choose an Xave backup file."));
                 }
             });
         }
@@ -2075,6 +2095,13 @@ public class MainActivity extends Activity {
     private void error(String message) {
         // Background work can finish after this screen is gone, and a dialog then would crash.
         if (isFinishing() || isDestroyed()) return;
-        new AlertDialog.Builder(this).setMessage(message).setPositiveButton("OK", null).show();
+        show(new AlertDialog.Builder(this).setMessage(message).setPositiveButton("OK", null));
+    }
+
+    /** Shows the dialog with its message lines evened out like label()'s, since some devices center them. */
+    @android.annotation.SuppressLint("WrongConstant")
+    private static void show(AlertDialog.Builder dialog) {
+        TextView message = dialog.show().findViewById(android.R.id.message);
+        if (message != null) message.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_BALANCED);
     }
 }
