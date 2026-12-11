@@ -200,7 +200,7 @@ test('A paid post without an article element waits when its paywall opens as a d
   f.close();
 });
 test('A page that answered with an error saves nothing, and only a site check waits for the page it loads next', () => {
-  const answered = (f, status) => { f.doc.defaultView.performance.getEntriesByType = () => [{responseStatus: status}]; };
+  const answered = (f, status, url = f.location.href) => { f.doc.defaultView.performance.getEntriesByType = () => [{responseStatus: status, name: url}]; };
   const missing = fixture(`${feed}<article><h1>Page not found</h1><p>${paragraph}</p></article>`);
   answered(missing, 404);
   assert(/404/.test(missing.capture().error || ''), 'Saved an error page: ' + JSON.stringify(missing.capture()).slice(0, 80));
@@ -211,6 +211,15 @@ test('A page that answered with an error saves nothing, and only a site check wa
   answered(check, 404);
   assert(check.summary().refused === true, 'Waited on a missing page');
   check.close();
+  const shaped = fixture(`${feed}<article><h1>Checking your browser</h1><p>${paragraph}</p></article>`);
+  answered(shaped, 503);
+  const waiting = shaped.summary();
+  assert(waiting.article === false && waiting.paywall === false, 'Took a site check shaped like a post for a loaded post');
+  shaped.close();
+  const routed = fixture(`${feed}<article><h1>A post</h1><p>${paragraph}</p></article>`, 'https://example.org/blog/a-post');
+  answered(routed, 404, 'https://example.org/blog/missing');
+  assert(!routed.capture().error, 'Kept the error of the page it routed away from');
+  routed.close();
 });
 test('A footer that is itself a members prompt is not a paywall on a free post without an article element', () => {
   const f = fixture(`${feed}<meta property="og:type" content="article"><h1>Free post</h1><div class="prose"><p>${paragraph}</p></div>`

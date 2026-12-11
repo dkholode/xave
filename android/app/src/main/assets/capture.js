@@ -22,9 +22,14 @@
   const hasFeed = () => !!document.querySelector('link[rel~="alternate"][href][type^="application/rss+xml"], link[rel~="alternate"][href][type^="application/atom+xml"]');
   const severalPosts = () => document.querySelectorAll(substackBody).length > 1
     || !document.querySelector(substackBody) && document.querySelectorAll('article').length > 1;
-  // A page off X that answered with an error status holds no post. A site's check of the browser answers 403, 429, or
-  // 503, then loads the page in its place, so that page may still lead to one.
-  const httpStatus = () => isX ? 0 : window.performance?.getEntriesByType?.('navigation')[0]?.responseStatus || 0;
+  // A page off X that answered with an error status holds no post while it still shows the address that answered, since a
+  // blog can route to another post in place. A site's check of the browser answers 403, 429, or 503, then loads the page
+  // in its place, so that page may still lead to one.
+  const route = href => { const url = new URL(href); return url.origin + url.pathname + url.search + (/^#!?\//.test(url.hash) ? url.hash : ''); };
+  const httpStatus = () => {
+    const entry = isX ? null : window.performance?.getEntriesByType?.('navigation')[0];
+    return entry?.name && route(entry.name) === route(location.href) ? entry.responseStatus || 0 : 0;
+  };
   const checking = () => [403, 429, 503].includes(httpStatus());
   // A post page without an <article>, such as claude.dev's, still declares itself an article in its Open Graph type,
   // while its index pages declare a website. Its post is then the one element marked as the post body, where .prose
@@ -377,12 +382,14 @@
     const blogText = post ? readable(article()) : 0;
     // A post taller than the screen can hide the start of the next one, which X loads only once it scrolls into view.
     const below = !!last && last.isConnected && last.getBoundingClientRect().bottom > window.innerHeight;
-    return {article: !!view || blogText >= 100, status: !!status, posts: posts.size, linked: !!status && posts.has(status[2]),
+    // A site's check can look like a post, so nothing saves or stops for a paywall until the page it loads arrives.
+    const waiting = checking();
+    return {article: (!!view || blogText >= 100) && !waiting, status: !!status, posts: posts.size, linked: !!status && posts.has(status[2]),
       articleLength: view ? view.innerText.length : blogText,
       // Once a page off X has loaded, a missing feed or a list of posts won't change, so capture can say so now. A
       // page with a feed but no post yet may still render one, so it waits.
-      refused: !isX && !post && document.readyState === 'complete' && (!hasFeed() || severalPosts()) && !checking(),
-      paywall: !!post && paywalled(post), httpStatus: httpStatus(), below};
+      refused: !isX && !post && document.readyState === 'complete' && (!hasFeed() || severalPosts()) && !waiting,
+      paywall: !!post && !waiting && paywalled(post), httpStatus: httpStatus(), below};
   }
 
   function capture() {
