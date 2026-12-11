@@ -105,6 +105,9 @@ public class MainActivity extends Activity {
     // Image downloads run apart from io so they never delay opening, saving, or exporting articles.
     // Static and never shut down, so a capture finishing after its screen closed still saves.
     private static final ExecutorService captures = Executors.newSingleThreadExecutor();
+    // Reads and changes of the "Xave later" queue, in order and never behind an image download, so a link you discarded
+    // is gone before the next look at the queue.
+    private static final ExecutorService queueing = Executors.newSingleThreadExecutor();
     // Held while deleting, restoring, or rewriting an article, so a deleted save never comes back and a retry never
     // publishes into the middle of a restore.
     private static final Object deleting = new Object();
@@ -159,6 +162,8 @@ public class MainActivity extends Activity {
     private int importAt, imported, importedLinked, importWriting, importRun;
     // Post keys in the library when you chose, plus each one this import saves, so a linked article saves once.
     private Set<String> importKnown = new HashSet<>();
+    // Posts known to be in the library during a run of shared links: stored when it started, or stored by it.
+    private Set<String> importStored = new HashSet<>();
     // The page shown when the current item started loading, whose late errors aren't the item's.
     private String importLeft;
     // The load whose page has started off t.co. A linked page can share its URL with the one before it, so only this tells
@@ -1028,7 +1033,7 @@ public class MainActivity extends Activity {
         if (!"library".equals(mode) || busy) { checkShared = true; return; }
         ShareQueue queue = new ShareQueue(getFilesDir());
         int token = generation;
-        io.execute(() -> {
+        queueing.execute(() -> {
             List<String> links;
             try { links = queue.links(); } catch (Exception e) { return; }
             if (links.isEmpty()) return;
@@ -1053,6 +1058,7 @@ public class MainActivity extends Activity {
                 // You left the library while the queue was read, so it starts the next time you're back there.
                 if (token != generation || !"library".equals(mode) || busy) { checkShared = true; return; }
                 importKnown = known;
+                importStored = stored;
                 runImport(items, null, null, null);
             });
         });
@@ -1421,7 +1427,7 @@ public class MainActivity extends Activity {
                 if (importKnown.contains(key) || saving.contains(key)) {
                     // A shared link to a post already stored, such as a t.co link, leaves the queue. One whose post is still
                     // saving stays, in case that save never finishes.
-                    if (bookmark.optBoolean("shared") && !saving.contains(key)) unqueue(Collections.singletonList(bookmark.optString("url")));
+                    if (bookmark.optBoolean("shared") && importStored.contains(key)) unqueue(Collections.singletonList(bookmark.optString("url")));
                     importAt++; importNext(); return;
                 }
                 importKnown.add(key);
@@ -1430,6 +1436,7 @@ public class MainActivity extends Activity {
                 save(doc, imageCookies(doc.optJSONArray("blocks"), source), userAgent, null, generation, stored -> {
                     // A shared link leaves the queue once its text is stored, so Android closing Xave first keeps it queued.
                     if (stored != null && bookmark.optBoolean("shared")) unqueue(Collections.singletonList(bookmark.optString("url")));
+                    if (stored != null) importStored.add(key);
                     if (run != importRun) return;
                     importWriting--;
                     if (stored != null && linked) { importedLinked++; if (importArticle == null) importArticle = stored; }
@@ -1449,7 +1456,10 @@ public class MainActivity extends Activity {
             } else if (loose && !opened) {
                 skipUnloaded((linked ? "Linked page" : "Page") + " timed out. Check your connection.");
             } else if (loose && found.optInt("httpStatus") >= 400) {
-                skipBookmark((linked ? "Linked page" : "Page") + " returned error " + found.optInt("httpStatus") + ".");
+                int status = found.optInt("httpStatus");
+                String reason = (linked ? "Linked page" : "Page") + " returned error " + status + ".";
+                // A site that's busy or down for now, which a shared link tries again next time.
+                if (status == 408 || status == 429 || status >= 500) skipUnloaded(reason); else skipBookmark(reason);
             } else if (linked) {
                 // Most links lead to pages that aren't Substack or blog posts, so passing one over isn't worth a note.
                 importAt++;
@@ -1555,8 +1565,8 @@ public class MainActivity extends Activity {
 
     private void unqueue(List<String> links) {
         ShareQueue queue = new ShareQueue(getFilesDir());
-        // On the captures thread, which outlives this screen, since a save's callback can arrive after it closed.
-        captures.execute(() -> { try { queue.remove(links); } catch (Exception ignored) { } });
+        // Static, so it outlives this screen, since a save's callback can arrive after it closed.
+        queueing.execute(() -> { try { queue.remove(links); } catch (Exception ignored) { } });
     }
 
     /** Ends the import, when it's done or you stop it. Anything that didn't save is listed with the reason. */
