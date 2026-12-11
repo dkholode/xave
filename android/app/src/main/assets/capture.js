@@ -104,7 +104,8 @@
     } catch (_) { return null; }
   };
   // Runs keep link destinations for the app to render. Like innerText they skip hidden text, and X shows post text pre-wrapped, so line breaks stay.
-  function textRuns(el, from = source) {
+  // skip names parts a page keeps for itself, such as buttons, which a table's cells leave out.
+  function textRuns(el, from = source, skip = null) {
     const runs = [];
     const add = (text, url) => {
       if (!text) return;
@@ -114,7 +115,7 @@
     };
     const walk = node => {
       if (node.nodeType === Node.TEXT_NODE) { add(node.textContent.replace(/\u00a0/g, ' ')); return; }
-      if (node.nodeType !== Node.ELEMENT_NODE || !visible(node)) return;
+      if (node.nodeType !== Node.ELEMENT_NODE || !visible(node) || skip && node.matches(skip)) return;
       if (node.tagName === 'IMG') { if (emoji(node)) add(node.alt); return; }
       if (node.tagName === 'BR') { add('\n'); return; }
       // innerText breaks the line around each block box, and `text` comes from innerText, so runs match it.
@@ -297,20 +298,22 @@
       if (last && ['bold','italic','code','url'].every(key => last[key] === marks[key])) last.text += text;
       else pending.push({...marks, text});
     }
-    // A table of data keeps its rows and columns. One that lays out the page, around images, headings, lists, code, or
-    // another table, is read as the blocks inside it.
-    const dataTable = node => !node.querySelector('table, img, h1, h2, h3, h4, h5, h6, ul, ol, pre, blockquote')
-      && [...node.rows].some(row => row.cells.length > 1);
+    // A table of data keeps its rows and columns. One that lays out the page, around images, media, headings, lists,
+    // code, or another table, is read as the blocks inside it. Only the parts the page shows count.
+    const showsPart = el => visible(el) && !el.closest(excluded);
+    const dataTable = node => ![...node.querySelectorAll('table, img, video, audio, iframe, h1, h2, h3, h4, h5, h6, ul, ol, pre, blockquote')].some(showsPart)
+      && [...node.rows].some(row => showsPart(row) && [...row.cells].filter(showsPart).length > 1);
     function table(node) {
-      const rows = [...node.rows].filter(visible).map(row => [...row.cells].filter(visible).map(cell => {
-        const runs = textRuns(cell, base);
+      const rows = [...node.rows].filter(showsPart).map(row => [...row.cells].filter(showsPart).map(cell => {
+        const runs = textRuns(cell, base, excluded);
         const kept = {text: clean(runs.map(run => run.text).join(''))};
         if (runs.some(run => run.url)) kept.runs = runs;
         if (cell.tagName === 'TH') kept.header = true;
-        if (cell.colSpan > 1) kept.span = Math.min(cell.colSpan, 50);
+        if (cell.colSpan > 1) kept.colspan = Math.min(cell.colSpan, 50);
+        if (cell.rowSpan > 1) kept.rowspan = Math.min(cell.rowSpan, 50);
         return kept;
       })).filter(row => row.length);
-      const caption = clean(node.caption?.innerText);
+      const caption = node.caption && showsPart(node.caption) ? clean(textRuns(node.caption, base, excluded).map(run => run.text).join('')) : '';
       // The cells as text, a row to a line, so search and the loaded-text count read the table too.
       const text = [caption, ...rows.map(row => row.map(cell => cell.text).join('\t'))].filter(Boolean).join('\n');
       return {kind: 'table', rows, ...(caption ? {caption} : {}), text};

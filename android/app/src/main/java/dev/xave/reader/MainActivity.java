@@ -2521,7 +2521,11 @@ public class MainActivity extends Activity {
                 try {
                     int added = exportBook(names, target);
                     runOnUiThread(() -> Toast.makeText(this, "Exported " + added + (added == 1 ? " item" : " items"), Toast.LENGTH_SHORT).show());
-                } catch (Exception e) { runOnUiThread(() -> error("Couldn't export the book. Check available storage.")); }
+                } catch (Exception e) {
+                    // The picker already made the file, and half a book is a broken one.
+                    try { android.provider.DocumentsContract.deleteDocument(getContentResolver(), target); } catch (Exception ignored) { }
+                    runOnUiThread(() -> error("Couldn't export the book. Check available storage."));
+                }
             });
         } else if ((request == 2 || request == 3) && result == RESULT_OK && data != null && data.getData() != null) {
             Uri target = data.getData();

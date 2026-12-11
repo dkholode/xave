@@ -766,11 +766,31 @@ test('A blog post keeps a table as rows of cells, with its header cells, spans, 
   assert(JSON.stringify(table.rows[0]) === '[{"text":"Model","header":true},{"text":"Score","header":true}]', 'Wrong header row: ' + JSON.stringify(table.rows[0]));
   assert(table.rows[1][0].text === 'Small' && !table.rows[1][0].header, 'Wrong body cell');
   assertRuns(table.rows[1][1].runs, [{text: '71%', url: 'https://example.org/archive/small'}]);
-  assert(table.rows[2][0].span === 2 && table.rows[2].length === 1, 'Lost the column span');
+  assert(table.rows[2][0].colspan === 2 && table.rows[2].length === 1, 'Lost the column span');
   assert(table.text === 'Results\nModel\tScore\nSmall\t71%\nNo large run', 'Wrong table text: ' + JSON.stringify(table.text));
   assert(!doc.blocks.some(b => b.kind === 'text' && /Small|Model/.test(b.text)), 'Also saved the cells as paragraphs');
   assert(doc.blocks[doc.blocks.length - 1].text === 'After the table.', 'Lost the text after the table');
   f.close();
+});
+test('A table keeps row spans and leaves out hidden captions, rows, cells, and buttons', () => {
+  const f = fixture(`${feed}<article><h1>Groups</h1><p>${paragraph}</p><table><caption style="display:none">Hidden caption</caption><tr><th>Group</th><th>Name</th><th>Score <button>Sort</button></th></tr><tr><td rowspan="2">A</td><td>Ann</td><td>9</td></tr><tr><td>Bob</td><td>7<span aria-hidden="true"> hidden note</span></td></tr><tr aria-hidden="true"><td>Ghost</td><td>Row</td><td>0</td></tr><tr><td>B</td><td>Cy</td><td hidden>Hidden cell</td><td>5</td></tr></table><img hidden src="https://example.org/pixel.png"></article>`);
+  const doc = f.capture();
+  const table = doc.blocks.find(b => b.kind === 'table');
+  assert(table, 'Lost the table: ' + JSON.stringify(doc.blocks));
+  assert(table.rows[1][0].text === 'A' && table.rows[1][0].rowspan === 2, 'Lost the row span: ' + JSON.stringify(table.rows[1]));
+  assert(table.text === 'Group\tName\tScore\nA\tAnn\t9\nBob\t7\nB\tCy\t5', 'Kept hidden parts: ' + JSON.stringify(table.text));
+  assert(!('caption' in table), 'Kept the hidden caption');
+  f.close();
+});
+test('A table with a video lays out the page, and a hidden image inside a data table does not', () => {
+  const layout = fixture(`${feed}<article><h1>Clips</h1><p>${paragraph}</p><table><tr><td><video poster="https://example.org/poster.jpg" src="https://example.org/clip.mp4"></video></td><td>Watch this first.</td></tr></table></article>`);
+  const blocks = layout.capture().blocks;
+  assert(!blocks.some(b => b.kind === 'table'), 'Saved a layout table around a video as data');
+  assert(blocks.some(b => b.kind === 'image' && b.url === 'https://example.org/poster.jpg'), 'Lost the video poster: ' + JSON.stringify(blocks));
+  layout.close();
+  const data = fixture(`${feed}<article><h1>Scores</h1><p>${paragraph}</p><table><tr><th>Name</th><th>Score</th></tr><tr><td>Ann<img hidden src="https://example.org/pixel.png"></td><td>9</td></tr></table></article>`);
+  assert(data.capture().blocks.some(b => b.kind === 'table'), 'A hidden image turned a data table into paragraphs');
+  data.close();
 });
 test('A table that lays out a page, around images or headings, is read as the blocks inside it', () => {
   const f = fixture(`${feed}<article><h1>Old layout</h1><table><tr><td><h2>Section</h2><p>${paragraph}</p></td><td><img src="https://example.org/side.png" width="300" height="200" alt="Side"></td></tr></table></article>`);

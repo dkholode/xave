@@ -62,11 +62,12 @@ final class Epub {
         }
         write("OEBPS/item-" + number + ".xhtml", xhtml);
         manifest.append("<item id='item-").append(number).append("' href='item-").append(number).append(".xhtml' media-type='application/xhtml+xml'/>");
-        titles.add(title);
+        titles.add(ReaderDocument.xmlText(title));
     }
 
     /** Writes the book's list of contents and closes its zip, leaving the stream for the caller to close. */
     void finish(String title) throws IOException {
+        title = ReaderDocument.xmlText(title);
         StringBuilder spine = new StringBuilder(), contents = new StringBuilder();
         for (int i = 1; i <= titles.size(); i++) {
             spine.append("<itemref idref='item-").append(i).append("'/>");

@@ -166,14 +166,16 @@ public final class ReaderDocumentTest {
     @Test public void aTableKeepsItsCaptionHeaderCellsSpansAndLinks() throws Exception {
         JSONArray rows = new JSONArray()
             .put(new JSONArray().put(new JSONObject().put("text", "Model").put("header", true)).put(new JSONObject().put("text", "Score").put("header", true)))
-            .put(new JSONArray().put(new JSONObject().put("text", "Small"))
+            .put(new JSONArray().put(new JSONObject().put("text", "Small").put("rowspan", 2))
                 .put(new JSONObject().put("text", "71%").put("runs", new JSONArray().put(new JSONObject().put("text", "71%").put("url", "https://example.org/small")))))
-            .put(new JSONArray().put(new JSONObject().put("text", "No <large> run").put("span", 2)));
+            .put(new JSONArray().put(new JSONObject().put("text", "69%")))
+            .put(new JSONArray().put(new JSONObject().put("text", "No <large> run").put("colspan", 2)));
         JSONObject doc = new JSONObject().put("title", "Benchmarks").put("blocks", new JSONArray()
             .put(new JSONObject().put("kind", "table").put("caption", "Results").put("rows", rows).put("text", "Results\nModel\tScore")));
         String shown = ReaderDocument.html(doc, false, name -> null);
         assertTrue(shown, shown.contains("<div class='table'><table><caption>Results</caption><tr><th>Model</th><th>Score</th></tr>"
-            + "<tr><td>Small</td><td><a href=\"https://example.org/small\">71%</a></td></tr><tr><td colspan=\"2\">No &lt;large&gt; run</td></tr></table></div>"));
+            + "<tr><td rowspan=\"2\">Small</td><td><a href=\"https://example.org/small\">71%</a></td></tr><tr><td>69%</td></tr>"
+            + "<tr><td colspan=\"2\">No &lt;large&gt; run</td></tr></table></div>"));
     }
 
     @Test public void anEpubChapterIsWellFormedXhtmlWithItsImagesButNotItsClips() throws Exception {

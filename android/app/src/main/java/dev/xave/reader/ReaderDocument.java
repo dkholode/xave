@@ -611,8 +611,12 @@ final class ReaderDocument {
             html.append("<div class='print-info'>Saved ").append(escape(savedAt)).append(xml ? "<br/>" : "<br>").append(escape(source)).append("</div>");
         }
         html.append("</body></html>");
-        // XML can't hold most control characters, which a page's text can carry.
-        return xml ? html.toString().replaceAll("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\uFFFE\\uFFFF]", "") : html.toString();
+        return xml ? xmlText(html.toString()) : html.toString();
+    }
+
+    /** text without the control characters XML can't hold, which a page's text can carry. */
+    static String xmlText(String text) {
+        return text.replaceAll("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\uFFFE\\uFFFF]", "");
     }
 
     /** Consecutive list items share open lists, so screen readers announce them as lists; other blocks close every open list. */
@@ -668,8 +672,8 @@ final class ReaderDocument {
                         JSONObject cell = cells.optJSONObject(c);
                         if (cell == null) continue;
                         String tag = cell.optBoolean("header") ? "th" : "td";
-                        int span = Math.max(1, Math.min(50, cell.optInt("span", 1)));
-                        html.append('<').append(tag).append(span > 1 ? " colspan=\"" + span + "\"" : "").append('>')
+                        int across = Math.max(1, Math.min(50, cell.optInt("colspan", 1))), down = Math.max(1, Math.min(50, cell.optInt("rowspan", 1)));
+                        html.append('<').append(tag).append(across > 1 ? " colspan=\"" + across + "\"" : "").append(down > 1 ? " rowspan=\"" + down + "\"" : "").append('>')
                             .append(inline(cell)).append("</").append(tag).append('>');
                     }
                     html.append("</tr>");

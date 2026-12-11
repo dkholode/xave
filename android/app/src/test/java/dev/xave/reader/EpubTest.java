@@ -54,6 +54,18 @@ public final class EpubTest {
             + "</title></head><body>" + body + "</body></html>";
     }
 
+    @Test public void titlesWithControlCharactersStillMakeWellFormedContentsAndMetadata() throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        Epub book = new Epub(out);
+        book.add("First\u0001 post", chapter("First", "<p>One</p>"), Collections.emptyMap());
+        book.finish("Book\u0002");
+        ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(out.toByteArray()));
+        Map<String, byte[]> entries = new HashMap<>();
+        for (ZipEntry entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) entries.put(entry.getName(), bytes(zip));
+        assertEquals("Book", elements(xml(entries.get("OEBPS/content.opf")), "title").get(0).getTextContent());
+        assertEquals("First post", elements(xml(entries.get("OEBPS/nav.xhtml")), "a").get(0).getTextContent());
+    }
+
     @Test public void aBookHoldsEachChapterInOrderWithItsImagesAndATableOfContents() throws Exception {
         File image = folder.newFile("0.jpg");
         Files.write(image.toPath(), new byte[]{1, 2, 3});
