@@ -46,9 +46,9 @@
   // Substack and Ghost show these in place of the rest of a paid or members-only post.
   const paywall = '.paywall, [data-testid="paywall"], .gh-post-upgrade-cta, .post-access-cta';
   const signupWidgets = paywall + ', .kg-signup-card, .wp-block-jetpack-subscriptions, #mc_embed_signup';
-  // Only a gate that shows text inside the post counts; Substack's sits beside the body, within the post's <article>, and
-  // on a page without one, a gate in the main content counts, or anywhere outside the footer and navigation of a page
-  // without a <main>.
+  // Only a gate that shows text counts. Substack's sits beside the body, within the post's <article>. On a page without
+  // one, a gate anywhere counts but one inside the page's footer, navigation, or a sidebar, where a prompt is the site's
+  // own.
   // A theme may keep a gate in place but faded out or hidden from screen readers until it applies.
   const shownGate = el => {
     for (let e = el; e; e = e.parentElement) if (e.getAttribute('aria-hidden') === 'true' || getComputedStyle(e).opacity === '0') return false;
@@ -56,8 +56,8 @@
   };
   const paywalled = post => {
     const article = post.closest('article');
-    return [...(article || post.closest('main, [role="main"]') || document).querySelectorAll(paywall)]
-      .some(gate => (article || post.contains(gate) || !gate.closest(pageChrome)) && shownGate(gate));
+    return [...(article || document).querySelectorAll(paywall)]
+      .some(gate => (article || post.contains(gate) || !gate.parentElement?.closest(pageChrome + ', aside')) && shownGate(gate));
   };
   const status = isX && location.pathname.match(/^\/(?:([^/]+)|i\/web)\/status(?:es)?\/(\d+)/);
   const posts = new Map();

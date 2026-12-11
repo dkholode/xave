@@ -192,6 +192,13 @@ test('A paid post promoted beside the main content is not a paywall on a free po
   assert(f.summary().paywall === false, 'Took a sidebar promo for a paywall');
   f.close();
 });
+test('A paid post without an article element waits when its paywall opens as a dialog outside the main content', () => {
+  const f = fixture(`${feed}<meta property="og:type" content="article"><main><h1>Members post</h1><div class="prose"><p>${paragraph}</p></div></main>`
+    + `<dialog class="paywall"><p>Subscribe to keep reading.</p></dialog>`, 'https://example.org/blog/members');
+  f.doc.querySelector('dialog').showModal();
+  assert(f.summary().paywall === true, 'Missed the paywall dialog');
+  f.close();
+});
 test('A members prompt in the footer of a page without an article element is not a paywall', () => {
   const f = fixture(`${feed}<meta property="og:type" content="article"><h1>Free post</h1><div class="prose"><p>${paragraph}</p></div>`
     + `<footer><div class="post-access-cta">Become a member for more posts.</div></footer>`, 'https://example.org/blog/free');

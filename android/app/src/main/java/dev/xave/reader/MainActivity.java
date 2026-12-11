@@ -152,6 +152,9 @@ public class MainActivity extends Activity {
     // The load whose page has started off t.co. A linked page can share its URL with the one before it, so only this tells
     // that it has opened.
     private int importStarted;
+    // The last error status the current item's pages answered with. A site's check can answer with one, then load the
+    // page, so it explains only a page that didn't save.
+    private int importHttpStatus;
     // Set while saving the links of a post you shared or pasted, rather than bookmarks: the post, its stored file, and the
     // first linked post that saved, which opens when the links are done.
     private JSONObject following;
@@ -1170,6 +1173,9 @@ public class MainActivity extends Activity {
             @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 if (view == browser && !"t.co".equalsIgnoreCase(Uri.parse(url).getHost())) importStarted = importLoads;
             }
+            @Override public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
+                if (view == browser && request.isForMainFrame()) importHttpStatus = response.getStatusCode();
+            }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError e) {
                 if (!request.isForMainFrame() || view != browser || !"import".equals(mode) || busy || importEnding || importLanding || importAt >= importing.size()) return;
                 // A load the next bookmark cut short can still report its error, so only this bookmark's own link counts.
@@ -1208,6 +1214,7 @@ public class MainActivity extends Activity {
         importLoads++;
         importStep = new AutoSave(SystemClock.uptimeMillis(), true);
         importLeft = browser.getUrl();
+        importHttpStatus = 0;
         if (following != null) {
             status.setText("Checking links · " + (importAt + 1) + " of " + importing.size());
             tip.setText("Post saved. Opening its link: " + headline(bookmark));
@@ -1306,6 +1313,8 @@ public class MainActivity extends Activity {
                 importNext();
             } else if (linked && !opened) {
                 skipBookmark("The linked page didn't open in time. Check your internet connection.");
+            } else if (linked && importHttpStatus >= 400) {
+                skipBookmark("The linked page couldn't load. The site answered with error " + importHttpStatus + ".");
             } else if (linked) {
                 // Most links lead to pages that aren't Substack or blog posts, so passing one over isn't worth a note.
                 importAt++;
