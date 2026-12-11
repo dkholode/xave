@@ -142,6 +142,114 @@ test('A blog index page listing several posts is refused', () => {
   assert(!!f.capture().error && f.summary().article === false, 'Saved a list of posts as one');
   f.close();
 });
+// A post page without <article>, shaped like claude.dev's: its title sits in a header above its marked body.
+const unwrapped = (type, bodies = 1) => fixture(`${feed}<meta property="og:type" content="${type}"><nav><a href="/">Home</a></nav>`
+  + `<div class="hero"><h1>Our PRs doubled</h1><p class="standfirst">How we review.</p></div><aside><a href="#s1">Contents</a></aside>`
+  + `<div class="prose"><h2>Earlier this year</h2><p>${paragraph}</p><p>Closing paragraph.</p></div>`.repeat(bodies) + '<footer>© Site</footer>', 'https://example.org/blog/our-prs');
+test('A post page without an article element saves its one marked body when the page declares an article', () => {
+  const f = unwrapped('article');
+  assert(f.summary().article === true, 'Did not report the post as loaded');
+  const doc = f.capture();
+  assert(doc.title === 'Our PRs doubled', 'Wrong title: ' + doc.title);
+  const text = JSON.stringify(doc.blocks);
+  assert(doc.blocks.some(b => b.kind === 'heading' && b.text === 'Earlier this year') && text.includes('Closing paragraph.'), 'Lost the post body');
+  assert(!/Home|Contents|© Site/.test(text), 'Captured page chrome');
+  f.close();
+});
+test('A page without an article element is refused unless it declares an article and marks one body', () => {
+  const website = unwrapped('website');
+  assert(!!website.capture().error && website.summary().article === false, 'Saved a page that does not declare an article');
+  website.close();
+  const twoBodies = unwrapped('article', 2);
+  assert(!!twoBodies.capture().error && twoBodies.summary().article === false, 'Saved a page with two post bodies');
+  twoBodies.close();
+});
+test('A paid post without an article element waits when its paywall sits beside its marked body', () => {
+  const f = fixture(`${feed}<meta property="og:type" content="article"><h1>Members post</h1><div class="prose"><p>${paragraph}</p></div>`
+    + `<aside class="gh-post-upgrade-cta"><p>This post is for paying subscribers only.</p><a href="#/portal/signup">Subscribe now</a></aside>`, 'https://example.org/blog/members');
+  assert(f.summary().paywall === true, 'Missed the paywall beside the post body');
+  f.close();
+});
+test('A page without an article element does not take a marked block in its footer for the post', () => {
+  const f = fixture(`${feed}<meta property="og:type" content="article"><main><h1>Post</h1><p>${paragraph}</p></main><footer><div class="prose"><p>${paragraph}</p></div></footer>`, 'https://example.org/blog/plain');
+  assert(!!f.capture().error && f.summary().article === false, 'Saved the footer as the post');
+  f.close();
+});
+test('A paid post without an article element waits when its paywall follows the section holding its body', () => {
+  const f = fixture(`${feed}<meta property="og:type" content="article"><main><section><h1>Members post</h1><div class="prose"><p>${paragraph}</p></div></section>`
+    + `<div class="gh-post-upgrade-cta"><p>This post is for paying subscribers only.</p></div></main>`, 'https://example.org/blog/members');
+  assert(f.summary().paywall === true, 'Missed the paywall after the section holding the post body');
+  f.close();
+});
+test('A post body without an article element keeps its ending after a marked section inside it', () => {
+  const f = fixture(`${feed}<meta property="og:type" content="article"><h1>Post</h1><div itemprop="articleBody"><div class="entry-content"><p>${paragraph}</p></div><p>The concluding paragraph.</p></div>`, 'https://example.org/blog/nested');
+  assert(JSON.stringify(f.capture().blocks).includes('The concluding paragraph.'), 'Dropped the end of the post body');
+  f.close();
+});
+test('A paid post promoted beside the main content is not a paywall on a free post without an article element', () => {
+  const f = fixture(`${feed}<meta property="og:type" content="article"><main><h1>Free post</h1><div class="prose"><p>${paragraph}</p></div></main>`
+    + `<aside><div class="post-access-cta">Members only: our next deep dive.</div></aside>`, 'https://example.org/blog/free');
+  assert(f.summary().paywall === false, 'Took a sidebar promo for a paywall');
+  f.close();
+});
+test('A paid post without an article element waits when its paywall opens as a dialog outside the main content', () => {
+  const f = fixture(`${feed}<meta property="og:type" content="article"><main><h1>Members post</h1><div class="prose"><p>${paragraph}</p></div></main>`
+    + `<dialog class="paywall"><p>Subscribe to keep reading.</p></dialog>`, 'https://example.org/blog/members');
+  f.doc.querySelector('dialog').showModal();
+  assert(f.summary().paywall === true, 'Missed the paywall dialog');
+  f.close();
+});
+test('A page that answered with an error saves nothing, and only a site check waits for the page it loads next', () => {
+  const answered = (f, status, url = f.location.href) => { f.doc.defaultView.performance.getEntriesByType = () => [{responseStatus: status, name: url}]; };
+  const missing = fixture(`${feed}<article><h1>Page not found</h1><p>${paragraph}</p></article>`);
+  answered(missing, 404);
+  assert(/404/.test(missing.capture().error || ''), 'Saved an error page: ' + JSON.stringify(missing.capture()).slice(0, 80));
+  missing.close();
+  const check = fixture('<p>Checking your browser before you continue.</p>');
+  answered(check, 503);
+  assert(check.summary().refused === false, 'Gave up on a site check before it loaded the page');
+  answered(check, 404);
+  assert(check.summary().refused === true, 'Waited on a missing page');
+  check.close();
+  const shaped = fixture(`${feed}<article><h1>Checking your browser</h1><p>${paragraph}</p></article>`);
+  answered(shaped, 503);
+  const waiting = shaped.summary();
+  assert(waiting.article === false && waiting.paywall === false, 'Took a site check shaped like a post for a loaded post');
+  shaped.close();
+  const routed = fixture(`${feed}<article><h1>A post</h1><p>${paragraph}</p></article>`, 'https://example.org/blog/a-post');
+  answered(routed, 404, 'https://example.org/blog/missing');
+  assert(!routed.capture().error, 'Kept the error of the page it routed away from');
+  routed.close();
+  const trimmed = fixture(`${feed}<article><h1>Service notice</h1><p>${paragraph}</p></article>`, 'https://example.org/check');
+  answered(trimmed, 404, 'https://example.org/check/?utm_source=share');
+  assert(/404/.test(trimmed.capture().error || ''), 'Lost the error once the page trimmed its address');
+  answered(trimmed, 503, 'https://example.org/check/?utm_source=share');
+  assert(trimmed.summary().article === false, 'Took a site check that trimmed its address for a loaded post');
+  trimmed.close();
+});
+test('A footer that is itself a members prompt is not a paywall on a free post without an article element', () => {
+  const f = fixture(`${feed}<meta property="og:type" content="article"><h1>Free post</h1><div class="prose"><p>${paragraph}</p></div>`
+    + `<footer class="post-access-cta">Become a member for more posts.</footer>`, 'https://example.org/blog/free');
+  assert(f.summary().paywall === false, 'Took the footer prompt for a paywall');
+  f.close();
+});
+test('A Substack post without an article element looks for its paywall only beside its body', () => {
+  const f = fixture(`${feed}<h1 class="post-title">Free post</h1><div class="available-content"><div class="body markup"><p>${paragraph}</p></div></div>`
+    + `<div class="post-access-cta">Become a paid member of another publication.</div>`, 'https://example.substack.com/p/free');
+  assert(f.summary().paywall === false, 'Took a promotion elsewhere on the page for the paywall');
+  f.close();
+});
+test('A members prompt in the footer of a page without an article element is not a paywall', () => {
+  const f = fixture(`${feed}<meta property="og:type" content="article"><h1>Free post</h1><div class="prose"><p>${paragraph}</p></div>`
+    + `<footer><div class="post-access-cta">Become a member for more posts.</div></footer>`, 'https://example.org/blog/free');
+  assert(f.summary().paywall === false, 'Took the footer prompt for a paywall');
+  f.close();
+});
+test('A Tailwind .prose block inside an article does not cut off the article after it', () => {
+  const f = fixture(`${feed}<article><h1>Post</h1><div class="prose"><p>${paragraph}</p></div><p>The rest of the post.</p></article>`);
+  assert(JSON.stringify(f.capture().blocks).includes('The rest of the post.'), 'Dropped the article after its .prose block');
+  f.close();
+});
 test('A blog post keeps what comes before its body but drops the subscribe line and related posts after it', () => {
   const f = fixture(`${feed}<article><header><h1>Body</h1><p class="lede">A short lede.</p></header><div class="post-body"><section><p>${paragraph}</p><p>Last real paragraph.</p></section></div><hr><p>If you liked this post, consider <a href="https://example.org/newsletter">subscribing</a>.</p><p>Here's a preview of a related post.</p><blockquote><p>Another post entirely.</p></blockquote></article>`);
   const text = JSON.stringify(f.capture().blocks);
@@ -401,6 +509,53 @@ test('Links inside a post keep their destinations', () => {
   assertRuns(block.runs, [{text: 'See '}, {text: 'example.com/research…', url: 'https://t.co/abc'}, {text: ' for '}, {text: '#x', url: 'https://x.com/hashtag/x'}, {text: ' details'}]); f.close();
   const plain = fixture(post('alice', root, 'Plain'), `https://x.com/alice/status/${root}`);
   assert(!('runs' in plain.capture().blocks.find(b => b.text === 'Plain')), 'Plain post gained runs'); plain.close();
+});
+// X drops a link from the end of a post's text and shows it as a card.
+const card = (url, extra = '') => `<a href="${url}"${extra}><div><img src="https://pbs.twimg.com/card_img/1.jpg"></div><div><div>example.com</div><div>Why links matter</div><div>A longer description of the page…</div></div></a>`;
+test('A post whose link shows as a card keeps the card as a link to the page', () => {
+  const anonymous = fixture(`<main><article><div dir="auto" class="whitespace-pre-wrap">First post</div><a href="https://m.x.com/alice/status/${root}?launch_app_store=true&ct=engagement_view_post">4:07 PM</a></article>`
+    + `<article><div>${card('https://t.co/card1')}</div><a href="https://m.x.com/alice/status/${reply}?launch_app_store=true&ct=engagement_view_post">4:08 PM</a></article></main>`, `https://x.com/alice/status/${reply}`);
+  const doc = anonymous.capture();
+  assert(doc.title === '@alice · 2 posts', 'Lost the post that has only a card: ' + JSON.stringify(doc));
+  const linked = doc.blocks.filter(b => b.runs?.some(r => r.url === 'https://t.co/card1'));
+  assert(linked.length === 1, 'Card not kept once: ' + JSON.stringify(doc.blocks));
+  assertRuns(linked[0].runs, [{text: 'example.com · Why links matter', url: 'https://t.co/card1'}]);
+  anonymous.close();
+  const signedIn = fixture(`<article data-testid="tweet"><div data-testid="User-Name">alice</div><a href="https://x.com/alice/status/${root}"><time datetime="2026-10-20">Today</time></a>`
+    + `<div data-testid="tweetText">Worth reading <a href="https://x.com/bob">@bob</a></div><div data-testid="card.wrapper"><a href="https://t.co/card2" aria-label="example.com Why links matter"><img src="https://pbs.twimg.com/card_img/2.jpg"></a>${card('https://t.co/card2')}</div></article>`, `https://x.com/alice/status/${root}`);
+  const blocks = signedIn.capture().blocks;
+  assert(blocks[0].text === 'Worth reading @bob', 'Card leaked into the post text: ' + blocks[0].text);
+  assertRuns(blocks[1].runs, [{text: 'example.com · Why links matter', url: 'https://t.co/card2'}]);
+  assert(blocks.filter(b => b.runs?.some(r => r.url === 'https://t.co/card2')).length === 1, 'Card saved twice');
+  signedIn.close();
+});
+test('A large link card is named by its title, not the line naming its site', () => {
+  const f = fixture(`<main><article><div dir="auto" class="whitespace-pre-wrap">We wrote it up.</div><a href="https://t.co/card4"><div><img src="https://pbs.twimg.com/card_img/4.jpg"></div><div><div dir="auto">Our PRs doubled / example Blog</div></div></a>`
+    + `<a href="https://t.co/card4"><div>From example.com</div></a><a href="https://m.x.com/alice/status/${root}?launch_app_store=true&ct=engagement_view_post">4:08 PM</a></article></main>`, `https://x.com/alice/status/${root}`);
+  const linked = f.capture().blocks.filter(b => b.runs?.some(r => r.url === 'https://t.co/card4'));
+  assert(linked.length === 1, 'Card not kept once: ' + JSON.stringify(linked));
+  assertRuns(linked[0].runs, [{text: 'Our PRs doubled / example Blog', url: 'https://t.co/card4'}]);
+  f.close();
+});
+test('A post whose card has only images keeps the card, named by an image', () => {
+  const f = fixture(`<main><article><a href="https://t.co/card5"><img src="https://pbs.twimg.com/card_img/5s.jpg"></a><a href="https://t.co/card5"><div><img alt="Chart of results" src="https://pbs.twimg.com/card_img/5.jpg"></div></a>`
+    + `<a href="https://m.x.com/alice/status/${root}?launch_app_store=true&ct=engagement_view_post">4:08 PM</a></article></main>`, `https://x.com/alice/status/${root}`);
+  const doc = f.capture();
+  assert(!doc.error, 'Refused a post with only an image card: ' + doc.error);
+  assertRuns(doc.blocks.find(b => b.runs)?.runs, [{text: 'Chart of results', url: 'https://t.co/card5'}]);
+  f.close();
+});
+test('A card with an unlabeled image and a site line is named by the site line, not the link', () => {
+  const f = fixture(`<main><article><a href="https://t.co/card6"><div><img src="https://pbs.twimg.com/card_img/6.jpg"></div></a><a href="https://t.co/card6"><div>From example.com</div></a>`
+    + `<a href="https://m.x.com/alice/status/${root}?launch_app_store=true&ct=engagement_view_post">4:08 PM</a></article></main>`, `https://x.com/alice/status/${root}`);
+  assertRuns(f.capture().blocks.find(b => b.runs)?.runs, [{text: 'From example.com', url: 'https://t.co/card6'}]);
+  f.close();
+});
+test('A bookmark with only a link card is listed by the card', () => {
+  const f = fixture(`<article data-testid="tweet"><div data-testid="User-Name">alice</div><a href="https://x.com/alice/status/${root}"><time>Today</time></a><div data-testid="card.wrapper">${card('https://t.co/card3')}</div></article>`, 'https://x.com/i/bookmarks');
+  const listed = JSON.parse(f.doc.defaultView.__xaveCollector.bookmarks());
+  assert(listed[0]?.text === 'example.com · Why links matter', 'Wrong bookmark text: ' + JSON.stringify(listed));
+  f.close();
 });
 test('Emoji images in a post keep their alt text in its text', () => {
   const emoji = '<img alt="❤️" src="https://abs-0.twimg.com/emoji/v2/svg/2764.svg">';

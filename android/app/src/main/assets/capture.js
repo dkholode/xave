@@ -22,27 +22,58 @@
   const hasFeed = () => !!document.querySelector('link[rel~="alternate"][href][type^="application/rss+xml"], link[rel~="alternate"][href][type^="application/atom+xml"]');
   const severalPosts = () => document.querySelectorAll(substackBody).length > 1
     || !document.querySelector(substackBody) && document.querySelectorAll('article').length > 1;
+  // A page off X that answered with an error status holds no post while it still shows the address that answered, since a
+  // blog can route to another post in place. A site's check of the browser answers 403, 429, or 503, then loads the page
+  // in its place, so that page may still lead to one.
+  // A site can trim tracking parameters and a trailing slash from its address as it loads, which keeps the same page.
+  const route = href => {
+    const url = new URL(href);
+    const query = url.search.slice(1).split('&').filter(p => p && !/^(utm_[^=]*|fbclid|gclid|showWelcomeOnShare)(=|$)/.test(p)).join('&');
+    return url.origin + url.pathname.replace(/\/+$/, '') + (query ? '?' + query : '') + (/^#!?\//.test(url.hash) ? url.hash : '');
+  };
+  const httpStatus = () => {
+    const entry = isX ? null : window.performance?.getEntriesByType?.('navigation')[0];
+    return entry?.name && route(entry.name) === route(location.href) ? entry.responseStatus || 0 : 0;
+  };
+  const checking = () => [403, 429, 503].includes(httpStatus());
+  // A post page without an <article>, such as claude.dev's, still declares itself an article in its Open Graph type,
+  // while its index pages declare a website. Its post is then the one element marked as the post body, where .prose
+  // also counts: it is how Tailwind's typography plugin styles post text.
+  const declaresArticle = () => document.querySelector('meta[property="og:type"]')?.content.trim().toLowerCase() === 'article';
   function blogPost() {
     if (isX || !hasFeed()) return null;
     const articles = document.querySelectorAll('article');
     const bodies = document.querySelectorAll(substackBody);
     if (bodies.length) return bodies.length === 1 ? bodies[0] : null;
-    return articles.length === 1 ? articles[0] : null;
+    if (articles.length || !declaresArticle()) return articles.length === 1 ? articles[0] : null;
+    const marked = outermost([...document.querySelectorAll(blogBody + ', .prose')].filter(el => visible(el) && el.innerText.trim() && !el.closest(pageChrome)));
+    return marked.length === 1 ? marked[0] : null;
   }
-  // Blogs mark their post body with these classes. What follows the body in the post, such as a subscribe line,
-  // related posts, or comments, is the site's, not the post's, except for endnotes.
+  // Blogs mark their post body with these classes. What follows the body in the post, such as a subscribe line, related
+  // posts, or comments, is the site's, not the post's, except for endnotes.
   const blogBody = '[itemprop="articleBody"], .e-content, .entry-content, .post-content, .post-body, .article-content, .gh-content';
+  // A page's footer and navigation belong to the site, so a post body or paywall there isn't the post's.
+  const pageChrome = 'nav, footer, [role="navigation"], [role="contentinfo"]';
+  // Nested matches, such as .entry-content inside .post-content, are one body.
+  const outermost = els => els.filter(b => !els.some(outer => outer !== b && outer.contains(b)));
   const endnotes = '[role="doc-endnotes"], .footnotes, #footnotes';
   // Substack and Ghost show these in place of the rest of a paid or members-only post.
   const paywall = '.paywall, [data-testid="paywall"], .gh-post-upgrade-cta, .post-access-cta';
   const signupWidgets = paywall + ', .kg-signup-card, .wp-block-jetpack-subscriptions, #mc_embed_signup';
-  // Only a gate that shows text inside the post counts; Substack's sits beside the body, within the post's <article>.
+  // Only a gate that shows text counts. Substack's sits beside the body, within the post's <article>. On another page
+  // without one, a gate anywhere counts but one that is or sits in the page's footer or navigation, or sits in a sidebar,
+  // where a prompt is the site's own.
   // A theme may keep a gate in place but faded out or hidden from screen readers until it applies.
   const shownGate = el => {
     for (let e = el; e; e = e.parentElement) if (e.getAttribute('aria-hidden') === 'true' || getComputedStyle(e).opacity === '0') return false;
     return el.getClientRects().length > 0 && !!el.innerText.trim();
   };
-  const paywalled = post => [...(post.closest('article') || post).querySelectorAll(paywall)].some(shownGate);
+  const paywalled = post => {
+    const scope = post.closest('article') || (post.matches(substackBody) ? post : null);
+    if (scope) return [...scope.querySelectorAll(paywall)].some(shownGate);
+    return [...document.querySelectorAll(paywall)]
+      .some(gate => (post.contains(gate) || !gate.closest(pageChrome) && !gate.parentElement?.closest('aside')) && shownGate(gate));
+  };
   const status = isX && location.pathname.match(/^\/(?:([^/]+)|i\/web)\/status(?:es)?\/(\d+)/);
   const posts = new Map();
   let last = null;
@@ -131,6 +162,24 @@
     return placeholder;
   }
 
+  // X drops a link from the end of a post's text and shows it as a card, often several anchors to one t.co link: an
+  // image, its site and title, or a "From site" line. The longest text names the link, as its first two lines, so the
+  // title wins; anchors without text fall back to their label. A card with neither is named by its image's description,
+  // or else its link.
+  function cards(own, text) {
+    const found = new Map(), unnamed = new Map();
+    own('a[href]').forEach(a => {
+      const url = safeLink(a.getAttribute('href'));
+      if (!url || new URL(url).hostname !== 't.co' || text?.contains(a) || !visible(a)) return;
+      const label = clean(a.innerText).split(/\s*\n\s*/).filter(Boolean).slice(0, 2).join(' · ') || clean(a.getAttribute('aria-label'));
+      if (!found.has(url)) { found.set(url, ''); unnamed.set(url, url); }
+      if (label.length > found.get(url).length) found.set(url, label);
+      const described = clean(a.querySelector('img[alt]')?.alt);
+      if (described && unnamed.get(url) === url) unnamed.set(url, described);
+    });
+    return [...found].map(([url, label]) => { const name = label || unnamed.get(url); return {kind: 'text', text: name, runs: [{text: name, url}]}; });
+  }
+
   // Your bookmarks page lists posts by many authors. Each is kept once, in page order, as X scrolls it away.
   const listing = isX && /^\/i\/(?:bookmarks(?:\/\d+)?|history)\/?$/.test(location.pathname);
   const bookmarks = new Map();
@@ -142,7 +191,8 @@
         const article = !!own('[data-testid="article-cover-image"]').length;
         const title = article ? clean(own('[dir="auto"]').find(el => !el.closest('[data-testid="User-Name"], [data-testid="tweetText"]')
           && clean(el.innerText))?.innerText) : '';
-        const text = title || clean(own('[data-testid="tweetText"], [dir="auto"].whitespace-pre-wrap')[0]?.innerText);
+        const words = own('[data-testid="tweetText"], [dir="auto"].whitespace-pre-wrap')[0];
+        const text = title || clean(words?.innerText) || cards(own, words)[0]?.text || '';
         const kept = bookmarks.get(match[2]);
         if (!kept || text.length > kept.text.length)
           bookmarks.set(match[2], {url: 'https://x.com/' + match[1] + '/status/' + match[2], author: match[1], text, article});
@@ -179,6 +229,7 @@
       });
       const original = 'https://x.com/' + match[1] + '/status/' + match[2];
       own('video').forEach(video => { if (visible(video)) blocks.push(media(video, original)); });
+      blocks.push(...cards(own, text));
       const quote = card.querySelector('[data-testid="quoteTweet"], article');
       if (quote) blocks.push(quotePlaceholder(quote));
       if (!blocks.length) return;
@@ -201,9 +252,11 @@
     const xBody = isX ? document.querySelector('[data-testid="twitterArticleRichTextView"], [data-article-part="body"]') : null;
     const root = isX ? xArticle || xBody : blogPost();
     const substack = root.matches(substackBody);
-    // Substack's title sits above its post body, outside root.
+    // Substack's title sits above its post body, outside root, as does the title of a post without <article>: the page's
+    // only h1.
+    const h1s = document.querySelectorAll('h1');
     const heading = isX ? document.querySelector('[data-testid="twitter-article-title"], [data-article-part="title"]')
-      : substack ? document.querySelector('h1.post-title') : null;
+      : substack ? document.querySelector('h1.post-title') : root.tagName !== 'ARTICLE' && h1s.length === 1 ? h1s[0] : null;
     const title = clean(heading?.innerText || root.querySelector('h1')?.innerText || document.title);
     // A blog can switch posts in place (a hash route or pushState), so its links follow the page as it is now.
     const here = isX ? source : location.href;
@@ -212,10 +265,10 @@
     const blocks = [];
     const excluded = 'nav,footer,aside,script,style,noscript,form,button,[role="navigation"],[hidden],[aria-hidden="true"]'
       + (isX ? '' : ',' + signupWidgets) + (substack ? ',.subscription-widget-wrap,.button-wrapper' : '');
-    // Nested matches, such as .entry-content inside .post-content, are one body. A hidden or empty match is a theme's leftover.
+    // A hidden or empty match is a theme's leftover.
     const shown = el => { const hidden = el.closest(excluded); return !(hidden && root.contains(hidden)) && visible(el) && el.innerText.trim(); };
-    const marked = isX || substack ? [] : [...root.querySelectorAll(blogBody)].filter(shown);
-    const bodies = marked.filter(b => !marked.some(outer => outer !== b && outer.contains(b)));
+    // A root that is itself the marked body, on a page without <article>, holds only the post, so none of it is cut.
+    const bodies = outermost(isX || substack || root.tagName !== 'ARTICLE' ? [] : [...root.querySelectorAll(blogBody)].filter(shown));
     const body = bodies.length === 1 ? bodies[0] : null;
     let pending = [], pendingContext = {}, skippedTitle = false;
     let lastListBlock = null, lastListContext = null;
@@ -334,16 +387,19 @@
     const blogText = post ? readable(article()) : 0;
     // A post taller than the screen can hide the start of the next one, which X loads only once it scrolls into view.
     const below = !!last && last.isConnected && last.getBoundingClientRect().bottom > window.innerHeight;
-    return {article: !!view || blogText >= 100, status: !!status, posts: posts.size, linked: !!status && posts.has(status[2]),
+    // A site's check can look like a post, so nothing saves or stops for a paywall until the page it loads arrives.
+    const waiting = checking();
+    return {article: (!!view || blogText >= 100) && !waiting, status: !!status, posts: posts.size, linked: !!status && posts.has(status[2]),
       articleLength: view ? view.innerText.length : blogText,
       // Once a page off X has loaded, a missing feed or a list of posts won't change, so capture can say so now. A
       // page with a feed but no post yet may still render one, so it waits.
-      refused: !isX && !post && document.readyState === 'complete' && (!hasFeed() || severalPosts()),
-      paywall: !!post && paywalled(post), below};
+      refused: !isX && !post && document.readyState === 'complete' && (!hasFeed() || severalPosts()) && !waiting,
+      paywall: !!post && !waiting && paywalled(post), httpStatus: httpStatus(), below};
   }
 
   function capture() {
     if (pageKey(location.href) !== key) return JSON.stringify({error:'The page changed. Reload the page before capturing this link.'});
+    if (httpStatus() >= 400) return JSON.stringify({error: 'The page answered with error ' + httpStatus() + ', so it holds no post to save.'});
     if (!isX && !blogPost()) return JSON.stringify({error:'Xave saves X posts, Substack posts, and blog posts from sites with an RSS feed. Open one of those to capture it.'});
     scan();
     if (status && !document.querySelector(articleView)) {

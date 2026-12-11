@@ -12,8 +12,10 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.time.format.FormatStyle;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -137,6 +139,29 @@ final class ReaderDocument {
         Matcher thread = THREAD_TITLE.matcher(document.optString("title"));
         try { return thread.matches() ? Integer.parseInt(thread.group(2)) : 0; }
         catch (NumberFormatException tooLarge) { return 0; }
+    }
+
+    /**
+     * The web pages off X that a thread's posts link to, in order, each with the longest text that links there, so Xave
+     * can save the articles among them. X wraps them in t.co links, which lead to the page. Articles link to
+     * their sources, so they lead to none, even a blog post titled like a thread.
+     */
+    static Map<String, String> linkedPages(JSONObject document) {
+        Map<String, String> pages = new LinkedHashMap<>();
+        String key = postKey(document.optString("source"));
+        boolean thread = postCount(document) > 0 && key != null && key.startsWith("status:");
+        JSONArray blocks = thread ? document.optJSONArray("blocks") : null;
+        for (int i = 0; blocks != null && i < blocks.length(); ++i) {
+            JSONObject block = blocks.optJSONObject(i);
+            JSONArray runs = block == null ? null : block.optJSONArray("runs");
+            for (int j = 0; runs != null && j < runs.length(); ++j) {
+                JSONObject run = runs.optJSONObject(j);
+                String url = run == null ? "" : run.optString("url"), text = run == null ? "" : run.optString("text").trim();
+                if (!capturable(url) || xHost(URI.create(url).getHost())) continue;
+                if (!pages.containsKey(url) || text.length() > pages.get(url).length()) pages.put(url, text);
+            }
+        }
+        return pages;
     }
 
     /** Image blocks in a capture, whether or not their files downloaded. */
