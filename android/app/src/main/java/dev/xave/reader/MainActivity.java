@@ -327,21 +327,7 @@ public class MainActivity extends Activity {
             if (browser.getParent() != null) ((android.view.ViewGroup)browser.getParent()).removeView(browser);
             browser.destroy(); browser = null;
         }
-        if (!"library".equals(nextMode) && trashed != null) {
-            // Undo is over, so the items leave the trash now and a backup can bring them back before the next start.
-            List<File> gone = trashed;
-            trashed = null;
-            SharedPreferences positions = getPreferences(0);
-            io.execute(() -> {
-                SharedPreferences.Editor edit = positions.edit();
-                synchronized (deleting) {
-                    for (File file : gone) {
-                        try { DocumentFiles.delete(file); edit.remove("position:" + file.getName()); } catch (Exception ignored) { }
-                    }
-                }
-                edit.apply();
-            });
-        }
+        if (!"library".equals(nextMode)) endUndo();
         mode = nextMode;
         screen = new LinearLayout(this);
         screen.setOrientation(LinearLayout.VERTICAL);
@@ -463,6 +449,23 @@ public class MainActivity extends Activity {
         return files;
     }
 
+    /** Undo is over, so the items leave the trash now and a backup can bring them back before the next start. */
+    private void endUndo() {
+        if (trashed == null) return;
+        List<File> gone = trashed;
+        trashed = null;
+        SharedPreferences positions = getPreferences(0);
+        io.execute(() -> {
+            SharedPreferences.Editor edit = positions.edit();
+            synchronized (deleting) {
+                for (File file : gone) {
+                    try { DocumentFiles.delete(file); edit.remove("position:" + file.getName()); } catch (Exception ignored) { }
+                }
+            }
+            edit.apply();
+        });
+    }
+
     private void showLibrary() {
         destroySource();
         layout("library"); document = null; currentFile = null;
@@ -520,6 +523,8 @@ public class MainActivity extends Activity {
         }
         fillLibrary();
         if (checkShared) { checkShared = false; saveShared(); }
+        // Focus that came back while the reader showed didn't look at the clipboard.
+        if (hasWindowFocus() && !busy) offerCopiedLink();
     }
 
     /** Rebuilds only the list, so a save finishing in the background shows up without clearing a link you are typing. */
@@ -2304,7 +2309,10 @@ public class MainActivity extends Activity {
                         || ImageDownloads.retryable(doc, pictures::containsKey) >= ImageDownloads.retryable(document, documentPictures::containsKey)) return;
                 rememberPosition();
                 document = doc; documentPictures = pictures;
+                String again = finding;
                 if (finding != null) clearFind();
+                // Opened at a match and not yet scrolled, so it goes back to the match, and the reload's jump isn't yours.
+                if (foundOpen) { pendingFind = again; foundFrom = -1; }
                 loadDocument();
             });
         });
@@ -2343,6 +2351,8 @@ public class MainActivity extends Activity {
         browser.setFindListener((active, count, done) -> {
             if (done && finding != null) readingProgress.setText(count == 0 ? "No matches · tap to clear" : (active + 1) + " of " + count + " · tap to clear");
         });
+        // The jump to the first match isn't your scroll.
+        foundFrom = -1;
         browser.findAllAsync(words);
     }
 
@@ -2623,6 +2633,9 @@ public class MainActivity extends Activity {
         if (imageViewer != null) imageViewer.dismiss();
         if (browser != null) browser.destroy();
         destroySource();
+        // Leaving for good ends Undo; recreated for a configuration change, the batch comes back from instance state.
+        // shutdown, not shutdownNow, so the deletion queued here still runs.
+        if (isFinishing()) endUndo();
         io.shutdown();
         super.onDestroy();
     }
