@@ -109,10 +109,11 @@
   function textRuns(el, from = source, skip = null, collapse = false) {
     const runs = [];
     const add = (text, url) => {
-      const last = runs[runs.length - 1];
+      let last = runs[runs.length - 1];
       if (collapse && last) {
         if (/[ \n]$/.test(last.text)) text = text.replace(/^ /, '');
         if (text.startsWith('\n')) last.text = last.text.replace(/ $/, '');
+        if (!last.text) { runs.pop(); last = runs[runs.length - 1]; }
       }
       if (!text) return;
       if (last && last.url === url) last.text += text;
@@ -123,8 +124,9 @@
       if (node.nodeType !== Node.ELEMENT_NODE || !visible(node) || skip && node.matches(skip)) return;
       if (node.tagName === 'IMG') { if (emoji(node)) add(node.alt, linked); return; }
       if (node.tagName === 'BR') { add('\n', linked); return; }
-      // innerText breaks the line around each block box, and `text` comes from innerText, so runs match it.
-      const block = /^(block|list-item)$/.test(getComputedStyle(node).display);
+      // innerText breaks the line around each block box, and `text` comes from innerText, so runs match it. Table cells also
+      // count flex and grid boxes, as innerText does; other text keeps the narrower rule its X fixtures cover.
+      const block = (collapse ? /^(block|list-item|flex|grid|flow-root|table)$/ : /^(block|list-item)$/).test(getComputedStyle(node).display);
       const newLine = () => { if (block && runs.length && !runs[runs.length - 1].text.endsWith('\n')) add('\n', linked); };
       newLine();
       const url = node.tagName === 'A' && node.hasAttribute('href') ? safeLink(node.getAttribute('href'), from) : null;

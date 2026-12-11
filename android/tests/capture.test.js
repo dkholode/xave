@@ -821,6 +821,14 @@ test('A table shows line breaks and indents in its page source as single spaces,
   assert(table.rows[1][0].text === 'One\nTwo', 'Wrong line break in a cell: ' + JSON.stringify(table.rows[1][0]));
   f.close();
 });
+test('A table cell keeps flex and grid boxes on their own lines, without an empty run between links', () => {
+  const f = fixture(`${feed}<article><h1>Scores</h1><p>${paragraph}</p><table><tr><td><div style="display:flex">12</div><div style="display:flex">34</div></td><td><div style="display:grid">56</div><div style="display:grid">78</div></td></tr><tr><td><a href="/a">A</a> <a href="/b"><br>B</a></td><td>C</td></tr></table></article>`);
+  const table = f.capture().blocks.find(b => b.kind === 'table');
+  assert(table, 'Lost the table');
+  assert(table.rows[0][0].text === '12\n34' && table.rows[0][1].text === '56\n78', 'Joined boxes: ' + JSON.stringify(table.rows[0]));
+  assertRuns(table.rows[1][0].runs, [{text: 'A', url: 'https://example.org/a'}, {text: '\nB', url: 'https://example.org/b'}]);
+  f.close();
+});
 test('Indents in the page source of a short table do not count as post text', () => {
   const f = fixture(`${feed}<article><h1>Results</h1><table>${`<tr>${`<td><span>A</span>
                     <span>B</span></td>`.repeat(3)}</tr>`.repeat(2)}</table></article>`);
