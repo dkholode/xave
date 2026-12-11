@@ -22,16 +22,24 @@
   const hasFeed = () => !!document.querySelector('link[rel~="alternate"][href][type^="application/rss+xml"], link[rel~="alternate"][href][type^="application/atom+xml"]');
   const severalPosts = () => document.querySelectorAll(substackBody).length > 1
     || !document.querySelector(substackBody) && document.querySelectorAll('article').length > 1;
+  // A post page without an <article>, such as claude.dev's, still declares itself an article in its Open Graph type,
+  // while its index pages declare a website. Its post is then the one element marked as the post body.
+  const declaresArticle = () => document.querySelector('meta[property="og:type"]')?.content.trim().toLowerCase() === 'article';
   function blogPost() {
     if (isX || !hasFeed()) return null;
     const articles = document.querySelectorAll('article');
     const bodies = document.querySelectorAll(substackBody);
     if (bodies.length) return bodies.length === 1 ? bodies[0] : null;
-    return articles.length === 1 ? articles[0] : null;
+    if (articles.length || !declaresArticle()) return articles.length === 1 ? articles[0] : null;
+    const marked = outermost([...document.querySelectorAll(blogBody)].filter(el => visible(el) && el.innerText.trim()));
+    return marked.length === 1 ? marked[0] : null;
   }
-  // Blogs mark their post body with these classes. What follows the body in the post, such as a subscribe line,
-  // related posts, or comments, is the site's, not the post's, except for endnotes.
-  const blogBody = '[itemprop="articleBody"], .e-content, .entry-content, .post-content, .post-body, .article-content, .gh-content';
+  // Blogs mark their post body with these classes; .prose is how Tailwind's typography plugin styles post text. What
+  // follows the body in the post, such as a subscribe line, related posts, or comments, is the site's, not the post's,
+  // except for endnotes.
+  const blogBody = '[itemprop="articleBody"], .e-content, .entry-content, .post-content, .post-body, .article-content, .gh-content, .prose';
+  // Nested matches, such as .entry-content inside .post-content, are one body.
+  const outermost = els => els.filter(b => !els.some(outer => outer !== b && outer.contains(b)));
   const endnotes = '[role="doc-endnotes"], .footnotes, #footnotes';
   // Substack and Ghost show these in place of the rest of a paid or members-only post.
   const paywall = '.paywall, [data-testid="paywall"], .gh-post-upgrade-cta, .post-access-cta';
@@ -131,6 +139,20 @@
     return placeholder;
   }
 
+  // X drops a link from the end of a post's text and shows it as a card, often several anchors to one t.co link: an
+  // image, its site and title, or a "From site" line. The longest text names the link, as its first two lines, so the
+  // title wins; anchors without text fall back to their label.
+  function cards(own, text) {
+    const found = new Map();
+    own('a[href]').forEach(a => {
+      const url = safeLink(a.getAttribute('href'));
+      if (!url || new URL(url).hostname !== 't.co' || text?.contains(a) || !visible(a)) return;
+      const label = clean(a.innerText).split(/\s*\n\s*/).filter(Boolean).slice(0, 2).join(' · ') || clean(a.getAttribute('aria-label'));
+      if (label.length > (found.get(url) || '').length) found.set(url, label);
+    });
+    return [...found].map(([url, label]) => ({kind: 'text', text: label, runs: [{text: label, url}]}));
+  }
+
   // Your bookmarks page lists posts by many authors. Each is kept once, in page order, as X scrolls it away.
   const listing = isX && /^\/i\/(?:bookmarks(?:\/\d+)?|history)\/?$/.test(location.pathname);
   const bookmarks = new Map();
@@ -142,7 +164,8 @@
         const article = !!own('[data-testid="article-cover-image"]').length;
         const title = article ? clean(own('[dir="auto"]').find(el => !el.closest('[data-testid="User-Name"], [data-testid="tweetText"]')
           && clean(el.innerText))?.innerText) : '';
-        const text = title || clean(own('[data-testid="tweetText"], [dir="auto"].whitespace-pre-wrap')[0]?.innerText);
+        const words = own('[data-testid="tweetText"], [dir="auto"].whitespace-pre-wrap')[0];
+        const text = title || clean(words?.innerText) || cards(own, words)[0]?.text || '';
         const kept = bookmarks.get(match[2]);
         if (!kept || text.length > kept.text.length)
           bookmarks.set(match[2], {url: 'https://x.com/' + match[1] + '/status/' + match[2], author: match[1], text, article});
@@ -179,6 +202,7 @@
       });
       const original = 'https://x.com/' + match[1] + '/status/' + match[2];
       own('video').forEach(video => { if (visible(video)) blocks.push(media(video, original)); });
+      blocks.push(...cards(own, text));
       const quote = card.querySelector('[data-testid="quoteTweet"], article');
       if (quote) blocks.push(quotePlaceholder(quote));
       if (!blocks.length) return;
@@ -201,9 +225,11 @@
     const xBody = isX ? document.querySelector('[data-testid="twitterArticleRichTextView"], [data-article-part="body"]') : null;
     const root = isX ? xArticle || xBody : blogPost();
     const substack = root.matches(substackBody);
-    // Substack's title sits above its post body, outside root.
+    // Substack's title sits above its post body, outside root, as does the title of a post without <article>: the page's
+    // only h1.
+    const h1s = document.querySelectorAll('h1');
     const heading = isX ? document.querySelector('[data-testid="twitter-article-title"], [data-article-part="title"]')
-      : substack ? document.querySelector('h1.post-title') : null;
+      : substack ? document.querySelector('h1.post-title') : root.tagName !== 'ARTICLE' && h1s.length === 1 ? h1s[0] : null;
     const title = clean(heading?.innerText || root.querySelector('h1')?.innerText || document.title);
     // A blog can switch posts in place (a hash route or pushState), so its links follow the page as it is now.
     const here = isX ? source : location.href;
@@ -212,10 +238,9 @@
     const blocks = [];
     const excluded = 'nav,footer,aside,script,style,noscript,form,button,[role="navigation"],[hidden],[aria-hidden="true"]'
       + (isX ? '' : ',' + signupWidgets) + (substack ? ',.subscription-widget-wrap,.button-wrapper' : '');
-    // Nested matches, such as .entry-content inside .post-content, are one body. A hidden or empty match is a theme's leftover.
+    // A hidden or empty match is a theme's leftover.
     const shown = el => { const hidden = el.closest(excluded); return !(hidden && root.contains(hidden)) && visible(el) && el.innerText.trim(); };
-    const marked = isX || substack ? [] : [...root.querySelectorAll(blogBody)].filter(shown);
-    const bodies = marked.filter(b => !marked.some(outer => outer !== b && outer.contains(b)));
+    const bodies = outermost(isX || substack ? [] : [...root.querySelectorAll(blogBody)].filter(shown));
     const body = bodies.length === 1 ? bodies[0] : null;
     let pending = [], pendingContext = {}, skippedTitle = false;
     let lastListBlock = null, lastListContext = null;

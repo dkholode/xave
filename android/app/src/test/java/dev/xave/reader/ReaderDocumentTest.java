@@ -206,6 +206,37 @@ public final class ReaderDocumentTest {
         assertTrue("Dark mode removed print styles", night.contains("@media print{"));
     }
 
+    @Test public void aThreadLinksToEachPageOffXOnceInOrder() throws Exception {
+        JSONObject runs = new JSONObject().put("kind", "text").put("text", "x").put("runs", new JSONArray()
+            .put(new JSONObject().put("text", "Read "))
+            .put(new JSONObject().put("text", "example.com/a…").put("url", "https://t.co/one"))
+            .put(new JSONObject().put("text", "@bob").put("url", "https://x.com/bob"))
+            .put(new JSONObject().put("text", "this").put("url", "https://example.org/b")));
+        JSONObject card = new JSONObject().put("kind", "text").put("text", "example.com · A").put("runs", new JSONArray()
+            .put(new JSONObject().put("text", "example.com · A").put("url", "https://t.co/one")));
+        JSONObject quote = new JSONObject().put("kind", "text").put("text", "[Quoted post — see original]").put("url", "https://x.com/carol/status/9");
+        JSONObject image = new JSONObject().put("kind", "image").put("url", "https://pbs.twimg.com/media/p.jpg").put("link", "https://x.com/alice/status/1");
+        JSONObject thread = new JSONObject().put("title", "@alice · 2 posts").put("source", "https://x.com/alice/status/1").put("blocks", new JSONArray()
+            .put(runs).put(card).put(quote).put(image).put(link("Today", "https://x.com/alice/status/1"))
+            .put(new JSONObject().put("kind", "divider"))
+            .put(new JSONObject().put("kind", "text").put("text", "y").put("runs", new JSONArray()
+                .put(new JSONObject().put("text", "unsafe").put("url", "javascript:alert(1)"))
+                .put(new JSONObject().put("text", "next").put("url", "https://t.co/two")))));
+        java.util.Map<String, String> pages = new java.util.LinkedHashMap<>();
+        pages.put("https://t.co/one", "example.com · A");
+        pages.put("https://example.org/b", "this");
+        pages.put("https://t.co/two", "next");
+        assertEquals(pages, ReaderDocument.linkedPages(thread));
+        assertEquals(new java.util.ArrayList<>(pages.keySet()), new java.util.ArrayList<>(ReaderDocument.linkedPages(thread).keySet()));
+    }
+
+    @Test public void anArticleLinksToNoPages() throws Exception {
+        JSONObject runs = new JSONObject().put("kind", "text").put("text", "x").put("runs", new JSONArray()
+            .put(new JSONObject().put("text", "a source").put("url", "https://example.org/source")));
+        JSONObject blogPost = new JSONObject().put("title", "Brute force").put("source", "https://example.org/post").put("blocks", new JSONArray().put(runs));
+        assertTrue(ReaderDocument.linkedPages(blogPost).isEmpty());
+    }
+
     @Test public void onlyXHostsAreTreatedAsX() {
         assertTrue(ReaderDocument.xHost("x.com"));
         assertTrue(ReaderDocument.xHost("mobile.twitter.com"));

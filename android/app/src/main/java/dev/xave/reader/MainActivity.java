@@ -140,10 +140,20 @@ public class MainActivity extends Activity {
     private final Set<String> chosen = new HashSet<>();
     private ScrollView choices;
     private TextView choose;
-    // Oldest bookmark first, so the newest-first library ends up in X's order.
+    // Oldest bookmark first, so the newest-first library ends up in X's order. A saved post's linked pages follow it,
+    // marked "linked".
     private List<JSONObject> importing;
     // Saves outlive a stopped import, so each import's number keeps their results out of the next one's counts.
-    private int importAt, imported, importWriting, importRun;
+    private int importAt, imported, importedLinked, importWriting, importRun;
+    // Post keys in the library when you chose, plus each one this import saves, so a linked article saves once.
+    private Set<String> importKnown = new HashSet<>();
+    // The page shown when the current item started loading. A linked page counts as open once the browser leaves it.
+    private String importLeft;
+    // Set while saving the links of a post you shared or pasted, rather than bookmarks: the post, its stored file, and the
+    // first linked post that saved, which opens when the links are done.
+    private JSONObject following;
+    private File importPost, importArticle;
+    private boolean importLanding;
     private boolean importEnding;
     private final List<JSONObject> importFailed = new ArrayList<>();
     private AutoSave importStep;
@@ -760,6 +770,8 @@ public class MainActivity extends Activity {
             if (doc.has("error")) { if (token == generation) { busy = false; error(doc.optString("error")); } return; }
             String source = doc.optString("source");
             Map<String, String> cookies = imageCookies(doc.optJSONArray("blocks"), source);
+            // A recapture's links were followed when it was first saved.
+            if (replaces == null && !ReaderDocument.linkedPages(doc).isEmpty()) { followLinks(doc, cookies, userAgent, token); return; }
             if (replaces == null) { save(doc, cookies, userAgent, null, token); return; }
             // On captures, not io, because io stops when this screen closes and the recapture must still save.
             captures.execute(() -> {
@@ -837,10 +849,11 @@ public class MainActivity extends Activity {
 
     /**
      * Downloads the images and writes the capture. It finishes even if you leave the screen, so no save is lost silently.
-     * With written, it saves in the background, as an import does, and tells written whether the text was stored.
+     * With written, it saves in the background, as an import does, and tells written the stored file, or null when the
+     * text couldn't be stored.
      */
     private void save(JSONObject doc, Map<String, String> cookies, String userAgent, File replaces, int screenToken,
-            java.util.function.Consumer<Boolean> written) {
+            java.util.function.Consumer<File> written) {
         boolean open = written == null;
         int token = open ? screenToken : -1;
         if (token == generation) status.setText("Downloading images for offline reading…");
@@ -856,11 +869,11 @@ public class MainActivity extends Activity {
                 try {
                     writeAtomic(file, doc.toString());
                     try { writeSummary(file, doc); } catch (Exception ignored) { }
-                    if (!open) runOnUiThread(() -> written.accept(true));
+                    if (!open) runOnUiThread(() -> written.accept(file));
                 } catch (Exception e) {
                     try { DocumentFiles.delete(file); } catch (Exception ignored) { }
                     runOnUiThread(() -> {
-                        if (!open) written.accept(false);
+                        if (!open) written.accept(null);
                         else if (token == generation) { busy = false; error("Could not save this capture. Check available storage and retry."); }
                         else Toast.makeText(app, "Could not save a capture. Check available storage and retry.", Toast.LENGTH_LONG).show();
                     });
@@ -1012,6 +1025,7 @@ public class MainActivity extends Activity {
         int have = 0;
         for (JSONObject bookmark : shown) if (saved.contains(ReaderDocument.postKey(bookmark.optString("url")))) have++;
         chosen.removeIf(url -> saved.contains(ReaderDocument.postKey(url)));
+        importKnown = saved;
         status.setText("Choose bookmarks");
         LinearLayout head = new LinearLayout(this); head.setGravity(Gravity.BOTTOM);
         entries.addView(head);
@@ -1076,19 +1090,58 @@ public class MainActivity extends Activity {
         pollStatus();
     }
 
-    /** Saves each chosen bookmark in turn, the way a link saves on load, scrolling a thread to load its posts. */
+    /**
+     * Saves each chosen bookmark in turn, the way a link saves on load, scrolling a thread to load its posts. After a post
+     * saves, the pages it links to load in turn, and those that are Substack or blog posts save too.
+     */
     private void startImport() {
         List<JSONObject> queue = new ArrayList<>();
         List<JSONObject> shown = new ArrayList<>(listed.values());
         for (int i = shown.size() - 1; i >= 0; i--) if (chosen.contains(shown.get(i).optString("url"))) queue.add(shown.get(i));
         if (queue.isEmpty()) return;
+        runImport(queue, null, null, null);
+    }
+
+    /**
+     * Saves a post that links off X, then opens each link in turn, as an import does, and saves the Substack and blog
+     * posts among them. The first of those opens at the end, or the post when none saved.
+     */
+    private void followLinks(JSONObject post, Map<String, String> cookies, String userAgent, int token) {
+        status.setText("Saving…");
+        // On captures, not io, because io stops when this screen closes and the post must still save.
+        captures.execute(() -> {
+            Set<String> known = savedKeys();
+            runOnUiThread(() -> {
+                importKnown = known;
+                List<JSONObject> links = linkedItems(post, post.optString("title").replaceFirst("^@(\\S+).*", "$1"));
+                // Once you leave, or when the library has every link, the post saves on its own, as any capture does.
+                if (token != generation || isFinishing() || links.isEmpty()) save(post, cookies, userAgent, null, token);
+                else runImport(links, post, cookies, userAgent);
+            });
+        });
+    }
+
+    /** The import items for a saved post's links that the library doesn't have, each marked "linked". */
+    private List<JSONObject> linkedItems(JSONObject doc, String author) {
+        List<JSONObject> items = new ArrayList<>();
+        for (Map.Entry<String, String> link : ReaderDocument.linkedPages(doc).entrySet()) {
+            if (importKnown.contains(ReaderDocument.postKey(link.getKey()))) continue;
+            try { items.add(new JSONObject().put("url", link.getKey()).put("author", author).put("text", link.getValue()).put("linked", true)); }
+            catch (Exception ignored) { }
+        }
+        return items;
+    }
+
+    /** Runs queue, bookmarks or a post's links. With post, saves it first and opens what saved at the end. */
+    private void runImport(List<JSONObject> queue, JSONObject post, Map<String, String> cookies, String userAgent) {
         layout("import"); document = null; currentFile = null;
         // The page has to stay on screen to load, so a screen that goes dark would stall the import.
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         importRun++;
-        importing = queue; importAt = 0; imported = 0; importFailed.clear(); importWriting = 0; importEnding = false;
+        importing = queue; importAt = 0; imported = 0; importedLinked = 0; importFailed.clear(); importWriting = 0; importEnding = false;
+        following = post; importPost = null; importArticle = null; importLanding = false;
         LinearLayout top = bar();
-        top.addView(icon("‹", "Stop importing", v -> finishImport()));
+        top.addView(icon("‹", post == null ? "Stop importing" : "Stop saving links", v -> finishImport()));
         status = label("", 16); status.setTypeface(Typeface.DEFAULT_BOLD); status.setMaxLines(2);
         top.addView(status, new LinearLayout.LayoutParams(0, -2, 1));
         top.addView(pill("Stop", false, this::finishImport));
@@ -1105,14 +1158,29 @@ public class MainActivity extends Activity {
             @Override public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError e) {
                 if (!request.isForMainFrame() || view != browser || !"import".equals(mode) || busy || importEnding || importAt >= importing.size()) return;
                 // A load the next bookmark cut short can still report its error, so only this bookmark's own link counts.
-                if (!Objects.equals(ReaderDocument.postKey(request.getUrl().toString()), ReaderDocument.postKey(importing.get(importAt).optString("url")))) return;
-                skipBookmark("The page couldn't load. Check your internet connection.");
+                // A linked page's link redirects, so for it, any page but the one it left counts.
+                JSONObject item = importing.get(importAt);
+                String failed = ReaderDocument.postKey(request.getUrl().toString());
+                if (item.optBoolean("linked") ? Objects.equals(failed, ReaderDocument.postKey(importLeft))
+                    : !Objects.equals(failed, ReaderDocument.postKey(item.optString("url")))) return;
+                skipBookmark(item.optBoolean("linked") ? "The linked page couldn't load. Check your internet connection."
+                    : "The page couldn't load. Check your internet connection.");
             }
             @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
                 return renderGone(view);
             }
         });
         screen.addView(browser, new LinearLayout.LayoutParams(-1, 0, 1));
+        if (post != null) {
+            importWriting++;
+            int run = importRun;
+            save(post, cookies, userAgent, null, generation, file -> {
+                if (run != importRun) return;
+                importWriting--;
+                importPost = file;
+                if (importWriting == 0 && importEnding && !isDestroyed()) finishImport();
+            });
+        }
         importNext();
     }
 
@@ -1124,10 +1192,23 @@ public class MainActivity extends Activity {
         JSONObject bookmark = importing.get(importAt);
         importLoads++;
         importStep = new AutoSave(SystemClock.uptimeMillis(), true);
-        status.setText("Saving " + (importAt + 1) + " of " + importing.size());
-        tip.setText("@" + bookmark.optString("author") + ": " + headline(bookmark));
+        importLeft = browser.getUrl();
+        if (following != null) {
+            status.setText("Checking links · " + (importAt + 1) + " of " + importing.size());
+            tip.setText("Post saved. Opening its link: " + headline(bookmark));
+        } else {
+            status.setText("Saving " + bookmarks(importAt + 1) + " of " + bookmarks(importing.size()));
+            tip.setText((bookmark.optBoolean("linked") ? "Linked from @" : "@") + bookmark.optString("author") + ": " + headline(bookmark));
+        }
         browser.loadUrl(bookmark.optString("url"));
         ui.postDelayed(poll, 1000);
+    }
+
+    /** How many of the first end items in the import are bookmarks rather than pages they link to. */
+    private int bookmarks(int end) {
+        int count = 0;
+        for (int i = 0; i < end; i++) if (!importing.get(i).optBoolean("linked")) count++;
+        return count;
     }
 
     /** A bookmark's text or Article title on one line, or its author when X showed neither. */
@@ -1139,7 +1220,13 @@ public class MainActivity extends Activity {
     private void pollImport() {
         WebView page = browser;
         int load = importLoads;
-        String key = ReaderDocument.postKey(importing.get(importAt).optString("url"));
+        JSONObject item = importing.get(importAt);
+        boolean linked = item.optBoolean("linked");
+        String key = ReaderDocument.postKey(item.optString("url"));
+        // A link to another X post isn't an article. Xave saves the posts you bookmark, not the ones they link to.
+        if (linked && !busy && linkedOpened(page.getUrl()) && ReaderDocument.xHost(Uri.parse(page.getUrl()).getHost())) {
+            importAt++; importNext(); return;
+        }
         // Away from Xave the page stops loading, so the bookmark's time to load starts over on return.
         if (!foreground) importStep = new AutoSave(SystemClock.uptimeMillis(), true);
         else if (!busy) page.evaluateJavascript(collector + "\nwindow.__xaveCollector.summary()", result -> {
@@ -1147,13 +1234,20 @@ public class MainActivity extends Activity {
             JSONObject found;
             try { found = new JSONObject(result); } catch (Exception | StackOverflowError e) { found = new JSONObject(); }
             // Until the bookmark's own page loads, the summary describes the page before it.
-            boolean opened = Objects.equals(key, ReaderDocument.postKey(page.getUrl()));
+            boolean opened = linked ? linkedOpened(page.getUrl()) : Objects.equals(key, ReaderDocument.postKey(page.getUrl()));
             if (!opened) found = new JSONObject();
             AutoSave.Step step = importStep.next(found, SystemClock.uptimeMillis());
             if (step == AutoSave.Step.SCROLL) page.evaluateJavascript("window.scrollBy(0, innerHeight)", null);
             else if (step == AutoSave.Step.SAVE) importCapture(found, opened);
+            // No one is there to sign in, so a paid post waits in the list of what didn't save.
+            else if (step == AutoSave.Step.PAYWALL) skipBookmark("The linked post is for paid subscribers. Open it, sign in, then tap Capture.");
         });
         ui.postDelayed(poll, 1000);
+    }
+
+    /** Whether a linked page has replaced the one before it. Its t.co link shows a redirect page of X's own first. */
+    private boolean linkedOpened(String url) {
+        return url != null && !url.equals(importLeft) && !"t.co".equalsIgnoreCase(Uri.parse(url).getHost());
     }
 
     /** found is the page's last summary, which says why a capture failed better than the collector's advice to retry. */
@@ -1167,17 +1261,27 @@ public class MainActivity extends Activity {
         page.evaluateJavascript(collector + "\nwindow.__xaveCollector.capture();", encoded -> {
             if (page != browser || load != importLoads) return;
             JSONObject doc = captured(encoded, url == null ? "" : url);
-            String source = doc.optString("source");
-            if (!doc.has("error") && Objects.equals(ReaderDocument.postKey(source), ReaderDocument.postKey(bookmark.optString("url")))) {
+            String source = doc.optString("source"), key = ReaderDocument.postKey(source);
+            boolean linked = bookmark.optBoolean("linked");
+            if (!doc.has("error") && (linked ? !ReaderDocument.xHost(Uri.parse(source).getHost()) : Objects.equals(key, ReaderDocument.postKey(bookmark.optString("url"))))) {
+                if (linked && (importKnown.contains(key) || saving.contains(key))) { importAt++; importNext(); return; }
+                importKnown.add(key);
                 importWriting++;
                 int run = importRun;
                 save(doc, imageCookies(doc.optJSONArray("blocks"), source), userAgent, null, generation, stored -> {
                     if (run != importRun) return;
                     importWriting--;
-                    if (stored) imported++;
-                    else addFailure(bookmark, "Xave couldn't store it. Check your free space.");
+                    if (stored != null && linked) { importedLinked++; if (importArticle == null) importArticle = stored; }
+                    else if (stored != null) imported++;
+                    else addFailure(bookmark, linked ? "Xave couldn't store the linked post. Check your free space." : "Xave couldn't store it. Check your free space.");
                     if (importWriting == 0 && importEnding && !isDestroyed()) finishImport();
                 });
+                // The pages a post links to load right after it, and those that are Substack or blog posts save too.
+                if (!linked) importing.addAll(importAt + 1, linkedItems(doc, bookmark.optString("author")));
+                importAt++;
+                importNext();
+            } else if (linked) {
+                // Most links lead to pages that aren't Substack or blog posts, so passing one over isn't worth a note.
                 importAt++;
                 importNext();
             } else {
@@ -1187,6 +1291,37 @@ public class MainActivity extends Activity {
                     : !found.optBoolean("linked") ? "X didn't show this post. It may be deleted or private, or the connection dropped."
                     : "Xave couldn't read this post.");
             }
+        });
+    }
+
+    /** Ends a post's links by opening the first linked post that saved, or the post, once its images are stored. */
+    private void land() {
+        importLanding = true;
+        ui.removeCallbacks(poll);
+        if (browser != null) browser.stopLoading();
+        File target = importArticle != null ? importArticle : importPost;
+        if (target == null) { showLibrary(); error("Could not save this capture. Check available storage and retry."); return; }
+        JSONObject post = target == importArticle ? following : null;
+        String failure = importFailed.isEmpty() ? "" : importFailed.get(0).optString("reason");
+        status.setText("Downloading images for offline reading…");
+        tip.setText("");
+        int token = generation;
+        boolean light = !dark;
+        // Saves run on captures one at a time, so this runs once every save queued before it has stored its images.
+        captures.execute(() -> {
+            // On the article, the bar names it, so a note names the post, with its count of images that didn't download.
+            // A toast shows two lines, so a linked page that didn't save takes its place.
+            String note = !failure.isEmpty() || post == null ? failure : ReaderDocument.savedMessage(post);
+            JSONObject doc;
+            try { doc = readSavedDocument(target); } catch (Exception e) { doc = null; }
+            JSONObject saved = doc;
+            Map<String, ReaderDocument.Picture> pictures = doc == null ? null : pictures(doc, target, light);
+            runOnUiThread(() -> {
+                if (token != generation || isFinishing()) return;
+                if (saved == null) { showLibrary(); return; }
+                showReader(saved, target, pictures, true);
+                if (!note.isEmpty()) Toast.makeText(this, note, Toast.LENGTH_LONG).show();
+            });
         });
     }
 
@@ -1203,6 +1338,8 @@ public class MainActivity extends Activity {
     /** Ends the import, when it's done or you stop it. Anything that didn't save is listed with the reason. */
     private void finishImport() {
         if (!"import".equals(mode)) return;
+        // Stopping a post's links again while they finish saving leaves for the library, and the saves finish in the background.
+        if (following != null && (importLanding || importEnding && importWriting > 0)) { showLibrary(); return; }
         // A bookmark counts as saved once its text is stored, which waits behind the image downloads of the ones before it.
         // Stopping again while that finishes leaves at once, and the saves finish in the background.
         if (importWriting > 0 && !importEnding) {
@@ -1214,12 +1351,15 @@ public class MainActivity extends Activity {
             tip.setText("");
             return;
         }
-        int tried = importAt, total = importing.size(), saved = imported;
+        if (following != null) { land(); return; }
+        int tried = bookmarks(importAt), total = bookmarks(importing.size()), saved = imported, articles = importedLinked;
         List<JSONObject> failed = new ArrayList<>(importFailed);
-        String stopped = tried < total ? "Stopped after " + tried + " of " + total + ". " : "";
+        String stopped = importAt < importing.size() ? "Stopped after " + tried + " of " + total + ". " : "";
+        String alsoSaved = articles == 0 ? "" : articles + (articles == 1 ? " linked article" : " linked articles");
         if (failed.isEmpty()) {
             showLibrary();
-            Toast.makeText(this, stopped + "Saved " + saved + (saved == 1 ? " bookmark" : " bookmarks"), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, stopped + "Saved " + saved + (saved == 1 ? " bookmark" : " bookmarks")
+                + (alsoSaved.isEmpty() ? "" : " and " + alsoSaved), Toast.LENGTH_LONG).show();
             return;
         }
         layout("imported"); document = null; currentFile = null;
@@ -1233,12 +1373,13 @@ public class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         LinearLayout entries = new LinearLayout(this); entries.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(entries); screen.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        if (!stopped.isEmpty()) {
-            TextView note = label(stopped.trim(), 15); note.setTextColor(muted()); note.setPadding(0, dp(12), 0, 0);
+        String notes = (stopped + (alsoSaved.isEmpty() ? "" : "Also saved " + alsoSaved + ".")).trim();
+        if (!notes.isEmpty()) {
+            TextView note = label(notes, 15); note.setTextColor(muted()); note.setPadding(0, dp(12), 0, 0);
             entries.addView(note);
         }
         section(entries, "Didn't save · " + failed.size());
-        TextView hint = label("Tap one to open it on X, where you can see what's wrong and capture it yourself.", 15);
+        TextView hint = label("Tap one to open it, where you can see what's wrong and capture it yourself.", 15);
         hint.setTextColor(muted()); hint.setPadding(0, 0, 0, dp(4));
         entries.addView(hint);
         for (JSONObject bookmark : failed) {
@@ -1246,7 +1387,7 @@ public class MainActivity extends Activity {
             row.setPadding(0, dp(12), 0, dp(12));
             TextView item = label(headline(bookmark), 18);
             item.setPadding(0, 0, 0, 0); item.setMaxLines(2); item.setEllipsize(TextUtils.TruncateAt.END);
-            TextView author = label("@" + bookmark.optString("author"), 14);
+            TextView author = label((bookmark.optBoolean("linked") ? "Linked from @" : "@") + bookmark.optString("author"), 14);
             author.setPadding(0, dp(3), 0, 0); author.setTextColor(muted());
             TextView reason = label(bookmark.optString("reason"), 15);
             reason.setPadding(0, dp(6), 0, 0); reason.setTypeface(Typeface.DEFAULT_BOLD);
@@ -1414,11 +1555,15 @@ public class MainActivity extends Activity {
                 }
                 String link = request.getUrl().toString();
                 if (!ReaderDocument.webUrl(link)) return true;
-                // Links to X open in the capture screen; others go to the device's browser.
+                // Links to X open in the capture screen. Other https links can save there too, as a shared link does, when
+                // they lead to a Substack or blog post, or go to the device's browser.
                 boolean x = link.startsWith("https://") && ReaderDocument.xHost(request.getUrl().getHost());
-                new AlertDialog.Builder(MainActivity.this)
-                    .setMessage((x ? "Open this link online?\n" : "Open this link in your browser?\n") + link).setNegativeButton("Cancel", null)
-                    .setPositiveButton("Open", (d,w) -> { if (x) openOnline(link, true); else openInBrowser(link); }).show();
+                AlertDialog.Builder ask = new AlertDialog.Builder(MainActivity.this).setNegativeButton("Cancel", null);
+                if (x) ask.setMessage("Open this link online?\n" + link).setPositiveButton("Open", (d,w) -> openOnline(link, true));
+                else if (ReaderDocument.capturable(link)) ask.setMessage("Save this page in Xave, or open it in your browser?\n" + link)
+                    .setNeutralButton("Browser", (d,w) -> openInBrowser(link)).setPositiveButton("Save", (d,w) -> open(link));
+                else ask.setMessage("Open this link in your browser?\n" + link).setPositiveButton("Open", (d,w) -> openInBrowser(link));
+                ask.show();
                 return true;
             }
             @Override public void onPageFinished(WebView view, String url) {

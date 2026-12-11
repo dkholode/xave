@@ -47,6 +47,10 @@ shows the version you have.
    post saves and opens by itself.
    If the post doesn't load, or the page can't load at all, Xave tells you and
    saves nothing. Tap **↻** to load the page again.
+   When a post links to a Substack or blog post, Xave saves the post, then
+   opens each link and saves the ones that are Substack or blog posts, and
+   shows you the first of those. Links to other pages are skipped, so you see
+   the post.
 3. A paid Substack or Ghost post that shows only its free part waits for you:
    sign in with the link on the page to save all of it. If the free part is
    long enough to save, you can tap **Capture** to save just that.
@@ -77,10 +81,12 @@ shows the version you have.
    library. Sign in to X if it asks, scroll down to list older bookmarks, then
    tap **Choose**. Check the ones you want and tap **Import**. Bookmarks
    already in your library are marked and can't be checked. Xave saves the
-   rest one at a time and scrolls each thread to load its posts. Keep Xave
-   open until it finishes; the screen stays on meanwhile. Anything that didn't
-   save is listed with the reason. Tap it to open it on X and capture it
-   yourself.
+   rest one at a time and scrolls each thread to load its posts. When a post
+   links to a Substack or blog post, Xave opens that link next and saves the
+   post it leads to, unless your library already has it. Links to other pages
+   are skipped. Keep Xave open until it finishes; the screen stays on
+   meanwhile. Anything that didn't save is listed with the reason. Tap it to
+   open it and capture it yourself.
 
 **Theme**, in the **⋮** menu, follows your system's dark mode by default. Choose
 **Light** on e-ink screens for the sharpest text.
@@ -93,7 +99,9 @@ shows the version you have.
   layouts may capture incompletely.
 - A blog post's page must hold one post: one Substack post body, or on other
   blogs exactly one `<article>`, so a blog's home page that lists several
-  posts isn't saved. Xave leaves out subscribe boxes and a closing subscribe
+  posts isn't saved. A page without `<article>` saves only when it declares
+  itself an article (`og:type`) and marks exactly one post body, such as
+  `.post-content` or `.prose`. Xave leaves out subscribe boxes and a closing subscribe
   link, and, when the site marks its post body, whatever follows it, such as
   related posts. Other text a site adds after every post may be saved with it.
 - Loaded images are saved within size and time limits. Missing images are
@@ -105,8 +113,9 @@ shows the version you have.
 - A quoted post is saved as a link to it, not its text. Save it separately to
   read it offline.
 - Capturing needs internet access. Saved reading blocks scripts and network
-  loads. Opening a link to X takes you back online, and other links open in
-  your browser.
+  loads. Opening a link to X takes you back online. Tapping another link asks
+  whether to save it in Xave, which works when it leads to a Substack or blog
+  post, or open it in your browser.
 
 ## Privacy
 

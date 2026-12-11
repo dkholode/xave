@@ -142,6 +142,28 @@ test('A blog index page listing several posts is refused', () => {
   assert(!!f.capture().error && f.summary().article === false, 'Saved a list of posts as one');
   f.close();
 });
+// A post page without <article>, shaped like claude.dev's: its title sits in a header above its marked body.
+const unwrapped = (type, bodies = 1) => fixture(`${feed}<meta property="og:type" content="${type}"><nav><a href="/">Home</a></nav>`
+  + `<div class="hero"><h1>Our PRs doubled</h1><p class="standfirst">How we review.</p></div><aside><a href="#s1">Contents</a></aside>`
+  + `<div class="prose"><h2>Earlier this year</h2><p>${paragraph}</p><p>Closing paragraph.</p></div>`.repeat(bodies) + '<footer>© Site</footer>', 'https://example.org/blog/our-prs');
+test('A post page without an article element saves its one marked body when the page declares an article', () => {
+  const f = unwrapped('article');
+  assert(f.summary().article === true, 'Did not report the post as loaded');
+  const doc = f.capture();
+  assert(doc.title === 'Our PRs doubled', 'Wrong title: ' + doc.title);
+  const text = JSON.stringify(doc.blocks);
+  assert(doc.blocks.some(b => b.kind === 'heading' && b.text === 'Earlier this year') && text.includes('Closing paragraph.'), 'Lost the post body');
+  assert(!/Home|Contents|© Site/.test(text), 'Captured page chrome');
+  f.close();
+});
+test('A page without an article element is refused unless it declares an article and marks one body', () => {
+  const website = unwrapped('website');
+  assert(!!website.capture().error && website.summary().article === false, 'Saved a page that does not declare an article');
+  website.close();
+  const twoBodies = unwrapped('article', 2);
+  assert(!!twoBodies.capture().error && twoBodies.summary().article === false, 'Saved a page with two post bodies');
+  twoBodies.close();
+});
 test('A blog post keeps what comes before its body but drops the subscribe line and related posts after it', () => {
   const f = fixture(`${feed}<article><header><h1>Body</h1><p class="lede">A short lede.</p></header><div class="post-body"><section><p>${paragraph}</p><p>Last real paragraph.</p></section></div><hr><p>If you liked this post, consider <a href="https://example.org/newsletter">subscribing</a>.</p><p>Here's a preview of a related post.</p><blockquote><p>Another post entirely.</p></blockquote></article>`);
   const text = JSON.stringify(f.capture().blocks);
@@ -401,6 +423,39 @@ test('Links inside a post keep their destinations', () => {
   assertRuns(block.runs, [{text: 'See '}, {text: 'example.com/research…', url: 'https://t.co/abc'}, {text: ' for '}, {text: '#x', url: 'https://x.com/hashtag/x'}, {text: ' details'}]); f.close();
   const plain = fixture(post('alice', root, 'Plain'), `https://x.com/alice/status/${root}`);
   assert(!('runs' in plain.capture().blocks.find(b => b.text === 'Plain')), 'Plain post gained runs'); plain.close();
+});
+// X drops a link from the end of a post's text and shows it as a card.
+const card = (url, extra = '') => `<a href="${url}"${extra}><div><img src="https://pbs.twimg.com/card_img/1.jpg"></div><div><div>example.com</div><div>Why links matter</div><div>A longer description of the page…</div></div></a>`;
+test('A post whose link shows as a card keeps the card as a link to the page', () => {
+  const anonymous = fixture(`<main><article><div dir="auto" class="whitespace-pre-wrap">First post</div><a href="https://m.x.com/alice/status/${root}?launch_app_store=true&ct=engagement_view_post">4:07 PM</a></article>`
+    + `<article><div>${card('https://t.co/card1')}</div><a href="https://m.x.com/alice/status/${reply}?launch_app_store=true&ct=engagement_view_post">4:08 PM</a></article></main>`, `https://x.com/alice/status/${reply}`);
+  const doc = anonymous.capture();
+  assert(doc.title === '@alice · 2 posts', 'Lost the post that has only a card: ' + JSON.stringify(doc));
+  const linked = doc.blocks.filter(b => b.runs?.some(r => r.url === 'https://t.co/card1'));
+  assert(linked.length === 1, 'Card not kept once: ' + JSON.stringify(doc.blocks));
+  assertRuns(linked[0].runs, [{text: 'example.com · Why links matter', url: 'https://t.co/card1'}]);
+  anonymous.close();
+  const signedIn = fixture(`<article data-testid="tweet"><div data-testid="User-Name">alice</div><a href="https://x.com/alice/status/${root}"><time datetime="2026-10-20">Today</time></a>`
+    + `<div data-testid="tweetText">Worth reading <a href="https://x.com/bob">@bob</a></div><div data-testid="card.wrapper"><a href="https://t.co/card2" aria-label="example.com Why links matter"><img src="https://pbs.twimg.com/card_img/2.jpg"></a>${card('https://t.co/card2')}</div></article>`, `https://x.com/alice/status/${root}`);
+  const blocks = signedIn.capture().blocks;
+  assert(blocks[0].text === 'Worth reading @bob', 'Card leaked into the post text: ' + blocks[0].text);
+  assertRuns(blocks[1].runs, [{text: 'example.com · Why links matter', url: 'https://t.co/card2'}]);
+  assert(blocks.filter(b => b.runs?.some(r => r.url === 'https://t.co/card2')).length === 1, 'Card saved twice');
+  signedIn.close();
+});
+test('A large link card is named by its title, not the line naming its site', () => {
+  const f = fixture(`<main><article><div dir="auto" class="whitespace-pre-wrap">We wrote it up.</div><a href="https://t.co/card4"><div><img src="https://pbs.twimg.com/card_img/4.jpg"></div><div><div dir="auto">Our PRs doubled / example Blog</div></div></a>`
+    + `<a href="https://t.co/card4"><div>From example.com</div></a><a href="https://m.x.com/alice/status/${root}?launch_app_store=true&ct=engagement_view_post">4:08 PM</a></article></main>`, `https://x.com/alice/status/${root}`);
+  const linked = f.capture().blocks.filter(b => b.runs?.some(r => r.url === 'https://t.co/card4'));
+  assert(linked.length === 1, 'Card not kept once: ' + JSON.stringify(linked));
+  assertRuns(linked[0].runs, [{text: 'Our PRs doubled / example Blog', url: 'https://t.co/card4'}]);
+  f.close();
+});
+test('A bookmark with only a link card is listed by the card', () => {
+  const f = fixture(`<article data-testid="tweet"><div data-testid="User-Name">alice</div><a href="https://x.com/alice/status/${root}"><time>Today</time></a><div data-testid="card.wrapper">${card('https://t.co/card3')}</div></article>`, 'https://x.com/i/bookmarks');
+  const listed = JSON.parse(f.doc.defaultView.__xaveCollector.bookmarks());
+  assert(listed[0]?.text === 'example.com · Why links matter', 'Wrong bookmark text: ' + JSON.stringify(listed));
+  f.close();
 });
 test('Emoji images in a post keep their alt text in its text', () => {
   const emoji = '<img alt="❤️" src="https://abs-0.twimg.com/emoji/v2/svg/2764.svg">';
