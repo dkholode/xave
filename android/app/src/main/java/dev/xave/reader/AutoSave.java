@@ -17,6 +17,7 @@ final class AutoSave {
     private final boolean importing;
     private String shape;
     private int steady;
+    private boolean thread;
 
     AutoSave(long now) { this(now, false); }
 
@@ -31,8 +32,10 @@ final class AutoSave {
 
     Step next(JSONObject found, long now) {
         boolean article = found.optBoolean("article");
-        // Only scrolling loads a whole thread, so a thread scrolls until no more of it loads before it saves.
-        boolean thread = !article && (found.optInt("posts") > 1 || importing && found.optBoolean("linked"));
+        // Only scrolling loads a whole thread, so a thread scrolls until no more of it loads before it saves. A first post
+        // running past the screen can hide the rest of its thread, so it scrolls too, and stays a thread once it has.
+        thread = !article && (thread || found.optInt("posts") > 1
+            || found.optBoolean("linked") && (importing || found.optBoolean("below")));
         // Saving now would keep only the free part, so you decide whether to sign in first.
         if (found.optBoolean("paywall")) return Step.PAYWALL;
         // A page that capture would refuse is captured once it stays that way as long as a post must stay loaded, so its

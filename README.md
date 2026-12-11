@@ -45,8 +45,9 @@ shows the version you have.
    site has an RSS or Atom feed. A link you already saved opens your saved copy.
    To keep reading where you are, pick **Xave later** instead. The link waits,
    and the next time you open Xave it saves every waiting link one at a time,
-   the way bookmarks import. Stopping asks whether to save the rest later or
-   discard them.
+   the way bookmarks import. A link that doesn't load, such as when you're
+   offline, waits for the next time. Stopping asks whether to save the rest
+   later or discard them.
 2. Let the page load. A single post, a thread, an X Article, a Substack post,
    or a blog post saves and opens by itself. A thread scrolls by itself until
    no more of its posts load. If its images take more than a moment to

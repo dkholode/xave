@@ -917,6 +917,9 @@ public class MainActivity extends Activity {
         File staging = staging();
         captures.execute(() -> {
             File file = new File(library(), UUID.randomUUID() + ".json");
+            // Marked before the text is stored, so a reader that opens the text as soon as it appears waits for the images.
+            boolean images = ReaderDocument.imageCount(doc) > 0;
+            if (images) savingImages.add(file.getName());
             try {
                 // The text is written first so Android closing Xave mid-download keeps it.
                 JSONObject textOnly;
@@ -938,8 +941,6 @@ public class MainActivity extends Activity {
                 }
                 // The text is enough to start reading, so the reader opens on it if the images take longer than READER_WAIT_MS,
                 // and they appear once they download.
-                boolean images = ReaderDocument.imageCount(doc) > 0;
-                if (images) savingImages.add(file.getName());
                 AtomicBoolean opened = new AtomicBoolean(!open);
                 Runnable early = () -> {
                     if (!opened.getAndSet(true) && token == generation && !isFinishing()) showReader(textOnly, file, new HashMap<>(), true, images);
@@ -1015,7 +1016,8 @@ public class MainActivity extends Activity {
 
     /** Saves the links shared with "Xave later", the way bookmarks import, when you open Xave on the library. */
     private void saveShared() {
-        if (!"library".equals(mode) || busy) return;
+        // Restoring a reader opens it from the library screen, so the check waits until you're back there.
+        if (!"library".equals(mode) || busy) { checkShared = true; return; }
         ShareQueue queue = new ShareQueue(getFilesDir());
         int token = generation;
         io.execute(() -> {
@@ -1034,7 +1036,9 @@ public class MainActivity extends Activity {
             }
             try { queue.remove(done); } catch (Exception ignored) { }
             runOnUiThread(() -> {
-                if (token != generation || !"library".equals(mode) || busy || isFinishing() || items.isEmpty()) return;
+                if (items.isEmpty() || isFinishing()) return;
+                // You left the library while the queue was read, so it starts the next time you're back there.
+                if (token != generation || !"library".equals(mode) || busy) { checkShared = true; return; }
                 importKnown = known;
                 runImport(items, null, null, null);
             });
@@ -1284,7 +1288,7 @@ public class MainActivity extends Activity {
                 String failed = ReaderDocument.postKey(request.getUrl().toString());
                 if (redirects(item) ? Objects.equals(failed, ReaderDocument.postKey(importLeft))
                     : !Objects.equals(failed, ReaderDocument.postKey(item.optString("url")))) return;
-                skipBookmark(item.optBoolean("linked") ? "Linked page couldn't load. Check your connection."
+                skipUnloaded(item.optBoolean("linked") ? "Linked page couldn't load. Check your connection."
                     : "Page couldn't load. Check your connection.");
             }
             @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
@@ -1420,7 +1424,7 @@ public class MainActivity extends Activity {
                 importAt++;
                 importNext();
             } else if (loose && !opened) {
-                skipBookmark((linked ? "Linked page" : "Page") + " timed out. Check your connection.");
+                skipUnloaded((linked ? "Linked page" : "Page") + " timed out. Check your connection.");
             } else if (loose && found.optInt("httpStatus") >= 400) {
                 skipBookmark((linked ? "Linked page" : "Page") + " returned error " + found.optInt("httpStatus") + ".");
             } else if (linked) {
@@ -1488,6 +1492,12 @@ public class MainActivity extends Activity {
         importNext();
     }
 
+    /** Skips a page that didn't load, which a shared link tries again the next time you open Xave. */
+    private void skipUnloaded(String reason) {
+        try { importing.get(importAt).put("unloaded", true); } catch (Exception ignored) { }
+        skipBookmark(reason);
+    }
+
     private void addFailure(JSONObject bookmark, String reason) {
         try { importFailed.add(new JSONObject(bookmark.toString()).put("reason", reason)); } catch (Exception ignored) { }
     }
@@ -1503,11 +1513,14 @@ public class MainActivity extends Activity {
             .setPositiveButton("Save later", (d,w) -> finishImport()));
     }
 
-    /** Takes the shared links this import tried, or all of them when you discarded the rest, out of the queue. */
+    /**
+     * Takes the shared links this import tried, except pages that didn't load, out of the queue. Discarding takes them all.
+     */
     private void forgetShared() {
         List<String> done = new ArrayList<>();
         for (int i = 0; i < (importDiscard ? importing.size() : importAt); i++) {
-            if (!importing.get(i).optBoolean("linked")) done.add(importing.get(i).optString("url"));
+            JSONObject item = importing.get(i);
+            if (!item.optBoolean("linked") && (importDiscard || !item.optBoolean("unloaded"))) done.add(item.optString("url"));
         }
         ShareQueue queue = new ShareQueue(getFilesDir());
         io.execute(() -> { try { queue.remove(done); } catch (Exception ignored) { } });
@@ -1536,6 +1549,8 @@ public class MainActivity extends Activity {
         String stopped = importAt < importing.size() ? "Stopped after " + tried + " of " + total + ". "
             + (importShared && !importDiscard ? "The rest save next time you open Xave. " : "") : "";
         String alsoSaved = articles == 0 ? "" : articles + (articles == 1 ? " linked article" : " linked articles");
+        boolean retrying = false;
+        for (JSONObject item : failed) retrying |= importShared && !importDiscard && !item.optBoolean("linked") && item.optBoolean("unloaded");
         String noun = importShared ? " shared link" : " bookmark";
         if (failed.isEmpty()) {
             showLibrary();
@@ -1554,7 +1569,8 @@ public class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         LinearLayout entries = new LinearLayout(this); entries.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(entries); screen.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        String notes = (stopped + (alsoSaved.isEmpty() ? "" : "Also saved " + alsoSaved + ".")).trim();
+        String notes = (stopped + (alsoSaved.isEmpty() ? "" : "Also saved " + alsoSaved + ". ")
+            + (retrying ? "Links that didn't load save next time you open Xave." : "")).trim();
         if (!notes.isEmpty()) {
             TextView note = label(notes, 15); note.setTextColor(muted()); note.setPadding(0, dp(12), 0, 0);
             entries.addView(note);
@@ -2144,6 +2160,8 @@ public class MainActivity extends Activity {
     }
 
     private void exportDocument() {
+        // Both exports would show the images as missing.
+        if (documentSaving) { error("Images are still saving. Try again in a moment."); return; }
         new AlertDialog.Builder(this).setTitle("Export")
             .setItems(new String[]{"HTML file", "Print or save as PDF"}, (dialog,which) -> {
                 if (which == 1) {
