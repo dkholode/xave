@@ -102,6 +102,29 @@ public final class LibraryBackupTest {
         assertTrue(new File(restoredLibrary, B + ".json").isFile());
     }
 
+    @Test public void anArticleInTheTrashIsNotRestoredOverTheImagesUndoBringsBack() throws Exception {
+        File library = folder.newFolder("device", "library");
+        File article = new File(library, A + ".json");
+        DocumentFiles.writeAtomic(article, doc("Newer").toString());
+        File images = DocumentFiles.images(article);
+        images.mkdirs();
+        Files.write(new File(images, "0.jpg").toPath(), new byte[]{1});
+
+        File elsewhere = folder.newFolder("elsewhere", "library");
+        File older = new File(elsewhere, A + ".json");
+        DocumentFiles.writeAtomic(older, doc("Older").toString());
+        DocumentFiles.images(older).mkdirs();
+        Files.write(new File(DocumentFiles.images(older), "0.jpg").toPath(), new byte[]{2});
+        ByteArrayOutputStream backup = new ByteArrayOutputStream();
+        LibraryBackup.write(elsewhere.getParentFile(), backup);
+
+        File trashed = DocumentFiles.trash(article);
+        assertEquals(0, LibraryBackup.read(asInput(backup), library.getParentFile()));
+        DocumentFiles.untrash(trashed, library);
+        assertEquals("Newer", new JSONObject(text(article)).getString("title"));
+        assertArrayEquals(new byte[]{1}, Files.readAllBytes(new File(images, "0.jpg").toPath()));
+    }
+
     @Test public void entriesOutsideTheLibraryLayoutAreIgnored() throws Exception {
         File root = folder.newFolder("restored");
         ByteArrayOutputStream backup = new ByteArrayOutputStream();

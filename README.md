@@ -87,8 +87,8 @@ shows the version you have.
    found by its text opens with **Find** on your search, and Back returns to
    the same results. Back closes the search. Each item shows how far you've
    read it: New, a percentage, or Read. **Show unread** hides the ones you've
-   finished. To delete items, long-press one or use **⋮ > Delete**. **Undo**
-   brings them back until the next time Xave starts.
+   finished. To delete items, long-press one or use **⋮ > Delete**. The library
+   then offers **Undo** until you open something else.
 8. To always look over the page and tap **Capture** yourself, choose
    **⋮ > Auto-save** in the library, then **Review the page, then tap Capture**.
 9. To save your X bookmarks in one go, choose **⋮ > Import X bookmarks** in the

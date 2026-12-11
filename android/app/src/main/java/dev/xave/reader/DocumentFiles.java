@@ -4,6 +4,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
@@ -60,19 +61,24 @@ final class DocumentFiles {
         File trash = new File(article.getParentFile().getParentFile(), "trash");
         trash.mkdirs();
         File trashed = new File(trash, article.getName());
-        // The article first, so the library stops listing it before its summary moves.
+        // The article first, so the library stops listing it before its summary moves. Once it has moved, the item is in
+        // the trash, and a summary that can't follow is dropped, since the library rebuilds a missing one.
         Files.move(article.toPath(), trashed.toPath(), StandardCopyOption.REPLACE_EXISTING);
         File meta = new File(article + ".meta");
-        if (meta.exists()) Files.move(meta.toPath(), new File(trashed + ".meta").toPath(), StandardCopyOption.REPLACE_EXISTING);
+        try {
+            if (meta.exists()) Files.move(meta.toPath(), new File(trashed + ".meta").toPath(), StandardCopyOption.REPLACE_EXISTING);
+        } catch (Exception e) { Files.deleteIfExists(meta.toPath()); }
         return trashed;
     }
 
     static void untrash(File trashed, File library) throws Exception {
         File article = new File(library, trashed.getName());
         File meta = new File(trashed + ".meta");
+        // An article saved under its name since, such as from a backup, stays.
+        if (article.exists()) throw new FileAlreadyExistsException(article.getPath());
         // The summary first, so the article's row has it as soon as the library lists it.
         if (meta.exists()) Files.move(meta.toPath(), new File(article + ".meta").toPath(), StandardCopyOption.REPLACE_EXISTING);
-        Files.move(trashed.toPath(), article.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        Files.move(trashed.toPath(), article.toPath());
     }
 
     /** Deletes what's in the trash, with its articles' images, and returns the names of the articles that were there. */

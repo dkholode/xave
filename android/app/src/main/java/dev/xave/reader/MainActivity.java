@@ -136,6 +136,8 @@ public class MainActivity extends Activity {
     private List<File> trashed;
     // An item opened from a match in its text, which opens showing the matches.
     private String pendingFind;
+    // Opened at a search match, so where Find left the page isn't where you read up to until you scroll it yourself.
+    private boolean foundOpen;
     private LinearLayout copiedOffer;
     private String filter = "";
     private EditText search;
@@ -221,9 +223,12 @@ public class MainActivity extends Activity {
                 try {
                     // What you deleted while Xave last ran can't be undone anymore.
                     SharedPreferences.Editor edit = positions.edit();
-                    for (String name : DocumentFiles.emptyTrash(getFilesDir())) edit.remove("position:" + name);
+                    // Undo can move an article back while the sweep runs, so the sweep waits for it.
+                    synchronized (deleting) {
+                        for (String name : DocumentFiles.emptyTrash(getFilesDir())) edit.remove("position:" + name);
+                        DocumentFiles.removeOrphanImages(getFilesDir());
+                    }
                     edit.apply();
-                    DocumentFiles.removeOrphanImages(getFilesDir());
                 } catch (Exception ignored) { }
             });
         }
@@ -295,6 +300,7 @@ public class MainActivity extends Activity {
     private void layout(String nextMode) {
         rememberPosition();
         generation++;
+        searchRun++;
         busy = false;
         ui.removeCallbacks(poll);
         if (imageViewer != null) imageViewer.dismiss();
@@ -702,7 +708,8 @@ public class MainActivity extends Activity {
             }
             int missed = targets.size() - moved.size();
             runOnUiThread(() -> {
-                if (token != generation) return;
+                // Back while the items move still lands in the library, which then offers Undo for them.
+                if (isDestroyed() || token != generation && !"library".equals(mode)) return;
                 trashed = moved;
                 showLibrary();
                 if (missed > 0) error("Couldn't delete " + missed + " of " + targets.size() + " items.");
@@ -718,15 +725,15 @@ public class MainActivity extends Activity {
         File library = library();
         int token = generation;
         io.execute(() -> {
-            int failed = 0;
+            List<File> failed = new ArrayList<>();
             for (File file : back) {
-                try { synchronized (deleting) { DocumentFiles.untrash(file, library); } } catch (Exception e) { failed++; }
+                try { synchronized (deleting) { DocumentFiles.untrash(file, library); } } catch (Exception e) { failed.add(file); }
             }
-            int missed = failed;
             runOnUiThread(() -> {
                 if (token != generation) return;
-                fillLibrary();
-                if (missed > 0) error("Couldn't restore " + missed + " of " + back.size() + " items.");
+                // What didn't come back keeps its Undo, to try again.
+                if (failed.isEmpty()) fillLibrary(); else { trashed = failed; showLibrary(); }
+                if (!failed.isEmpty()) error("Couldn't restore " + failed.size() + " of " + back.size() + " items.");
             });
         });
     }
@@ -738,6 +745,8 @@ public class MainActivity extends Activity {
         if (busy) return;
         busy = true;
         if ("library".equals(mode) && libraryScroll != null) libraryReturnY = libraryScroll.getScrollY();
+        // A text search still running would hold up the item behind it and use up the offset meant for coming back.
+        searchRun++;
         pendingFind = find;
         load(file);
     }
@@ -1905,6 +1914,7 @@ public class MainActivity extends Activity {
     /** pending, when doc was read while its images were still downloading. */
     private void showReader(JSONObject doc, File file, Map<String, ReaderDocument.Picture> pictures, boolean captured, boolean pending) {
         readerRestoreY = -1;
+        foundOpen = false;
         // Back returns to a loaded page only from the capture just made, not from a saved item opened afterwards.
         if (!captured) destroySource();
         if (captured && "online".equals(mode) && browser != null) {
@@ -1982,13 +1992,13 @@ public class MainActivity extends Activity {
                         if (view != browser || load != documentLoads) return;
                         if (restoreY >= 0) {
                             view.scrollTo(0, restoreY);
-                            positioned = true;
+                            positioned = !foundOpen;
                             updateReadingProgress();
                             return;
                         }
                         // Opened from a search, so it goes to the first match instead of where you left off.
                         if (find != null) {
-                            positioned = true;
+                            foundOpen = true;
                             startFind(find);
                             return;
                         }
@@ -2003,6 +2013,10 @@ public class MainActivity extends Activity {
         browser.setOnScrollChangeListener((view,x,y,oldX,oldY) -> {
             if (y != oldY) saved.setText("");
             updateReadingProgress();
+        });
+        browser.setOnTouchListener((view, event) -> {
+            if (foundOpen && event.getActionMasked() == MotionEvent.ACTION_MOVE) { foundOpen = false; positioned = true; }
+            return false;
         });
         screen.addView(browser, new LinearLayout.LayoutParams(-1, 0, 1));
         divider(screen);
@@ -2501,13 +2515,15 @@ public class MainActivity extends Activity {
         // Reading the clip makes Android tell you Xave pasted it, so only a newer copy than the last one is read.
         if (about.getTimestamp() <= prefs.getLong("copiedSeen", 0)) return;
         prefs.edit().putLong("copiedSeen", about.getTimestamp()).apply();
+        // A newer copy replaces the offer for the one before, even when it isn't a link.
+        copiedOffer.setVisibility(View.GONE);
         ClipData clip = clipboard.getPrimaryClip();
         CharSequence text = clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).coerceToText(this);
         String link = text == null ? null : ReaderDocument.sharedLink(text.toString());
         if (link == null || !ReaderDocument.capturable(link)) return;
         String host = Uri.parse(link).getHost();
         // Any web page could be a blog post, so only links that are clearly posts are offered.
-        if (!ReaderDocument.xHost(host) && !"t.co".equalsIgnoreCase(host) && (host == null || !host.toLowerCase(java.util.Locale.ROOT).endsWith("substack.com"))) return;
+        if (!ReaderDocument.xHost(host) && !"t.co".equalsIgnoreCase(host) && (host == null || !host.toLowerCase(java.util.Locale.ROOT).matches("(.+\\.)?substack\\.com"))) return;
         String url = ReaderDocument.loadable(link), key = ReaderDocument.postKey(url);
         int token = generation;
         io.execute(() -> {
@@ -2543,6 +2559,7 @@ public class MainActivity extends Activity {
     }
     @Override protected void onDestroy() {
         generation++;
+        searchRun++;
         ui.removeCallbacks(poll);
         if (imageViewer != null) imageViewer.dismiss();
         if (browser != null) browser.destroy();

@@ -107,4 +107,19 @@ public final class DocumentFilesTest {
         assertFalse(image.getParentFile().exists());
         assertEquals(java.util.Collections.emptyList(), DocumentFiles.emptyTrash(root));
     }
+
+    @Test public void undoLeavesAnArticleSavedUnderTheSameNameSince() throws Exception {
+        File article = new File(library, "same.json");
+        DocumentFiles.writeAtomic(article, doc.toString());
+        File trashed = DocumentFiles.trash(article);
+        JSONObject since = new JSONObject(doc.toString()).put("title", "Saved since");
+        DocumentFiles.writeAtomic(article, since.toString());
+
+        try {
+            DocumentFiles.untrash(trashed, library);
+            fail("Undo replaced the article saved since");
+        } catch (java.nio.file.FileAlreadyExistsException expected) { }
+        assertEquals("Saved since", read(article).getString("title"));
+        assertTrue(trashed.isFile());
+    }
 }

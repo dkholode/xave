@@ -117,8 +117,9 @@ final class LibraryBackup {
             try {
                 for (String id : articles.keySet()) {
                     File file = new File(library, id + ".json");
-                    // A backup can predate edits made since, so the save already on the device wins.
-                    if (file.exists()) continue;
+                    // A backup can predate edits made since, so the save already on the device wins, as does one in the
+                    // trash, which Undo can still bring back with its images.
+                    if (file.exists() || new File(new File(root, "trash"), file.getName()).exists()) continue;
                     added.add(file);
                     // The article goes in before its images, so the startup sweep for orphaned images never sees them alone.
                     Files.move(new File(new File(stage, "library"), file.getName()).toPath(), file.toPath());
