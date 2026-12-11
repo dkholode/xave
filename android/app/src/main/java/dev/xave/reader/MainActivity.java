@@ -85,8 +85,6 @@ public class MainActivity extends Activity {
     // How long a new save waits for its images before the reader opens on the text alone. Most finish sooner, and opening
     // once with them spares an e-ink screen a second full redraw.
     private static final long READER_WAIT_MS = 1500;
-    // The text blocks a reader shows the same with or without its images, so one keeps its place when they arrive.
-    private static final String TEXT_BLOCKS = "document.querySelectorAll('p:not(.note),h1,h2,h3,h4,h5,h6,li,blockquote,pre')";
     // Set while a link may still save without a tap; null once it saves, stops, or you take over.
     private AutoSave autoSave;
     // The saved item this capture replaces, when you went back to its own post to capture it again.
@@ -181,8 +179,8 @@ public class MainActivity extends Activity {
     // Set when Xave opens or comes back to the front, so links shared with "Xave later" start saving once the library
     // shows, rather than pulling you out of what you were reading.
     private boolean checkShared;
-    // The text block at the top of the reader before its images arrived, as "index:offset", for the reload to return to.
-    private String readerAnchor;
+    // Where the reader was scrolled when its images arrived, for the reload to return to, or -1.
+    private int readerRestoreY = -1;
 
     @Override public void onCreate(Bundle state) {
         String theme = getPreferences(0).getString("theme", "system");
@@ -1420,7 +1418,12 @@ public class MainActivity extends Activity {
             // A linked page that never replaced the one before it can't be told from that page, so it isn't captured.
             if (!doc.has("error") && (loose ? opened && !(linked && ReaderDocument.xHost(Uri.parse(source).getHost())) : Objects.equals(key, ReaderDocument.postKey(bookmark.optString("url"))))) {
                 // Two links can lead to one post, such as a shared t.co link and the post's own.
-                if (importKnown.contains(key) || saving.contains(key)) { importAt++; importNext(); return; }
+                if (importKnown.contains(key) || saving.contains(key)) {
+                    // A shared link to a post already stored, such as a t.co link, leaves the queue. One whose post is still
+                    // saving stays, in case that save never finishes.
+                    if (bookmark.optBoolean("shared") && !saving.contains(key)) unqueue(Collections.singletonList(bookmark.optString("url")));
+                    importAt++; importNext(); return;
+                }
                 importKnown.add(key);
                 importWriting++;
                 int run = importRun;
@@ -1552,7 +1555,8 @@ public class MainActivity extends Activity {
 
     private void unqueue(List<String> links) {
         ShareQueue queue = new ShareQueue(getFilesDir());
-        io.execute(() -> { try { queue.remove(links); } catch (Exception ignored) { } });
+        // On the captures thread, which outlives this screen, since a save's callback can arrive after it closed.
+        captures.execute(() -> { try { queue.remove(links); } catch (Exception ignored) { } });
     }
 
     /** Ends the import, when it's done or you stop it. Anything that didn't save is listed with the reason. */
@@ -1801,18 +1805,15 @@ public class MainActivity extends Activity {
                 if (view != browser) return;
                 float ratio = getPreferences(0).getFloat("position:" + file.getName(), 0);
                 int load = documentLoads;
-                String anchor = readerAnchor;
-                readerAnchor = null;
+                int restoreY = readerRestoreY;
+                readerRestoreY = -1;
                 view.postVisualStateCallback(0, new WebView.VisualStateCallback() {
                     @Override public void onComplete(long requestId) {
                         if (view != browser || load != documentLoads) return;
-                        if (anchor != null) {
-                            String[] at = anchor.split(":");
-                            view.evaluateJavascript("(function(){var e=" + TEXT_BLOCKS + "[" + at[0] + "];if(e)scrollTo(0,e.getBoundingClientRect().top+scrollY-(" + at[1] + "));})()", done -> {
-                                if (view != browser || load != documentLoads) return;
-                                positioned = true;
-                                updateReadingProgress();
-                            });
+                        if (restoreY >= 0) {
+                            view.scrollTo(0, restoreY);
+                            positioned = true;
+                            updateReadingProgress();
                             return;
                         }
                         if (ratio > 0 && view.getScrollY() == 0)
@@ -1889,14 +1890,10 @@ public class MainActivity extends Activity {
                 document = doc; documentPictures = pictures;
                 if (finding != null) clearFind();
                 noteSaved(ReaderDocument.savedMessage(doc), true);
-                // An image taller or shorter than its placeholder moves the text, so the block at the top stays there instead.
-                browser.evaluateJavascript("(function(){var b=" + TEXT_BLOCKS + ";for(var i=0;i<b.length;i++){var r=b[i].getBoundingClientRect();"
-                    + "if(r.bottom>0&&r.height>0)return i+':'+r.top;}return '';})()", found -> {
-                    if (document != doc || !reading(file)) return;
-                    String at = found == null ? "" : found.replace("\"", "");
-                    readerAnchor = at.matches("\\d+:-?[0-9.]+") ? at : null;
-                    loadDocument();
-                });
+                // Placeholders hold each image's size, so the same offset keeps your place where a share of the length wouldn't.
+                // Only an image above it whose size the page didn't report can still move the text.
+                readerRestoreY = browser.getScrollY();
+                loadDocument();
             });
         });
     }

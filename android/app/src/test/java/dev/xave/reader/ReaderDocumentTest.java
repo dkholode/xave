@@ -168,7 +168,7 @@ public final class ReaderDocumentTest {
             .put(new JSONObject().put("kind", "image").put("text", "A chart").put("width", 1200).put("height", 559))
             .put(new JSONObject().put("kind", "image").put("text", "Unsized")));
         String shown = ReaderDocument.html(downloading, false, true, name -> null);
-        assertTrue("Sized image space not reserved", shown.contains("<figure><div class='pending' style='width:1200px;aspect-ratio:1200/559'>Saving image…</div></figure>"));
+        assertTrue("Sized image space and caption not reserved", shown.contains("<figure><div class='pending' style='width:1200px;aspect-ratio:1200/559'>Saving image…</div><figcaption>A chart</figcaption></figure>"));
         assertTrue("Unsized image not marked as saving", shown.contains("<p class='note'>Saving image…</p>"));
         assertFalse("Downloading image shown as unavailable", shown.contains("unavailable offline"));
     }

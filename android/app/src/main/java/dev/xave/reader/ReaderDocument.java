@@ -631,7 +631,10 @@ final class ReaderDocument {
                     // The page's size for the image, so the article doesn't shift when the downloaded image replaces this.
                     int width = block.optInt("width"), height = block.optInt("height");
                     html.append("<figure><div class='pending' style='width:").append(width).append("px;aspect-ratio:").append(width).append('/').append(height)
-                        .append("'>Saving image…</div></figure>");
+                        .append("'>Saving image…</div>");
+                    // The caption the downloaded image gets, so it takes the same lines now.
+                    if (!text.isEmpty() && !"Image".equals(text)) html.append("<figcaption>").append(caption).append("</figcaption>");
+                    html.append("</figure>");
                 } else if (saving) {
                     html.append("<p class='note'>Saving image…</p>");
                 } else {
