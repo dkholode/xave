@@ -199,6 +199,31 @@ test('A paid post without an article element waits when its paywall opens as a d
   assert(f.summary().paywall === true, 'Missed the paywall dialog');
   f.close();
 });
+test('A page that answered with an error saves nothing, and only a site check waits for the page it loads next', () => {
+  const answered = (f, status) => { f.doc.defaultView.performance.getEntriesByType = () => [{responseStatus: status}]; };
+  const missing = fixture(`${feed}<article><h1>Page not found</h1><p>${paragraph}</p></article>`);
+  answered(missing, 404);
+  assert(/404/.test(missing.capture().error || ''), 'Saved an error page: ' + JSON.stringify(missing.capture()).slice(0, 80));
+  missing.close();
+  const check = fixture('<p>Checking your browser before you continue.</p>');
+  answered(check, 503);
+  assert(check.summary().refused === false, 'Gave up on a site check before it loaded the page');
+  answered(check, 404);
+  assert(check.summary().refused === true, 'Waited on a missing page');
+  check.close();
+});
+test('A footer that is itself a members prompt is not a paywall on a free post without an article element', () => {
+  const f = fixture(`${feed}<meta property="og:type" content="article"><h1>Free post</h1><div class="prose"><p>${paragraph}</p></div>`
+    + `<footer class="post-access-cta">Become a member for more posts.</footer>`, 'https://example.org/blog/free');
+  assert(f.summary().paywall === false, 'Took the footer prompt for a paywall');
+  f.close();
+});
+test('A Substack post without an article element looks for its paywall only beside its body', () => {
+  const f = fixture(`${feed}<h1 class="post-title">Free post</h1><div class="available-content"><div class="body markup"><p>${paragraph}</p></div></div>`
+    + `<div class="post-access-cta">Become a paid member of another publication.</div>`, 'https://example.substack.com/p/free');
+  assert(f.summary().paywall === false, 'Took a promotion elsewhere on the page for the paywall');
+  f.close();
+});
 test('A members prompt in the footer of a page without an article element is not a paywall', () => {
   const f = fixture(`${feed}<meta property="og:type" content="article"><h1>Free post</h1><div class="prose"><p>${paragraph}</p></div>`
     + `<footer><div class="post-access-cta">Become a member for more posts.</div></footer>`, 'https://example.org/blog/free');

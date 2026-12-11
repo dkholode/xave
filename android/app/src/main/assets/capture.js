@@ -22,6 +22,10 @@
   const hasFeed = () => !!document.querySelector('link[rel~="alternate"][href][type^="application/rss+xml"], link[rel~="alternate"][href][type^="application/atom+xml"]');
   const severalPosts = () => document.querySelectorAll(substackBody).length > 1
     || !document.querySelector(substackBody) && document.querySelectorAll('article').length > 1;
+  // A page off X that answered with an error status holds no post. A site's check of the browser answers 403, 429, or
+  // 503, then loads the page in its place, so that page may still lead to one.
+  const httpStatus = () => isX ? 0 : window.performance?.getEntriesByType?.('navigation')[0]?.responseStatus || 0;
+  const checking = () => [403, 429, 503].includes(httpStatus());
   // A post page without an <article>, such as claude.dev's, still declares itself an article in its Open Graph type,
   // while its index pages declare a website. Its post is then the one element marked as the post body, where .prose
   // also counts: it is how Tailwind's typography plugin styles post text.
@@ -46,18 +50,19 @@
   // Substack and Ghost show these in place of the rest of a paid or members-only post.
   const paywall = '.paywall, [data-testid="paywall"], .gh-post-upgrade-cta, .post-access-cta';
   const signupWidgets = paywall + ', .kg-signup-card, .wp-block-jetpack-subscriptions, #mc_embed_signup';
-  // Only a gate that shows text counts. Substack's sits beside the body, within the post's <article>. On a page without
-  // one, a gate anywhere counts but one inside the page's footer, navigation, or a sidebar, where a prompt is the site's
-  // own.
+  // Only a gate that shows text counts. Substack's sits beside the body, within the post's <article>. On another page
+  // without one, a gate anywhere counts but one that is or sits in the page's footer or navigation, or sits in a sidebar,
+  // where a prompt is the site's own.
   // A theme may keep a gate in place but faded out or hidden from screen readers until it applies.
   const shownGate = el => {
     for (let e = el; e; e = e.parentElement) if (e.getAttribute('aria-hidden') === 'true' || getComputedStyle(e).opacity === '0') return false;
     return el.getClientRects().length > 0 && !!el.innerText.trim();
   };
   const paywalled = post => {
-    const article = post.closest('article');
-    return [...(article || document).querySelectorAll(paywall)]
-      .some(gate => (article || post.contains(gate) || !gate.parentElement?.closest(pageChrome + ', aside')) && shownGate(gate));
+    const scope = post.closest('article') || (post.matches(substackBody) ? post : null);
+    if (scope) return [...scope.querySelectorAll(paywall)].some(shownGate);
+    return [...document.querySelectorAll(paywall)]
+      .some(gate => (post.contains(gate) || !gate.closest(pageChrome) && !gate.parentElement?.closest('aside')) && shownGate(gate));
   };
   const status = isX && location.pathname.match(/^\/(?:([^/]+)|i\/web)\/status(?:es)?\/(\d+)/);
   const posts = new Map();
@@ -376,12 +381,13 @@
       articleLength: view ? view.innerText.length : blogText,
       // Once a page off X has loaded, a missing feed or a list of posts won't change, so capture can say so now. A
       // page with a feed but no post yet may still render one, so it waits.
-      refused: !isX && !post && document.readyState === 'complete' && (!hasFeed() || severalPosts()),
-      paywall: !!post && paywalled(post), below};
+      refused: !isX && !post && document.readyState === 'complete' && (!hasFeed() || severalPosts()) && !checking(),
+      paywall: !!post && paywalled(post), httpStatus: httpStatus(), below};
   }
 
   function capture() {
     if (pageKey(location.href) !== key) return JSON.stringify({error:'The page changed. Reload the page before capturing this link.'});
+    if (httpStatus() >= 400) return JSON.stringify({error: 'The page answered with error ' + httpStatus() + ', so it holds no post to save.'});
     if (!isX && !blogPost()) return JSON.stringify({error:'Xave saves X posts, Substack posts, and blog posts from sites with an RSS feed. Open one of those to capture it.'});
     scan();
     if (status && !document.querySelector(articleView)) {
