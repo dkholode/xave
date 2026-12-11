@@ -1218,8 +1218,9 @@ public class MainActivity extends Activity {
 
     /** Saves the links shared with "Xave later", the way bookmarks import, when you open Xave on the library. */
     private void saveShared() {
-        // Restoring a reader opens it from the library screen, so the check waits until you're back there.
-        if (!"library".equals(mode) || busy) { checkShared = true; return; }
+        // Restoring a reader opens it from the library screen, so the check waits until you're back there. Saving leaves
+        // the library, which would end Undo, so it also waits while Undo shows.
+        if (!"library".equals(mode) || busy || trashed != null) { checkShared = true; return; }
         ShareQueue queue = new ShareQueue(getFilesDir());
         int token = generation;
         queueing.execute(() -> {
