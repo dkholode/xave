@@ -16,9 +16,9 @@ clean, script-free copy on your device. It runs on Android 8 or later, including
 phones, tablets, and e-ink devices such as the Boox Palma.
 
 <p>
-  <img src="screenshots/library-light.png" width="240" alt="Library screen">
-  <img src="screenshots/reader-light.png" width="240" alt="Reading a saved article in the light theme">
-  <img src="screenshots/reader-dark.png" width="240" alt="Reading a saved article in the dark theme">
+  <img src="screenshots/library-light.png" width="240" alt="Library showing how far each item is read">
+  <img src="screenshots/reader-light.png" width="240" alt="Reading a saved blog post in the light theme">
+  <img src="screenshots/reader-dark.png" width="240" alt="Reading a saved thread in the dark theme">
 </p>
 
 ## Install
