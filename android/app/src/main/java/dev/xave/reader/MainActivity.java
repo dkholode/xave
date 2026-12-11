@@ -138,6 +138,9 @@ public class MainActivity extends Activity {
     private String pendingFind;
     // Opened at a search match, so where Find left the page isn't where you read up to until you scroll it yourself.
     private boolean foundOpen;
+    // Where the page was when you first touched it or pressed a key after it opened at a match, or -1. Only a scroll away
+    // from there is yours, since a tap or a key such as Back can't move the page.
+    private int foundFrom = -1;
     private LinearLayout copiedOffer;
     private String filter = "";
     private EditText search;
@@ -217,6 +220,7 @@ public class MainActivity extends Activity {
         try (InputStream in = getAssets().open("capture.js")) {
             collector = new String(ImageDownloads.readLimited(in, 200000, Long.MAX_VALUE), StandardCharsets.UTF_8);
         } catch (Exception e) { error("Xave couldn't load a required file. Close Xave and open it again."); return; }
+        boolean sameProcess = orphansChecked;
         if (!orphansChecked) {
             orphansChecked = true;
             // Queued ahead of this screen's captures, and later screens never sweep, so no capture in flight is touched.
@@ -237,6 +241,12 @@ public class MainActivity extends Activity {
         if (state != null) {
             filter = state.getString("libraryFilter", "");
             if (state.getString("savedItem") == null) libraryReturnY = state.getInt("libraryY", -1);
+            // A theme change rebuilds the library you deleted from, which keeps its Undo. A new process has emptied the trash.
+            ArrayList<String> undo = state.getStringArrayList("trashed");
+            if (sameProcess && undo != null) {
+                trashed = new ArrayList<>();
+                for (String path : undo) if (new File(path).isFile()) trashed.add(new File(path));
+            }
         }
         showLibrary();
         // Also when Android restarts Xave from saved state, which is how you often come back after sharing to "Xave later".
@@ -273,6 +283,11 @@ public class MainActivity extends Activity {
         if ("online".equals(mode) && browser != null) state.putString("onlineUrl", browser.getUrl());
         state.putString("pendingExportFile", pendingExportFile);
         state.putString("libraryFilter", filter);
+        if ("library".equals(mode) && trashed != null) {
+            ArrayList<String> undo = new ArrayList<>();
+            for (File file : trashed) undo.add(file.getPath());
+            state.putStringArrayList("trashed", undo);
+        }
         state.putInt("libraryY", "library".equals(mode) && libraryScroll != null ? libraryScroll.getScrollY() : libraryReturnY);
         super.onSaveInstanceState(state);
     }
@@ -312,6 +327,7 @@ public class MainActivity extends Activity {
             browser.destroy(); browser = null;
         }
         if (!"library".equals(nextMode)) trashed = null;
+        if (!"reader".equals(nextMode)) pendingFind = null;
         mode = nextMode;
         screen = new LinearLayout(this);
         screen.setOrientation(LinearLayout.VERTICAL);
@@ -1918,7 +1934,7 @@ public class MainActivity extends Activity {
     /** pending, when doc was read while its images were still downloading. */
     private void showReader(JSONObject doc, File file, Map<String, ReaderDocument.Picture> pictures, boolean captured, boolean pending) {
         readerRestoreY = -1;
-        foundOpen = false;
+        foundOpen = false; foundFrom = -1;
         // Back returns to a loaded page only from the capture just made, not from a saved item opened afterwards.
         if (!captured) destroySource();
         if (captured && "online".equals(mode) && browser != null) {
@@ -2016,19 +2032,20 @@ public class MainActivity extends Activity {
         });
         browser.setOnScrollChangeListener((view,x,y,oldX,oldY) -> {
             if (y != oldY) saved.setText("");
+            if (foundOpen && foundFrom >= 0 && Math.abs(y - foundFrom) > dp(8)) { foundOpen = false; positioned = true; }
             updateReadingProgress();
         });
         browser.setOnTouchListener((view, event) -> {
-            if (foundOpen && event.getActionMasked() == MotionEvent.ACTION_MOVE) { foundOpen = false; positioned = true; }
+            if (foundOpen && foundFrom < 0 && event.getActionMasked() == MotionEvent.ACTION_DOWN) foundFrom = view.getScrollY();
             return false;
         });
         // A page turn key or a mouse wheel scrolls the reader without touching it.
         browser.setOnKeyListener((view, code, event) -> {
-            if (foundOpen && event.getAction() == KeyEvent.ACTION_DOWN) { foundOpen = false; positioned = true; }
+            if (foundOpen && foundFrom < 0 && event.getAction() == KeyEvent.ACTION_DOWN) foundFrom = view.getScrollY();
             return false;
         });
         browser.setOnGenericMotionListener((view, event) -> {
-            if (foundOpen && event.getActionMasked() == MotionEvent.ACTION_SCROLL) { foundOpen = false; positioned = true; }
+            if (foundOpen && foundFrom < 0 && event.getActionMasked() == MotionEvent.ACTION_SCROLL) foundFrom = view.getScrollY();
             return false;
         });
         screen.addView(browser, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -2493,6 +2510,8 @@ public class MainActivity extends Activity {
 
     private void rememberPosition() {
         if (!positioned || !"reader".equals(mode) || browser == null || currentFile == null) return;
+        // A page that hasn't laid out yet measures nothing, which would look like an item that fits on the screen.
+        if (browser.getContentHeight() == 0 || browser.getHeight() == 0) return;
         float range = browser.getContentHeight() * browser.getScale() - browser.getHeight();
         // An item that fits on the screen has been read once it shows.
         float ratio = range <= dp(2) ? 1 : Math.max(0, Math.min(1, browser.getScrollY() / range));
@@ -2537,7 +2556,8 @@ public class MainActivity extends Activity {
         copiedOffer.setVisibility(View.GONE);
         if (!about.hasMimeType("text/*")) return;
         ClipData clip = clipboard.getPrimaryClip();
-        CharSequence text = clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).coerceToText(this);
+        // Not coerceToText, which reads a copied file on this thread.
+        CharSequence text = clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).getText();
         String link = text == null ? null : ReaderDocument.sharedLink(text.toString());
         if (link == null || !ReaderDocument.capturable(link)) return;
         String host = Uri.parse(link).getHost();
