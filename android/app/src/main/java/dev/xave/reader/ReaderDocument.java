@@ -119,12 +119,17 @@ final class ReaderDocument {
 
     /** Library row text: the first post of a thread, or the title of an X Article, plus the source link so a new link can find its saved copy. */
     static JSONObject summary(JSONObject document) throws JSONException {
+        if (document.optBoolean("excerpt"))
+            return new JSONObject().put("title", document.optString("title")).put("detail", "Selection").put("source", "");
         Matcher thread = THREAD_TITLE.matcher(document.optString("title"));
         if (thread.matches()) {
             return new JSONObject().put("title", firstPost(document)).put("detail", thread.group()).put("source", document.optString("source"));
         }
         String author = author(document.optString("source"));
-        return new JSONObject().put("title", document.optString("title")).put("detail", author.isEmpty() ? "Article" : author + " · Article").put("source", document.optString("source"));
+        JSONObject summary = new JSONObject().put("title", document.optString("title")).put("detail", author.isEmpty() ? "Article" : author + " · Article").put("source", document.optString("source"));
+        String link = document.optString("linkedFrom");
+        if (capturable(link) && "t.co".equalsIgnoreCase(URI.create(link).getHost())) summary.put("linkedFrom", link);
+        return summary;
     }
 
     /** The confirmation shown once a capture is saved, such as "Saved 6 posts by @demo_dev", plus a count of images whose download failed. */
@@ -152,7 +157,8 @@ final class ReaderDocument {
         for (int i = 0; i < blocks.length(); i++) {
             JSONObject block = blocks.optJSONObject(i);
             if (block == null || "image".equals(block.optString("kind")) || "link".equals(block.optString("kind"))) continue;
-            String text = plainText(block).replaceAll("\\s+", " ").trim();
+            String quote = quotation(document, block);
+            String text = (quote.isEmpty() ? plainText(block) : quote).replaceAll("\\s+", " ").trim();
             Matcher found = words.matcher(text);
             if (!found.find()) continue;
             if (text.length() <= 120) return text;
@@ -167,7 +173,7 @@ final class ReaderDocument {
         return null;
     }
 
-    private static String plainText(JSONObject block) {
+    static String plainText(JSONObject block) {
         JSONArray runs = block.optJSONArray("runs");
         if (runs == null || runs.length() == 0) return block.optString("text");
         StringBuilder text = new StringBuilder();
@@ -314,6 +320,23 @@ final class ReaderDocument {
         }
     }
 
+    static String youtubeVideo(String url) {
+        if (!webUrl(url)) return null;
+        return youtubeVideo(URI.create(url));
+    }
+
+    private static String youtubeVideo(URI uri) {
+        if (uri.getPort() != -1 && uri.getPort() != 443) return null;
+        String host = uri.getHost().toLowerCase(Locale.ROOT), path = uri.getRawPath();
+        if (host.equals("youtu.be") && path.matches("/[A-Za-z0-9_-]+")) return path.substring(1);
+        if (!host.equals("youtube.com") && !host.equals("www.youtube.com") && !host.equals("m.youtube.com")) return null;
+        if (path.equals("/watch") && uri.getRawQuery() != null) {
+            for (String param : uri.getRawQuery().split("&"))
+                if (param.matches("v=[A-Za-z0-9_-]+")) return param.substring(2);
+        }
+        return null;
+    }
+
     /** The post or Article a link points to, so different links to the same one match; null for anything but a web link. */
     static String postKey(String url) {
         if (!webUrl(url)) return null;
@@ -328,6 +351,12 @@ final class ReaderDocument {
                 return "x.com" + path.replaceAll("/+$", "");
             }
             String port = uri.getPort() == -1 || uri.getPort() == 443 ? "" : ":" + uri.getPort();
+            String video = youtubeVideo(uri);
+            if (video != null) return "youtube.com/watch?v=" + video;
+            // The Reddit collector drops browser-check parameters before saving the thread.
+            String host = uri.getHost().toLowerCase(Locale.ROOT);
+            if (host.matches("(?:(?:www|old|m)\\.)?reddit\\.com") && path.startsWith("/r/") && path.matches("/r/[^/]+/comments/.*"))
+                return host + port + uri.getRawPath().replaceAll("/+$", "");
             // A fragment is usually an anchor in the page, but #/ and #!/ name a route to another post.
             String fragment = uri.getRawFragment();
             String route = fragment != null && (fragment.startsWith("/") || fragment.startsWith("!/")) ? "#" + fragment : "";
@@ -597,7 +626,7 @@ final class ReaderDocument {
                 }
                 List<JSONObject> body = new ArrayList<>(posts.get(i));
                 body.remove(link);
-                renderBlocks(html, body, image, !export, saving, xml);
+                renderBlocks(html, document, body, image, !export, saving, xml);
             }
         } else if (blocks != null) {
             List<JSONObject> all = new ArrayList<>();
@@ -605,7 +634,7 @@ final class ReaderDocument {
                 JSONObject block = blocks.optJSONObject(i);
                 if (block != null) all.add(block);
             }
-            renderBlocks(html, all, image, !export, saving, xml);
+            renderBlocks(html, document, all, image, !export, saving, xml);
         }
 
         String savedAt = document.optString("savedAt");
@@ -621,13 +650,27 @@ final class ReaderDocument {
         return text.replaceAll("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\uFFFE\\uFFFF]", "");
     }
 
+    static String quotation(JSONObject document, JSONObject block) {
+        JSONArray quotes = document.optJSONArray("quotes");
+        JSONObject quote = quotes == null ? null : quotes.optJSONObject(block.optInt("quote", -1));
+        if (quote == null || quote.optString("text").isEmpty()) return "";
+        String author = quote.optString("author");
+        return (author.isEmpty() ? "Quoted post" : "@" + author) + "\n" + quote.optString("text");
+    }
+
     /** Consecutive list items share open lists, so screen readers announce them as lists; other blocks close every open list. */
-    private static void renderBlocks(StringBuilder html, List<JSONObject> blocks, Function<String, Picture> image, boolean zoom, boolean saving, boolean xml) {
+    private static void renderBlocks(StringBuilder html, JSONObject document, List<JSONObject> blocks, Function<String, Picture> image, boolean zoom, boolean saving, boolean xml) {
         List<String> open = new ArrayList<>();
         for (JSONObject block : blocks) {
             if (!"listItem".equals(block.optString("kind"))) {
                 closeLists(html, open, 0);
-                block(html, block, image, zoom, saving, xml);
+                String quote = quotation(document, block);
+                if (!quote.isEmpty()) {
+                    html.append("<blockquote>").append(escape(quote));
+                    String link = block.optString("url");
+                    if (webUrl(link)) html.append("\n<a href=\"").append(escape(link)).append("\">Quoted post</a>");
+                    html.append("</blockquote>");
+                } else block(html, block, image, zoom, saving, xml);
                 continue;
             }
             int depth = Math.max(1, Math.min(8, block.optInt("depth", 1)));

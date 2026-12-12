@@ -18,10 +18,11 @@ public class ShareLater extends Activity {
         else {
             try {
                 message = new ShareQueue(getFilesDir()).add(ReaderDocument.loadable(link))
-                    ? "Queued.\nIt saves when you open Xave." : "Already queued.\nIt saves when you open Xave.";
+                    ? "Queued.\nIt saves in the background." : "Already queued.\nIt saves in the background.";
             } catch (Exception e) {
                 message = "Couldn't queue this link.\nCheck available storage.";
             }
+            CaptureJob.schedule(getApplicationContext());
         }
         Toast.makeText(getApplicationContext(), message, Toast.LENGTH_LONG).show();
         finish();

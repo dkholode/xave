@@ -52,4 +52,8 @@ python3 tests/build_test_page.py
 Open `app/build/capture-tests.html` in a browser to see the results. CI runs the
 same page in headless Chrome.
 
+When you change `app/src/main/assets/capture.js`, copy it to the desktop
+extension and run the [extension tests](../extension/README.md#tests).
+CI checks that both copies match.
+
 For release builds, see [RELEASING.md](../RELEASING.md).

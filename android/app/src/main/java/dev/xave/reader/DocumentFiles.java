@@ -14,6 +14,8 @@ import java.util.List;
 import org.json.JSONObject;
 
 final class DocumentFiles {
+    static final Object changing = new Object();
+
     static void writeAtomic(File file, String content) throws Exception {
         File temporary = File.createTempFile(file.getName() + ".", ".tmp", file.getParentFile());
         try {
@@ -33,7 +35,14 @@ final class DocumentFiles {
     }
 
     static void writeSummary(File file, JSONObject document) throws Exception {
-        writeAtomic(new File(file + ".meta"), ReaderDocument.summary(document).toString());
+        JSONObject summary = ReaderDocument.summary(document);
+        if (document.has("change")) summary.put("revision", revision(document));
+        writeAtomic(new File(file + ".meta"), summary.toString());
+    }
+
+    static String revision(JSONObject document) throws Exception {
+        byte[] text = Passages.text(document).getBytes(StandardCharsets.UTF_8);
+        return Base64.getEncoder().encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(text));
     }
 
     /** An article's images live in a folder named after it, beside the library folder. */
@@ -45,6 +54,44 @@ final class DocumentFiles {
     static String dataUrl(File image) throws Exception {
         return "data:" + ReaderDocument.fileType(image.getName()) + ";base64,"
             + Base64.getEncoder().encodeToString(Files.readAllBytes(image.toPath()));
+    }
+
+    // A new revision must never overwrite the images the current article still references.
+    static List<String> newNames(JSONObject doc, File staging, File images, List<String> names) throws Exception {
+        List<String> renamed = new ArrayList<>();
+        int n = 999;
+        org.json.JSONArray blocks = doc.getJSONArray("blocks");
+        for (String name : names) {
+            if (!new File(images, name).exists()) {
+                renamed.add(name);
+                continue;
+            }
+            String next;
+            do {
+                if (n < 0) throw new java.io.IOException();
+                next = n-- + name.substring(name.lastIndexOf('.'));
+            } while (new File(images, next).exists() || names.contains(next));
+            Files.move(new File(staging, name).toPath(), new File(staging, next).toPath());
+            renamed.add(next);
+            for (int i = 0; i < blocks.length(); i++) {
+                JSONObject block = blocks.optJSONObject(i);
+                if (block == null) continue;
+                for (String field : new String[]{"file", "clip"}) if (name.equals(block.optString(field))) block.put(field, next);
+            }
+        }
+        return renamed;
+    }
+
+    static void replace(File old, File saved) throws Exception {
+        synchronized (changing) {
+            if (!saved.isFile()) return;
+            File notes = ReadingNotes.file(old);
+            if (notes.isFile()) {
+                String combined = ReadingNotes.combined(saved, Files.readAllBytes(notes.toPath()));
+                if (combined != null) writeAtomic(ReadingNotes.file(saved), combined);
+            }
+            delete(old);
+        }
     }
 
     static void delete(File article) throws Exception {
@@ -106,6 +153,7 @@ final class DocumentFiles {
     private static void removeUnusedImages(File root, String name) throws Exception {
         File article = new File(new File(root, "library"), name);
         if (article.exists() || new File(new File(root, "trash"), name).exists()) return;
+        Files.deleteIfExists(ReadingNotes.file(article).toPath());
         File images = images(article);
         File[] files = images.listFiles();
         if (files != null) for (File image : files) Files.deleteIfExists(image.toPath());

@@ -1,0 +1,692 @@
+/* Runs only in the online browser. No native JS bridge is exposed to websites. */
+(() => {
+  const xSite = host => /(^|\.)(x|twitter)\.com$/i.test(host);
+  // Same post, same collector: photo overlays and query changes keep posts that X has scrolled out of the page.
+  // Off X the query can name the post, as in WordPress's /?p=123.
+  const pageKey = href => {
+    const url = new URL(href);
+    if (!xSite(url.hostname)) return url.origin + url.pathname + url.search;
+    const match = url.pathname.match(/^\/(?:[^/]+|i\/web)\/status(?:es)?\/(\d+)/);
+    return match ? 'status:' + match[1] : url.origin + url.pathname;
+  };
+  if (window.__xaveCollector) {
+    if (window.__xaveCollector.key === pageKey(location.href)) return;
+    window.__xaveCollector.stop();
+  }
+  const source = location.href;
+  const key = pageKey(source);
+  const isX = xSite(location.hostname);
+  const substackBody = '.available-content .body.markup';
+  // A lone <article> can also be a card on an index. Look for a feed or an explicit article declaration.
+  const feedLink = 'link[rel~="alternate"][href][type^="application/rss+xml"], link[rel~="alternate"][href][type^="application/atom+xml"]';
+  const hasFeed = () => !!document.querySelector(feedLink);
+  const pageBase = () => document.querySelector('base[href]') ? document.baseURI : location.href;
+  // A save off X names the first web feed its page declares, so the app can follow the site.
+  const feedOf = (page = document) => {
+    const base = page === document ? pageBase() : page.baseURI;
+    const feed = [...page.querySelectorAll(feedLink)].map(link => safeLink(link.getAttribute('href'), base)).find(Boolean);
+    return feed ? {feed} : {};
+  };
+  // A theme can give a post's header an <article> of its own, which holds no post.
+  const postArticles = () => [...document.querySelectorAll('article')].filter(a => [...a.children].some(child => child.tagName !== 'HEADER'));
+  const severalPosts = () => document.querySelectorAll(substackBody).length > 1
+    || !document.querySelector(substackBody) && postArticles().length > 1;
+  // A page off X that answered with an error status holds no post while it still shows the address that answered, since a
+  // blog can route to another post in place. A site's check of the browser answers 403, 429, or 503, then loads the page
+  // in its place, so that page may still lead to one.
+  // A site can trim tracking parameters and a trailing slash from its address as it loads, which keeps the same page.
+  const route = href => {
+    const url = new URL(href);
+    const query = url.search.slice(1).split('&').filter(p => p && !/^(utm_[^=]*|fbclid|gclid|showWelcomeOnShare)(=|$)/.test(p)).join('&');
+    return url.origin + url.pathname.replace(/\/+$/, '') + (query ? '?' + query : '') + (/^#!?\//.test(url.hash) ? url.hash : '');
+  };
+  const httpStatus = () => {
+    const entry = isX ? null : window.performance?.getEntriesByType?.('navigation')[0];
+    return entry?.name && route(entry.name) === route(location.href) ? entry.responseStatus || 0 : 0;
+  };
+  const checking = () => [403, 429, 503].includes(httpStatus());
+  // A post page without an <article>, such as claude.dev's, still declares itself an article in its Open Graph type,
+  // while its index pages declare a website. Its post is then the one element marked as the post body, where .prose
+  // also counts: it is how Tailwind's typography plugin styles post text.
+  const declaresArticle = () => document.querySelector('meta[property="og:type"]')?.content.trim().toLowerCase() === 'article';
+  function blogPost() {
+    if (isX || !hasFeed() && !declaresArticle()) return null;
+    const articles = postArticles();
+    const bodies = document.querySelectorAll(substackBody);
+    if (bodies.length) return bodies.length === 1 ? bodies[0] : null;
+    if (articles.length || !declaresArticle()) return articles.length === 1 ? articles[0] : null;
+    const marked = outermost([...document.querySelectorAll(blogBody + ', .prose')].filter(el => visible(el) && el.innerText.trim() && !el.closest(pageChrome)));
+    return marked.length === 1 ? marked[0] : null;
+  }
+  // Blogs mark their post body with these classes. What follows the body in the post, such as a subscribe line, related
+  // posts, or comments, is the site's, not the post's, except for endnotes.
+  const blogBody = '[itemprop="articleBody"], .e-content, .entry-content, .post-content, .post-body, .article-content, .gh-content';
+  // A page's footer and navigation belong to the site, so a post body or paywall there isn't the post's.
+  const pageChrome = 'nav, footer, [role="navigation"], [role="contentinfo"]';
+  // Nested matches, such as .entry-content inside .post-content, are one body.
+  const outermost = els => els.filter(b => !els.some(outer => outer !== b && outer.contains(b)));
+  const endnotes = '[role="doc-endnotes"], .footnotes, #footnotes';
+  // Substack and Ghost show these in place of the rest of a paid or members-only post.
+  const paywall = '.paywall, [data-testid="paywall"], .gh-post-upgrade-cta, .post-access-cta';
+  const signupWidgets = paywall + ', .kg-signup-card, .wp-block-jetpack-subscriptions, #mc_embed_signup';
+  // Only a gate that shows text counts. Substack's sits beside the body, within the post's <article>. On another page
+  // without one, a gate anywhere counts but one that is or sits in the page's footer or navigation, or sits in a sidebar,
+  // where a prompt is the site's own.
+  // A theme may keep a gate in place but faded out or hidden from screen readers until it applies.
+  const shownGate = el => {
+    for (let e = el; e; e = e.parentElement) if (e.getAttribute('aria-hidden') === 'true' || getComputedStyle(e).opacity === '0') return false;
+    return el.getClientRects().length > 0 && !!el.innerText.trim();
+  };
+  const paywalled = post => {
+    const scope = post.closest('article') || (post.matches(substackBody) ? post : null);
+    if (scope) return [...scope.querySelectorAll(paywall)].some(shownGate);
+    return [...document.querySelectorAll(paywall)]
+      .some(gate => (post.contains(gate) || !gate.closest(pageChrome) && !gate.parentElement?.closest('aside')) && shownGate(gate));
+  };
+  // News sites without a feed name their gates in their own words, and Google asks a paid article to declare itself not
+  // free, which it does even for a subscriber, who then decides whether to save.
+  const meteredGate = '[class*="paywall" i], [id*="paywall" i], [class*="regwall" i]';
+  const paid = post => paywalled(post) || post !== blogPost()
+    && ([...document.querySelectorAll('script[type="application/ld+json"]')].some(s => /"isAccessibleForFree"\s*:\s*"?false/i.test(s.textContent))
+      || [...document.querySelectorAll(meteredGate)].some(gate => !gate.closest(pageChrome) && !gate.parentElement?.closest('aside') && shownGate(gate)));
+  // A page with neither a feed nor an article declaration can still hold one article: the element whose paragraphs, list
+  // items, and code hold the most text, as Readability scores it, with its <article> if it has one. Too little text, or
+  // headings that link to other pages, as an index's do, mean it holds none.
+  function readablePost() {
+    if (isX || severalPosts()) return null;
+    const parts = [...document.querySelectorAll('p, pre, li, blockquote, td')].filter(el => !(el.matches('td') && el.querySelector('table, p, li, pre'))
+        && !el.closest(pageChrome + ', aside, form, header') && visible(el))
+      .map(el => ({el, length: clean(el.innerText).length, linked: [...el.querySelectorAll('a')].reduce((sum, a) => sum + clean(a.innerText).length, 0)}))
+      .filter(({length, linked}) => length >= 25 && linked <= length / 2);
+    const scores = new Map();
+    parts.forEach(({el, length}) => {
+      const score = 1 + Math.min(length / 100, 3);
+      [el.parentElement, el.parentElement?.parentElement].forEach((up, i) => {
+        if (up && up !== document.body && up !== document.documentElement) scores.set(up, (scores.get(up) || 0) + score / (i + 1));
+      });
+    });
+    let best = null;
+    scores.forEach((score, el) => { if (!best || score > scores.get(best)) best = el; });
+    const root = best && (best.closest('article') || best);
+    const inside = root ? parts.filter(({el}) => root.contains(el)) : [];
+    if (inside.length < 3 || inside.reduce((sum, {length}) => sum + length, 0) < 500) return null;
+    const here = location.href.split('#')[0];
+    const elsewhere = [...root.querySelectorAll('h1 a[href], h2 a[href], h3 a[href], h4 a[href]')]
+      .filter(a => (safeLink(a.getAttribute('href'), pageBase()) || here).split('#')[0] !== here);
+    return elsewhere.length >= 3 ? null : root;
+  }
+
+  // Some sites hold a post with its comments, or a video's transcript, instead of one article. sitePage() returns what such a
+  // page saves, null while it has nothing yet, {error} when only you can load it, and undefined on any other page.
+  const host = location.hostname.replace(/^(www|old|m)\./, '');
+  function sitePage() {
+    if (isX) return undefined;
+    const path = location.pathname;
+    if (host === 'github.com') return gitHub(path);
+    if (host === 'reddit.com' && /^\/r\/[^/]+\/comments\//.test(path)) return reddit();
+    if (host === 'news.ycombinator.com' && path === '/item') return hackerNews();
+    if (host === 'youtube.com' && path === '/watch') return youTube();
+    if (host === 'developer.mozilla.org' && path.includes('/docs/')) {
+      const sections = [...document.querySelectorAll('main#content section.content-section:not(.article-footer)')]
+        .filter(section => !section.parentElement.closest('section.content-section'));
+      if (sections.length) return {title: clean(document.querySelector('main#content h1')?.innerText || document.title),
+        blocks: sections.flatMap(section => article(section, {part: true}).blocks)};
+    }
+    return undefined;
+  }
+  // Each entry is a post or reply, under a line naming its author and, for a reply, whom it answers. A divider separates them.
+  function thread(title, entries, lead = []) {
+    const blocks = [...lead], authors = [];
+    entries.forEach(({author, date, depth = 0, body}) => {
+      const content = body ? article(body, {part: true}).blocks : [];
+      if (!content.length) return;
+      const parent = depth > 0 ? authors[depth - 1] : '';
+      depth = Number.isSafeInteger(depth) && depth >= 0 ? Math.min(depth, authors.length) : 0;
+      authors.length = depth;
+      authors[depth] = author;
+      const name = (author || 'Unknown') + (parent ? ', replying to ' + parent : '');
+      if (blocks.length > lead.length) blocks.push({kind: 'divider'});
+      blocks.push({kind: 'text', text: name + (date ? ' · ' + date : ''), runs: [{text: name, bold: true}, ...(date ? [{text: ' · ' + date}] : [])]});
+      blocks.push(...content);
+    });
+    return {title, blocks};
+  }
+  // A README renders as one article on its repository's page. Issues, pull requests, and discussions render each comment as
+  // a markdown body, under a header holding its author, which a mention inside the body never is. A discussion's comment
+  // header links its author only as a user, and a reply nests in its comment. A commit that references an issue shows its
+  // message as a markdown body inside the commit's link, and is not a comment.
+  function gitHub(path) {
+    const repo = path.match(/^\/([^/]+)\/([^/]+)(\/(issues|pull|discussions)\/\d+)?/);
+    if (!repo) return undefined;
+    if (!repo[3]) {
+      const readme = [...document.querySelectorAll('#readme article.markdown-body, article.markdown-body')].filter(visible);
+      return readme.length === 1 ? {title: repo[1] + '/' + repo[2], blocks: article(readme[0], {part: true}).blocks} : undefined;
+    }
+    const header = (box, selector) => [...box.querySelectorAll(selector)].find(el => !el.closest('.markdown-body'));
+    const authorLink = 'a.author, [data-testid="issue-body-header-author"], [data-testid="avatar-link"], a[data-hovercard-type="user"]';
+    const entries = outermost([...document.querySelectorAll('.markdown-body')].filter(body => visible(body) && !body.closest('a'))).map(body => {
+      let box = body.parentElement;
+      while (box && !header(box, authorLink)) box = box.parentElement;
+      const link = box && header(box, authorLink);
+      return {body, author: (clean(link?.innerText) || clean(link?.querySelector('img[alt]')?.alt)).replace(/^@/, ''),
+        depth: body.closest('.js-nested-comment-container') ? 1 : 0,
+        date: (box && header(box, 'relative-time[datetime], time[datetime]')?.getAttribute('datetime') || '').slice(0, 10)};
+    });
+    // A pull request's title has only a generated class name.
+    const title = '[data-testid="issue-title"], .js-issue-title, bdi.markdown-title, h1 [class*="markdownTitle"]';
+    return thread(clean(document.querySelector(title)?.innerText) || clean(document.title), entries);
+  }
+  // New Reddit names a post's and each comment's author in attributes; old Reddit nests each reply inside its parent.
+  // Reddit's mobile site folds a comment, with its replies, into a details element. The query its browser check adds
+  // to a thread's address is no part of the thread, so its source is the thread's path.
+  function reddit() {
+    const post = document.querySelector('shreddit-post');
+    const old = document.querySelector('#siteTable .thing.link');
+    const href = post?.getAttribute('content-href') || old?.querySelector('a.title')?.getAttribute('href');
+    const target = href && safeLink(href, location.href);
+    const lead = target && !/^(?:www\.|old\.|m\.)?reddit\.com$/.test(new URL(target).hostname)
+      ? [{kind: 'link', text: target, url: target}] : [];
+    const source = location.origin + location.pathname;
+    if (post) return {source, ...thread(clean(post.getAttribute('post-title')) || clean(document.title), [
+      {author: clean(post.getAttribute('author')), body: post.querySelector('[slot="text-body"]')},
+      ...[...document.querySelectorAll('shreddit-comment')].map(comment => ({author: clean(comment.getAttribute('author')),
+        depth: Number(comment.getAttribute('depth')) || 0,
+        body: [...comment.querySelectorAll('[slot="comment"]')].find(slot => slot.closest('shreddit-comment') === comment)}))], lead)};
+    if (!old) return null;
+    return {source, ...thread(clean(old.querySelector('a.title')?.innerText) || clean(document.title), [
+      {author: clean(old.querySelector('.tagline .author')?.innerText), body: old.querySelector('.usertext-body .md')},
+      ...[...document.querySelectorAll('.commentarea .thing.comment')].map(comment => {
+        let depth = 0;
+        for (let up = comment.parentElement; up; up = up.parentElement) if (up.matches('.thing.comment')) depth++;
+        return {author: clean(comment.querySelector(':scope > .entry .author')?.innerText), depth, body: comment.querySelector(':scope > .entry .usertext-body .md')};
+      })], lead)};
+  }
+  // A story links to its article elsewhere; an Ask HN post links to itself and holds text instead. Indents nest replies.
+  // Signed out, an author is only a link to their profile, without the class it has for a signed-in reader.
+  function hackerNews() {
+    const story = document.querySelector('.fatitem');
+    if (!story) return null;
+    const link = story.querySelector('.titleline > a');
+    const url = link && safeLink(link.getAttribute('href'), location.href);
+    const user = '.hnuser, a[href^="user?id="]';
+    return thread(clean(link?.innerText) || clean(document.title), [
+      {author: clean(story.querySelector(user)?.innerText), body: story.querySelector('.toptext')},
+      ...[...document.querySelectorAll('tr.athing.comtr')].map(row => ({author: clean(row.querySelector(user)?.innerText),
+        depth: Number(row.querySelector('td.ind')?.getAttribute('indent')) || 0, body: row.querySelector('.commtext')}))],
+      url && new URL(url).hostname !== location.hostname ? [{kind: 'link', text: url, url}] : []);
+  }
+  // A video saves only the transcript its page shows, which you open below the description. Its lines group into a
+  // paragraph a minute, or less at a chapter, each opening with a link to that moment. YouTube renders it in either of two
+  // panels.
+  function youTube() {
+    const id = new URL(location.href).searchParams.get('v');
+    if (!id) return undefined;
+    const video = 'https://www.youtube.com/watch?v=' + encodeURIComponent(id);
+    const header = 'ytd-transcript-section-header-renderer, timeline-chapter-view-model';
+    const segment = 'ytd-transcript-segment-renderer, transcript-segment-view-model';
+    const parts = [...document.querySelectorAll(header + ', ' + segment)].filter(visible);
+    if (!parts.some(part => part.matches(segment))) return {error: "Open the video's transcript below its description, then try again."};
+    const blocks = [{kind: 'text', text: '[Video not saved offline — see original]', url: video}];
+    const channel = clean(document.querySelector('ytd-watch-metadata ytd-channel-name a')?.innerText);
+    if (channel) blocks.push({kind: 'text', text: channel});
+    let paragraph = null, start = 0;
+    parts.forEach(part => {
+      if (part.matches(header)) { blocks.push({kind: 'heading', level: 2, text: clean(part.innerText)}); paragraph = null; return; }
+      const stamp = clean(part.querySelector('.segment-timestamp, .ytwTranscriptSegmentViewModelTimestamp')?.innerText);
+      const words = clean(part.querySelector('.segment-text, [role="text"]')?.innerText);
+      if (!words) return;
+      const seconds = stamp.split(':').reduce((total, n) => total * 60 + (Number(n) || 0), 0);
+      if (!paragraph || seconds - start >= 60) {
+        start = seconds;
+        paragraph = {kind: 'text', text: stamp, runs: [{text: stamp, url: video + '&t=' + seconds + 's'}, {text: ''}]};
+        blocks.push(paragraph);
+      }
+      paragraph.text += ' ' + words;
+      paragraph.runs[1].text += ' ' + words;
+    });
+    return {title: clean(document.querySelector('ytd-watch-metadata h1')?.innerText) || clean(document.title).replace(/ - YouTube$/, ''), blocks};
+  }
+  const status = isX && location.pathname.match(/^\/(?:([^/]+)|i\/web)\/status(?:es)?\/(\d+)/);
+  const posts = new Map();
+  let last = null;
+  let author = status && status[1] && !['i', 'web'].includes(status[1]) ? status[1].toLowerCase() : '';
+  const clean = s => (s || '').replace(/\u00a0/g, ' ').trim();
+  // display:contents wrappers have no boxes of their own but still show their children.
+  const visible = el => !!(el.getClientRects().length || getComputedStyle(el).display === 'contents')
+    && !['hidden', 'collapse'].includes(getComputedStyle(el).visibility);
+  // A loaded image's pixel size lets the reader hold its space while the saved copy downloads.
+  const image = el => ({kind: 'image', url: el.currentSrc || el.src,
+    text: el.alt || 'Image', ...(el.naturalWidth > 0 && el.naturalHeight > 0 ? {width: el.naturalWidth, height: el.naturalHeight} : {})});
+  // X plays a GIF from one mp4 file, which is kept. A video streams from a blob: URL, so only its poster frame is kept,
+  // linked to the original. A video without a poster stays a linked note.
+  function media(video, link) {
+    const clip = [video.currentSrc || video.src, ...[...video.querySelectorAll('source')].map(s => s.src)]
+      .find(src => /^https:\/\/video\.twimg\.com\/tweet_video\/[^?#]+\.mp4(\?|$)/.test(src || ''));
+    const poster = /^https:/.test(video.poster) ? video.poster : '';
+    if (clip && poster) return {kind: 'image', url: poster, text: 'GIF', video: clip};
+    if (poster) return {kind: 'image', url: poster, text: 'Video not saved offline — see original', link};
+    return {kind: 'text', text: '[Video not saved offline — see original]', url: link};
+  }
+  const emoji = el => (el.currentSrc || el.src || '').includes('/emoji/') && !!el.alt;
+  // Only web links without credentials stay links; javascript: and user:pass@ links fall back to plain text.
+  const safeLink = (href, from = source) => {
+    try {
+      const link = new URL(href, from);
+      return /^https?:$/.test(link.protocol) && !link.username && !link.password ? link.href : null;
+    } catch (_) { return null; }
+  };
+  // Runs keep link destinations for the app to render. Like innerText they skip hidden text, and X shows post text pre-wrapped, so line breaks stay.
+  // skip names parts a page keeps for itself, such as buttons, which a table's cells leave out, inside links too.
+  // collapse shows source line breaks and indents as single spaces, as the browser does, for text that isn't pre-wrapped.
+  function textRuns(el, from = source, skip = null, collapse = false) {
+    const runs = [];
+    const add = (text, url) => {
+      let last = runs[runs.length - 1];
+      if (collapse && last) {
+        if (/[ \n]$/.test(last.text)) text = text.replace(/^ /, '');
+        if (text.startsWith('\n')) last.text = last.text.replace(/ $/, '');
+        if (!last.text) { runs.pop(); last = runs[runs.length - 1]; }
+      }
+      if (!text) return;
+      if (last && last.url === url) last.text += text;
+      else runs.push(url ? {text, url} : {text});
+    };
+    const walk = (node, linked) => {
+      if (node.nodeType === Node.TEXT_NODE) { add((collapse ? node.textContent.replace(/[ \t\n\r\f]+/g, ' ') : node.textContent).replace(/\u00a0/g, ' '), linked); return; }
+      if (node.nodeType !== Node.ELEMENT_NODE || !visible(node) || skip && node.matches(skip)) return;
+      if (node.tagName === 'IMG') { if (emoji(node)) add(node.alt, linked); return; }
+      if (node.tagName === 'BR') { add('\n', linked); return; }
+      // innerText breaks the line around each block box, and `text` comes from innerText, so runs match it. Table cells also
+      // count flex and grid boxes, as innerText does; other text keeps the narrower rule its X fixtures cover.
+      const block = (collapse ? /^(block|list-item|flex|grid|flow-root|table)$/ : /^(block|list-item)$/).test(getComputedStyle(node).display);
+      const newLine = () => { if (block && runs.length && !runs[runs.length - 1].text.endsWith('\n')) add('\n', linked); };
+      newLine();
+      const url = node.tagName === 'A' && node.hasAttribute('href') ? safeLink(node.getAttribute('href'), from) : null;
+      if (url && !skip) add(node.innerText.replace(/\u00a0/g, ' '), url);
+      else node.childNodes.forEach(child => walk(child, url || linked));
+      newLine();
+    };
+    el.childNodes.forEach(child => walk(child));
+    while (runs.length && !runs[0].text.trim()) runs.shift();
+    while (runs.length && !runs[runs.length - 1].text.trim()) runs.pop();
+    if (runs.length) {
+      runs[0].text = runs[0].text.trimStart();
+      runs[runs.length - 1].text = runs[runs.length - 1].text.trimEnd();
+    }
+    return runs;
+  }
+
+  // A post is named by its own timestamp link; links in its text, quoted posts, and ads don't count.
+  function identify(card) {
+    const own = selector => [...card.querySelectorAll(selector)].filter(el =>
+      el.closest('article') === card && !el.closest('[data-testid="quoteTweet"]'));
+    // X's video player is marked for placement tracking too, so a marker means an ad unless it holds only a video.
+    if ([...card.querySelectorAll('[data-testid="placementTracking"]')].some(el => !el.querySelector('video, [data-testid="videoPlayer"]')
+        || el.querySelector('[data-testid="User-Name"], [data-testid="tweetText"]'))
+      || /\b(Ad|Promoted)\b/.test(card.querySelector('[data-testid="socialContext"]')?.innerText || '')) return null;
+    // A quoted post can show its own unlinked time first, so the post's time is the first one inside a status link.
+    const linked = own('time').find(el => /\/status\/\d+/.test(el.closest('a')?.getAttribute('href') || ''));
+    const time = linked || own('time')[0];
+    // Anonymous X pages use semantic articles and timestamp links, without test IDs. On a desktop they have no time element
+    // either: the linked post's time link marks the current page, and a reply's has an id ending in -time.
+    const timestamp = linked?.closest('a') || own('a[href*="ct=engagement_view_post"]')[0]
+      || own('a[href*="/status/"][aria-current="page"]')[0] || own('a[href*="/status/"][id$="-time"]')[0];
+    const link = timestamp ? new URL(timestamp.getAttribute('href'), source).href : '';
+    const match = link.match(/\/([^/]+)\/status\/(\d+)/);
+    return match ? {card, own, time, timestamp, match} : null;
+  }
+
+  // Only the quote's timestamp link names it. Links in its text can point anywhere, so without one the note stays unlinked.
+  function quotePlaceholder(quote) {
+    const quoted = quote.querySelector('time')?.closest('a');
+    const quotedMatch = quoted && new URL(quoted.getAttribute('href'), source).href.match(/\/([^/]+)\/status\/(\d+)/);
+    const placeholder = {kind:'text', text:'[Quoted post — see original]'};
+    if (quotedMatch) placeholder.url = 'https://x.com/' + quotedMatch[1] + '/status/' + quotedMatch[2];
+    // The quote's own words are kept with its author's handle, from its link or else its name line, for withQuotes() to
+    // move out of the blocks, which hold only the words of the posts' own author.
+    const words = quote.querySelector('[data-testid="tweetText"], [dir="auto"].whitespace-pre-wrap');
+    const text = words && visible(words) ? clean(words.innerText) : '';
+    const handle = quotedMatch ? quotedMatch[1] : clean(quote.querySelector('[data-testid="User-Name"]')?.innerText).match(/@(\w{1,15})/)?.[1];
+    if (text) placeholder.quoted = {...(handle ? {author: handle} : {}), text, ...(placeholder.url ? {url: placeholder.url} : {})};
+    return placeholder;
+  }
+  // A saved document lists quoted posts in quotes, and each placeholder names its own by its index there as quote.
+  const withQuotes = doc => {
+    const quotes = [];
+    const blocks = doc.blocks.map(({quoted, ...block}) => quoted ? (quotes.push(quoted), {...block, quote: quotes.length - 1}) : block);
+    return {...doc, blocks, ...(quotes.length ? {quotes} : {})};
+  };
+
+  // X drops a link from the end of a post's text and shows it as a card, often several anchors to one t.co link: an
+  // image, its site and title, or a "From site" line. The longest text names the link, as its first two lines, so the
+  // title wins; anchors without text fall back to their label. A card with neither is named by its image's description,
+  // or else its link.
+  function cards(own, text) {
+    const found = new Map(), unnamed = new Map();
+    own('a[href]').forEach(a => {
+      const url = safeLink(a.getAttribute('href'));
+      if (!url || new URL(url).hostname !== 't.co' || text?.contains(a) || !visible(a)) return;
+      const label = clean(a.innerText).split(/\s*\n\s*/).filter(Boolean).slice(0, 2).join(' · ') || clean(a.getAttribute('aria-label'));
+      if (!found.has(url)) { found.set(url, ''); unnamed.set(url, url); }
+      if (label.length > found.get(url).length) found.set(url, label);
+      const described = clean(a.querySelector('img[alt]')?.alt);
+      if (described && unnamed.get(url) === url) unnamed.set(url, described);
+    });
+    return [...found].map(([url, label]) => { const name = label || unnamed.get(url); return {kind: 'text', text: name, runs: [{text: name, url}]}; });
+  }
+
+  // Your bookmarks page lists posts by many authors. Each is kept once, in page order, as X scrolls it away.
+  const listing = isX && /^\/i\/(?:bookmarks(?:\/\d+)?|history)\/?$/.test(location.pathname);
+  const bookmarks = new Map();
+  function scanBookmarks() {
+    // A quoted post can render as an article of its own inside the post that quotes it.
+    [...document.querySelectorAll('article')].filter(card => !card.parentElement?.closest('article')).map(identify).filter(Boolean)
+      .forEach(({own, match}) => {
+        // An X Article's card shows its cover, then its title as the first text outside the author's name.
+        const article = !!own('[data-testid="article-cover-image"]').length;
+        const title = article ? clean(own('[dir="auto"]').find(el => !el.closest('[data-testid="User-Name"], [data-testid="tweetText"]')
+          && clean(el.innerText))?.innerText) : '';
+        const words = own('[data-testid="tweetText"], [dir="auto"].whitespace-pre-wrap')[0];
+        const text = title || clean(words?.innerText) || cards(own, words)[0]?.text || '';
+        const kept = bookmarks.get(match[2]);
+        if (!kept || text.length > kept.text.length)
+          bookmarks.set(match[2], {url: 'https://x.com/' + match[1] + '/status/' + match[2], author: match[1], text, article});
+      });
+  }
+
+  function scan() {
+    if (listing && pageKey(location.href) === key) { scanBookmarks(); return; }
+    if (!isX || !status || pageKey(location.href) !== key) return;
+    const found = [...document.querySelectorAll('article')].map(identify).filter(Boolean);
+    // Right after navigating to another post, X still shows the previous one, so wait until this post is on the page.
+    if (!posts.has(status[2]) && !found.some(post => post.match[2] === status[2])) return;
+    found.forEach(({card, own, time, timestamp, match}) => {
+      if (match[2] === status[2]) author = match[1].toLowerCase();
+      if (!author || match[1].toLowerCase() !== author) return;
+      const text = own('[data-testid="tweetText"], [dir="auto"].whitespace-pre-wrap')[0];
+      const blocks = [];
+      let body = null;
+      // Empty text doesn't count, so a post X renders without readable content is refused instead of saved blank.
+      if (text && visible(text) && !text.closest('[data-testid="quoteTweet"]')) {
+        const runs = textRuns(text);
+        // innerText drops emoji alt text, so a post with emoji images takes its text from the runs.
+        const words = [...text.querySelectorAll('img')].some(emoji) ? clean(runs.map(run => run.text).join('')) : clean(text.innerText);
+        if (words) {
+          // Only posts with a real link carry runs, so every other post keeps the plain text block.
+          body = {kind: 'text', text: words};
+          if (runs.some(run => run.url)) body.runs = runs;
+          blocks.push(body);
+        }
+      }
+      // Photo containers inside quoted posts are deliberately excluded. Anonymous X on a desktop shows a photo beside its
+      // link instead of inside it.
+      const photo = 'a[href*="/status/' + match[2] + '/photo/"]';
+      own('[data-testid="tweetPhoto"] img, ' + photo + ' img, :has(> ' + photo + ') img[src^="https://pbs.twimg.com/media/"]').forEach(img => {
+        if (visible(img)) blocks.push(image(img));
+      });
+      const original = 'https://x.com/' + match[1] + '/status/' + match[2];
+      own('video').forEach(video => { if (visible(video)) blocks.push(media(video, original)); });
+      blocks.push(...cards(own, text));
+      const quote = card.querySelector('[data-testid="quoteTweet"], article');
+      if (quote) blocks.push(quotePlaceholder(quote));
+      if (!blocks.length) return;
+      blocks.push({kind: 'link', text: time?.dateTime || clean(timestamp.innerText) || 'Original post', url: original});
+      // X re-renders a post scrolled out of view collapsed behind "Show more", so the longer text already captured
+      // takes the place of the newer render's.
+      const kept = posts.get(match[2])?.body;
+      if (kept && (!body || body.text.length < kept.text.length)) {
+        if (body) blocks[0] = kept; else blocks.unshift(kept);
+        body = kept;
+      }
+      posts.set(match[2], {id: match[2], blocks, body});
+      last = card;
+    });
+  }
+
+  // A part, such as a comment or a selection, is read as it is: no title, no X post rules, and nothing cut after a body.
+  // range limits the part to the text it covers.
+  function article(given = null, {part = false, range = null} = {}) {
+    const xArticle = isX && !part ? document.querySelector('[data-testid="twitterArticleReadView"]') : null;
+    // Anonymous status pages render the Article inline, marked by data-article-part instead of test IDs.
+    const xBody = isX && !part ? document.querySelector('[data-testid="twitterArticleRichTextView"], [data-article-part="body"]') : null;
+    const root = given || (isX ? xArticle || xBody : blogPost() || readablePost());
+    const substack = root.matches(substackBody);
+    // Substack's title sits above its post body, outside root, as does the title of a post without <article>: the page's
+    // only h1. A post without an h1 of its own, where that h1 names the site or book, is titled by its first heading when
+    // the tab's title holds it.
+    const h1s = document.querySelectorAll('h1');
+    const lead = !isX && !part && !substack && !root.querySelector('h1') && [...root.querySelectorAll('h2, h3')].find(h => visible(h) && clean(h.innerText));
+    const named = lead && document.title.toLowerCase().includes(clean(lead.innerText).toLowerCase()) ? lead : null;
+    const heading = isX ? document.querySelector('[data-testid="twitter-article-title"], [data-article-part="title"]')
+      : substack ? document.querySelector('h1.post-title') : named || (root.tagName !== 'ARTICLE' && h1s.length === 1 ? h1s[0] : null);
+    const title = part ? '' : clean(heading?.innerText || root.querySelector('h1')?.innerText || document.title);
+    // A blog can switch posts in place (a hash route or pushState), so its links follow the page as it is now.
+    const here = isX ? source : location.href;
+    // Relative links resolve as the page resolves them, which a <base> element changes.
+    const base = document.querySelector('base[href]') ? document.baseURI : here;
+    const blocks = [];
+    // Starlight docs put their notes, tips, and cautions in an <aside> inside the page body.
+    const excluded = 'nav,footer,aside:not(.starlight-aside),.sl-heading-wrapper > .sl-anchor-link,script,style,noscript,form,button,[role="navigation"],[hidden],[aria-hidden="true"]'
+      + (isX ? '' : ',' + signupWidgets) + (!isX && !part && root !== blogPost() ? ',' + meteredGate : '') + (substack ? ',.subscription-widget-wrap,.button-wrapper' : '');
+    // A hidden or empty match is a theme's leftover.
+    const shown = el => { const hidden = el.closest(excluded); return !(hidden && root.contains(hidden)) && visible(el) && el.innerText.trim(); };
+    // A root that is itself the marked body, on a page without <article>, holds only the post, so none of it is cut.
+    const bodies = outermost(part || isX || substack || root.tagName !== 'ARTICLE' ? [] : [...root.querySelectorAll(blogBody)].filter(shown));
+    const body = bodies.length === 1 ? bodies[0] : null;
+    let pending = [], pendingContext = {}, skippedTitle = false;
+    let lastListBlock = null, lastListContext = null;
+    function flush() {
+      while (pending.length && !pending[0].text.trim()) pending.shift();
+      while (pending.length && !pending[pending.length-1].text.trim()) pending.pop();
+      if (pending.length) {
+        pending[0].text = pending[0].text.trimStart();
+        pending[pending.length-1].text = pending[pending.length-1].text.trimEnd();
+        const text = pending.map(r => r.text).join('');
+        if (text && pendingContext === lastListContext && blocks[blocks.length-1] === lastListBlock) {
+          lastListBlock.text += '\n\n' + text;
+          lastListBlock.runs.push({text: '\n\n'}, ...pending);
+        } else if (text) {
+          blocks.push({...pendingContext, text, runs: pending});
+          if (pendingContext.kind === 'listItem') { lastListBlock = blocks[blocks.length-1]; lastListContext = pendingContext; }
+        }
+      }
+      pending = [];
+    }
+    function append(text, marks, context) {
+      if (!text) return;
+      if (!pending.length) pendingContext = context;
+      const last = pending[pending.length-1];
+      if (last && ['bold','italic','code','url'].every(key => last[key] === marks[key])) last.text += text;
+      else pending.push({...marks, text});
+    }
+    // A table of data keeps its rows and columns. One that lays out the page, around images, media, headings, lists,
+    // code, or another table, is read as the blocks inside it. Only the parts the page shows count, but a cell the page
+    // hides and still leaves room for stays as an empty cell, so the cells after it keep their columns.
+    const showsPart = el => visible(el) && !el.closest(excluded);
+    const dataTable = node => ![...node.querySelectorAll('table, img, video, audio, iframe, h1, h2, h3, h4, h5, h6, ul, ol, pre, blockquote')].some(showsPart)
+      && [...node.rows].some(row => showsPart(row) && [...row.cells].filter(showsPart).length > 1);
+    function table(node) {
+      const cells = new Map([...node.rows].map(row => [row, showsPart(row) ? [...row.cells].filter(cell => cell.getClientRects().length) : []]));
+      // Each group counts its kept rows once, as running totals, so a span is one subtraction even in a long table.
+      const totals = new Map();
+      const keptBefore = group => {
+        if (!totals.has(group)) { const sums = [0]; for (const row of group.rows) sums.push(sums[sums.length - 1] + (cells.get(row).length ? 1 : 0)); totals.set(group, sums); }
+        return totals.get(group);
+      };
+      const rows = [...node.rows].filter(row => cells.get(row).length).map(row => cells.get(row).map(cell => {
+        const runs = showsPart(cell) ? textRuns(cell, base, excluded, true) : [];
+        const kept = {text: clean(runs.map(run => run.text).join(''))};
+        if (runs.some(run => run.url)) kept.runs = runs;
+        if (cell.tagName === 'TH') kept.header = true;
+        if (cell.colSpan > 1) kept.colspan = cell.colSpan;
+        // A span counts the kept rows it covers in its own group, and 0 covers the rest of the group.
+        if (cell.rowSpan !== 1) {
+          const sums = keptBefore(row.parentElement), from = row.sectionRowIndex, end = sums.length - 1;
+          const down = sums[cell.rowSpan === 0 ? end : Math.min(from + cell.rowSpan, end)] - sums[from];
+          if (down > 1) kept.rowspan = down;
+        }
+        return kept;
+      }));
+      const captionRuns = node.caption && showsPart(node.caption) ? textRuns(node.caption, base, excluded, true) : [];
+      const caption = clean(captionRuns.map(run => run.text).join(''));
+      // The cells as text, a row to a line, so search reads the table too.
+      const text = [caption, ...rows.map(row => row.map(cell => cell.text).join('\t'))].filter(Boolean).join('\n');
+      return {kind: 'table', rows, ...(caption ? {caption} : {}), ...(captionRuns.some(run => run.url) ? {captionRuns} : {}), text};
+    }
+    const inNotes = node => !!(node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement)?.closest(endnotes);
+    function walk(node, context = {kind:'text'}, marks = {}) {
+      if (range && !range.intersectsNode(node)) return;
+      // The header and cover image before the body stay; everything after it but endnotes goes.
+      if (body && !inNotes(node) && (body.compareDocumentPosition(node) & (Node.DOCUMENT_POSITION_FOLLOWING | Node.DOCUMENT_POSITION_CONTAINED_BY))
+          === Node.DOCUMENT_POSITION_FOLLOWING) {
+        if (node.nodeType === Node.ELEMENT_NODE && node.querySelector(endnotes)) node.childNodes.forEach(child => walk(child, context, marks));
+        return;
+      }
+      if (node.nodeType === Node.TEXT_NODE) {
+        let text = node.textContent;
+        if (node === range?.endContainer) text = text.slice(0, range.endOffset);
+        if (node === range?.startContainer) text = text.slice(range.startOffset);
+        append(marks.code ? text : text.replace(/\s+/g, ' '), marks, context);
+        return;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE || node.matches(excluded) || !visible(node)) return;
+      if (xArticle && (node.matches('[data-testid="twitter-article-title"]')
+          || node.getAttribute('role') === 'group' && !xBody?.contains(node))) return;
+      if (isX && !part && node !== root && !node.contains(xBody) && node.matches('article, [data-testid="tweet"], [data-testid="quoteTweet"]')) { flush(); blocks.push(quotePlaceholder(node)); return; }
+      const tag = node.tagName;
+      if (/^H[1-6]$/.test(tag) && !skippedTitle && clean(node.innerText) === title) { skippedTitle = true; return; }
+      if (tag === 'IMG') {
+        if (emoji(node)) { append(node.alt, marks, context); return; }
+        // naturalWidth stays 0 until a lazy image loads, so an unloaded one is judged by its layout width instead.
+        flush(); if (node.naturalWidth >= 120 || node.naturalWidth === 0 && node.getBoundingClientRect().width >= 120) blocks.push(image(node)); return;
+      }
+      if (tag === 'VIDEO') { flush(); blocks.push(media(node, here)); return; }
+      if (tag === 'IFRAME' || tag === 'AUDIO') {
+        flush(); blocks.push({kind:'text', text:'[Embedded media not saved offline — see original]', url: here}); return;
+      }
+      if (tag === 'BR') { append('\n', marks, context); return; }
+      const pre = tag === 'PRE' ? node : tag === 'MDN-CODE-EXAMPLE' && node.shadowRoot?.querySelector('pre');
+      if (pre) {
+        flush(); blocks.push({kind:'code', text:pre.innerText.replace(/^\n|\n$/g, '')}); return;
+      }
+      if (tag === 'TABLE' && dataTable(node)) { flush(); blocks.push(table(node)); return; }
+      if (tag === 'UL' || tag === 'OL') {
+        flush();
+        let number = Number(node.getAttribute('start')) || 1;
+        const depth = Number(context.depth || 0) + 1;
+        [...node.children].forEach(li => {
+          if (li.tagName !== 'LI') return;
+          if (li.hasAttribute('value')) number = Number(li.getAttribute('value')) || number;
+          walk(li, {kind:'listItem', depth, marker:tag === 'OL' ? (number++) + '.' : '•'});
+          flush();
+        });
+        return;
+      }
+      let next = context;
+      if (/^H[1-6]$/.test(tag)) next = {kind:'heading', level:Math.max(2,Number(tag[1]))};
+      if (tag === 'BLOCKQUOTE') next = {kind:'quote'};
+      const boundary = /^(P|DIV|SECTION|ARTICLE|MAIN|BLOCKQUOTE|LI|H[1-6]|TR|TD|TH)$/.test(tag)
+        || /^(block|flex|grid|table-row)$/.test(getComputedStyle(node).display);
+      if (boundary) flush();
+      const style = {...marks};
+      const computed = getComputedStyle(node);
+      if (Number(computed.fontWeight) >= 600 || computed.fontWeight === 'bold') style.bold = true;
+      if (computed.fontStyle === 'italic') style.italic = true;
+      if (tag === 'STRONG' || tag === 'B') style.bold = true;
+      if (tag === 'EM' || tag === 'I') style.italic = true;
+      if (tag === 'CODE') style.code = true;
+      if (tag === 'A' && node.hasAttribute('href')) try {
+        const link = new URL(node.getAttribute('href'), base);
+        if (/^https?:$/.test(link.protocol) && !link.username && !link.password) style.url = link.href;
+      } catch (_) { }
+      node.childNodes.forEach(child => walk(child, next, style));
+      if (boundary) flush();
+    }
+    if (isX && !part && !xArticle) {
+      const cover = document.querySelector('[data-article-part="cover"] img');
+      if (cover && !root.contains(cover)) blocks.push(image(cover));
+    }
+    walk(root); flush();
+    // A blog post often ends with the author asking you to subscribe, as a paragraph whose link starts with the invitation,
+    // as in "Subscribe to my newsletter". "Subscriber growth" and code such as PushManager.subscribe() don't count.
+    while (!isX && !part && blocks[blocks.length-1]?.kind === 'text'
+        && blocks[blocks.length-1].runs?.some(r => r.url && !r.code && /^subscrib(e|ing)\b/i.test(r.text.trim()))) blocks.pop();
+    return {title, blocks};
+  }
+
+  const articleView = '[data-testid="twitterArticleReadView"], [data-testid="twitterArticleRichTextView"], [data-article-part="body"]';
+  // Text capture keeps, without titles, page clutter, or images, so loading and saving judge the same thing. Off X the
+  // notes Xave adds for embeds don't count either, so a post of unloaded embeds waits for its text. A table counts only
+  // its cells, not its caption or the tabs and line breaks between them, so a table of empty cells still loading waits too.
+  const readable = result => result.blocks.filter(b => isX ? b.kind !== 'image' : b.kind === 'code' || b.kind === 'table' || b.runs)
+    .map(b => b.kind === 'table' ? b.rows.flat().map(cell => cell.text).join('') : b.text || '').join('').length;
+  // Polled by the app so the capture screen can say how much of the thread has loaded, and so it can
+  // save without a tap once the linked post or the Article's text stops changing.
+  function summary() {
+    if (pageKey(location.href) !== key) return {article: false, status: false, posts: 0, linked: false, articleLength: 0, below: false};
+    scan();
+    const view = isX && document.querySelector(articleView);
+    // A blog post counts once it holds the text capture() needs, so auto-save waits for text that loads after the page.
+    const site = sitePage();
+    const post = !isX && site === undefined && (blogPost() || readablePost());
+    const found = site?.blocks ? site : post ? article(post) : null;
+    const blogText = found ? readable(found) : 0;
+    // A post taller than the screen can hide the start of the next one, which X loads only once it scrolls into view.
+    const below = !!last && last.isConnected && last.getBoundingClientRect().bottom > window.innerHeight;
+    // A site's check can look like a post, so nothing saves or stops for a paywall until the page it loads arrives.
+    const waiting = checking(), response = httpStatus();
+    return {article: (!!view || blogText >= 100) && !waiting && response < 400, status: !!status, posts: posts.size, linked: !!status && posts.has(status[2]),
+      articleLength: view ? view.innerText.length : blogText,
+      // Even a 404 can carry the site's feed and article markup. Only wait for a post on a successful page.
+      refused: !isX && document.readyState === 'complete' && !waiting
+        && (response >= 400 || site === undefined && !post && ((!hasFeed() && !declaresArticle()) || severalPosts())),
+      paywall: !!post && !waiting && response < 400 && paid(post), httpStatus: response, below};
+  }
+
+  function capture() {
+    if (pageKey(location.href) !== key) return JSON.stringify({error:'The page changed. Reload it, then tap Capture.'});
+    if (httpStatus() >= 400) return JSON.stringify({error: 'This page returned error ' + httpStatus() + ' and has nothing to save.'});
+    const site = sitePage();
+    if (site?.error) return JSON.stringify({error: site.error});
+    if (site !== undefined) {
+      if (!site || readable(site) < 100) return JSON.stringify({error:'Not enough text to save. Wait for the page to load, then try again.'});
+      return JSON.stringify({source: location.href, ...site, ...feedOf()});
+    }
+    const post = !isX && (blogPost() || readablePost());
+    if (!isX && !post) return JSON.stringify({error:"Xave couldn't find a single article on this page."});
+    scan();
+    if (status && !document.querySelector(articleView)) {
+      if (!posts.has(status[2])) return JSON.stringify({error: 'The linked post isn\'t loaded. Open it, then try again.'});
+      // Snowflake IDs sort chronologically without floating-point precision loss.
+      const ordered = [...posts.values()].sort((a,b) => a.id.length-b.id.length || a.id.localeCompare(b.id));
+      return JSON.stringify(withQuotes({title: '@' + author + ' · ' + ordered.length + (ordered.length === 1 ? ' post' : ' posts'),
+        source, blocks: ordered.flatMap((p,i) => i ? [{kind:'divider'}, ...p.blocks] : p.blocks)}));
+    }
+    if (isX && !document.querySelector(articleView)) return JSON.stringify({error:'Open a post or an X Article, then try again.'});
+    const result = article(post || null);
+    if (readable(result) < 100 && !isX && paid(post))
+      return JSON.stringify({error:'Subscribers only. Sign in on the page, then tap Capture.'});
+    if (readable(result) < 100)
+      return JSON.stringify({error:'Not enough text to save. Wait for the page to load, then try again.'});
+    // A blog keeps no state between polls, so its source is the page as it is now, including a route in its fragment.
+    return JSON.stringify(withQuotes({...result, source: isX ? source : location.href, ...(isX ? {} : feedOf())}));
+  }
+  // Only the selected text, read the way capture() reads an article, saves under the page's title.
+  function selection(embedded = false) {
+    const chosen = document.getSelection();
+    const range = chosen?.rangeCount && !chosen.isCollapsed ? chosen.getRangeAt(0) : null;
+    const common = range?.commonAncestorContainer;
+    const root = common && (common.nodeType === Node.ELEMENT_NODE ? common : common.parentElement);
+    const blocks = root ? article(root, {part: true, range}).blocks : [];
+    if (!blocks.length) return JSON.stringify({error: range
+      ? "Xave can't save this selection. Select text in the article body."
+      : 'Select some text on the page first.'});
+    const page = embedded ? window.top.document : document;
+    return JSON.stringify({title: clean(document.title) || location.hostname, excerpt: true, blocks, source: location.href, ...(isX ? {} : feedOf(page))});
+  }
+  scan();
+  const timer = setInterval(scan, 800);
+  window.addEventListener('pagehide', () => clearInterval(timer), {once:true});
+  const listed = () => { scan(); return JSON.stringify([...bookmarks.values()]); };
+  window.__xaveCollector = {capture, summary, selection, bookmarks: listed, source, key, stop: () => clearInterval(timer)};
+})();

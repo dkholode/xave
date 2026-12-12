@@ -11,7 +11,9 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
@@ -49,6 +51,26 @@ public final class LibraryBackupTest {
 
     private static ByteArrayInputStream asInput(ByteArrayOutputStream backup) {
         return new ByteArrayInputStream(backup.toByteArray());
+    }
+
+    @Test public void transferringAgainAdvancesReadingPositionsWithoutMovingAnotherDeviceBackwards() throws Exception {
+        File library = folder.newFolder("phone", "library");
+        DocumentFiles.writeAtomic(new File(library, A + ".json"), doc("One").toString());
+        DocumentFiles.writeAtomic(new File(library, B + ".json"), doc("Two").toString());
+        Map<String, Float> phone = new HashMap<>();
+        phone.put(A + ".json", 0.25f);
+        phone.put(B + ".json", 0.75f);
+        ByteArrayOutputStream backup = new ByteArrayOutputStream();
+        LibraryBackup.write(library.getParentFile(), backup, phone);
+        File reader = folder.newFolder("reader");
+        Map<String, Float> progress = new HashMap<>();
+        assertEquals(2, LibraryBackup.read(asInput(backup), reader, 4096, progress));
+        assertEquals(Float.valueOf(0.25f), progress.get(A + ".json"));
+        progress.put(A + ".json", 0.6f);
+        progress.put(B + ".json", 0.1f);
+        assertEquals(0, LibraryBackup.read(asInput(backup), reader, 4096, progress));
+        assertEquals(Float.valueOf(0.6f), progress.get(A + ".json"));
+        assertEquals(Float.valueOf(0.75f), progress.get(B + ".json"));
     }
 
     @Test public void aBackupRestoresArticlesAndTheirImagesIntoAnEmptyLibrary() throws Exception {
@@ -219,6 +241,39 @@ public final class LibraryBackupTest {
             LibraryBackup.write(library.getParentFile(), new ByteArrayOutputStream());
             org.junit.Assert.fail("Wrote an article too large to restore");
         } catch (Exception expected) { }
+    }
+
+    @Test public void aFailedSyncRollsBackAnUpdatedArticleAndItsImages() throws Exception {
+        File library = folder.newFolder("reader", "library");
+        File file = new File(library, A + ".json");
+        JSONObject old = doc("Original");
+        DocumentFiles.writeAtomic(file, old.toString());
+        DocumentFiles.writeSummary(file, old);
+        File images = DocumentFiles.images(file);
+        images.mkdirs();
+        Files.write(new File(images, "0.jpg").toPath(), new byte[]{7});
+        JSONObject update = doc("Updated").put("change", 6).put("ancestors", new JSONArray().put(DocumentFiles.revision(old)));
+        update.getJSONArray("blocks").put(new JSONObject().put("kind", "text").put("text", "More"))
+            .put(new JSONObject().put("kind", "image").put("file", "0.jpg").put("url", "https://example.org/p.jpg"));
+        ByteArrayOutputStream backup = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(backup)) {
+            entry(zip, "library/" + A + ".json", update.toString());
+            entry(zip, "images/" + A + "/0.jpg", new byte[]{8});
+            entry(zip, "notes/" + A + ".json", "[{}]");
+            entry(zip, LibraryBackup.COMPLETE, new byte[0]);
+        }
+        Map<String, Float> progress = new HashMap<>();
+        progress.put(file.getName(), 1f);
+        try {
+            LibraryBackup.read(asInput(backup), library.getParentFile(), LibraryBackup.TOTAL_BYTES, progress,
+                (name, article) -> name, article -> false);
+            org.junit.Assert.fail("Accepted an invalid highlight");
+        } catch (org.json.JSONException expected) { }
+        assertEquals("Original", new JSONObject(text(file)).getString("title"));
+        assertEquals("Original", new JSONObject(text(new File(file + ".meta"))).getString("title"));
+        assertEquals(1, images.list().length);
+        assertArrayEquals(new byte[]{7}, Files.readAllBytes(new File(images, "0.jpg").toPath()));
+        assertEquals(Float.valueOf(1f), progress.get(file.getName()));
     }
 
     @Test public void aRestoreThatFailsWhilePublishingTakesBackWhatItAdded() throws Exception {

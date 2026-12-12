@@ -1,0 +1,158 @@
+package dev.xave.reader;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.job.JobInfo;
+import android.app.job.JobParameters;
+import android.app.job.JobScheduler;
+import android.app.job.JobService;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.widget.EditText;
+import android.widget.Toast;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public final class UpdateJob extends JobService {
+    private static final int ID = 32;
+    private static final String SEEN = "seen-posts:";
+    private static final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private volatile boolean stopped;
+
+    private static SharedPreferences prefs(Context context) {
+        return context.getSharedPreferences("subscriptions", MODE_PRIVATE);
+    }
+
+    static Set<String> urls(Context context, String key) {
+        return new HashSet<>(prefs(context).getStringSet(key, Collections.emptySet()));
+    }
+
+    private static synchronized void change(Context context, String key, String value, boolean enable) {
+        Set<String> values = urls(context, key);
+        if (enable) values.add(value); else values.remove(value);
+        prefs(context).edit().putStringSet(key, values).apply();
+    }
+
+    static void checked(Context context, String url) { change(context, "pending", url, false); }
+
+    static void follow(Activity activity, String kind, String url) {
+        String link = url.trim();
+        if (!ReaderDocument.capturable(link)) { toast(activity, "Enter an https link."); return; }
+        boolean enable = !urls(activity, kind).contains(link);
+        change(activity, kind, link, enable);
+        if (!enable) {
+            if ("feeds".equals(kind)) prefs(activity).edit().remove(SEEN + link).apply();
+            else checked(activity, link);
+        }
+        schedule(activity);
+        if (enable) check(activity);
+        else toast(activity, "Stopped following");
+    }
+
+    static void schedule(Context context) {
+        JobScheduler jobs = context.getSystemService(JobScheduler.class);
+        if (urls(context, "feeds").isEmpty() && urls(context, "pages").isEmpty()) jobs.cancel(ID);
+        else if (jobs.getPendingJob(ID) == null) jobs.schedule(new JobInfo.Builder(ID, new ComponentName(context, UpdateJob.class))
+            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPeriodic(4 * 60 * 60 * 1000L).build());
+    }
+
+    static void manage(Activity activity) {
+        List<String> feeds = new ArrayList<>(urls(activity, "feeds"));
+        List<String> entries = new ArrayList<>(feeds);
+        entries.addAll(urls(activity, "pages"));
+        List<String> labels = new ArrayList<>();
+        for (String url : entries) labels.add((labels.size() < feeds.size() ? "Feed · " : "Updates · ") + ReaderDocument.shortLink(url));
+        AlertDialog.Builder dialog = new AlertDialog.Builder(activity).setTitle("Following")
+            .setPositiveButton("Add feed", (d,w) -> {
+                EditText url = new EditText(activity);
+                url.setHint("https://example.org/feed");
+                new AlertDialog.Builder(activity).setTitle("Follow RSS or Atom").setView(url)
+                    .setPositiveButton("Follow", (q,i) -> follow(activity, "feeds", url.getText().toString()))
+                    .setNegativeButton("Cancel", null).show();
+            }).setNegativeButton("Close", null);
+        if (entries.isEmpty()) dialog.setMessage("Follow a feed for new posts or choose Follow updates in a saved article.");
+        else dialog.setNeutralButton("Check now", (d,w) -> check(activity))
+            .setItems(labels.toArray(new String[0]), (d,i) -> new AlertDialog.Builder(activity).setTitle("Stop following?")
+                .setMessage(entries.get(i)).setNegativeButton("Cancel", null).setPositiveButton("Stop", (q,w) ->
+                    follow(activity, i < feeds.size() ? "feeds" : "pages", entries.get(i))).show());
+        dialog.show();
+    }
+
+    private static void check(Activity activity) {
+        Context app = activity.getApplicationContext();
+        worker.execute(() -> {
+            int failed = update(app);
+            activity.runOnUiThread(() -> {
+                CaptureJob.schedule(app);
+                toast(app, failed > 0 ? "Couldn't read " + failed + " feed(s). Check the address and connection."
+                    : "Checked subscriptions. Queued pages save when you leave Xave.");
+            });
+        });
+    }
+
+    private static void toast(Context context, String message) { Toast.makeText(context, message, Toast.LENGTH_LONG).show(); }
+
+    @Override public boolean onStartJob(JobParameters params) {
+        stopped = false;
+        worker.execute(() -> {
+            update(this);
+            new android.os.Handler(getMainLooper()).post(() -> {
+                if (!stopped) { CaptureJob.schedule(this); jobFinished(params, false); }
+            });
+        });
+        return true;
+    }
+
+    @Override public boolean onStopJob(JobParameters params) { stopped = true; return true; }
+
+    private static int update(Context context) {
+        int failed = 0;
+        for (String url : urls(context, "pages")) change(context, "pending", url, true);
+        for (String feed : urls(context, "feeds")) {
+            try {
+                List<String> posts = fetch(feed);
+                if (posts.isEmpty()) throw new java.io.IOException();
+                if (!queueNew(context, feed, posts)) failed++;
+            } catch (Exception e) { failed++; }
+        }
+        return failed;
+    }
+
+    /**
+     * Queues the feed's new posts and remembers them, unless the feed was unfollowed while it was fetched. Returns
+     * whether every new post queued and was remembered.
+     */
+    private static synchronized boolean queueNew(Context context, String feed, List<String> posts) {
+        if (!urls(context, "feeds").contains(feed)) return true;
+        String stored = prefs(context).getString(SEEN + feed, "");
+        List<String> seen = stored.isEmpty() ? Collections.emptyList() : Arrays.asList(stored.split("\n"));
+        ShareQueue queue = new ShareQueue(context.getFilesDir());
+        List<String> unqueued = new ArrayList<>();
+        for (String post : Subscriptions.fresh(seen, posts)) {
+            try { queue.add(post); } catch (Exception e) { unqueued.add(post); }
+        }
+        String remembered = String.join("\n", Subscriptions.remember(seen, posts, unqueued));
+        return prefs(context).edit().putString(SEEN + feed, remembered).commit() && unqueued.isEmpty();
+    }
+
+    private static List<String> fetch(String address) throws Exception {
+        HttpURLConnection connection = (HttpURLConnection)new URL(address).openConnection();
+        connection.setConnectTimeout(10000);
+        connection.setReadTimeout(15000);
+        connection.setRequestProperty("Accept", "application/atom+xml, application/rss+xml, application/xml, text/xml");
+        try (InputStream in = connection.getInputStream()) {
+            return Subscriptions.entries(ImageDownloads.readLimited(in, 2 * 1024 * 1024, Long.MAX_VALUE),
+                connection.getURL().toString());
+        } finally { connection.disconnect(); }
+    }
+}
