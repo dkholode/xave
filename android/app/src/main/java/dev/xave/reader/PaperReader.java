@@ -24,9 +24,13 @@ import android.widget.Toast;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 import org.json.JSONObject;
 
 final class PaperReader extends Dialog {
+    // A save may wait behind a restore. Closing and reopening the reader must queue the next read after it.
+    private static final Executor noteWorker = Executors.newSingleThreadExecutor();
     private final MainActivity activity;
     private final SharedPreferences prefs;
     private final File file;
@@ -52,7 +56,7 @@ final class PaperReader extends Dialog {
         this.nextArticle = nextArticle;
         prefs = activity.getPreferences(0);
         offset = Math.max(0, Math.min(start, text.length() - 1));
-        readNotes();
+        loadNotes(null, false);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         getWindow().setBackgroundDrawable(new ColorDrawable(dark ? Color.BLACK : Color.WHITE));
         LinearLayout root = new LinearLayout(activity);
@@ -225,14 +229,9 @@ final class PaperReader extends Dialog {
 
     int offset() { return offset; }
 
-    private void readNotes() {
-        try { notes = ReadingNotes.read(file); } catch (Exception e) { toast("Couldn't open highlights."); }
-    }
-
     void refresh(float position) {
-        readNotes();
-        if (position > 0) offset = Math.min(text.length() - 1, Math.round(position * text.length()));
-        showAt(offset);
+        loadNotes(null, false);
+        if (position > 0) showAt(Math.round(position * text.length()));
     }
 
     private void notes() {
@@ -272,22 +271,35 @@ final class PaperReader extends Dialog {
         AlertDialog.Builder dialog = new AlertDialog.Builder(activity).setTitle("Highlight").setMessage(mark.optString("quote"))
             .setView(note).setNegativeButton("Close", null).setPositiveButton("Save", (d,w) -> {
                 try {
-                    mark.put("note", note.getText().toString());
-                    write(mark, false);
+                    JSONObject update = new JSONObject(mark.toString()).put("note", note.getText().toString());
+                    loadNotes(update, false);
                 } catch (Exception e) { toast("Couldn't save the highlight."); }
             });
-        if (index >= 0) dialog.setNeutralButton("Remove", (d,w) -> write(mark, true));
+        if (index >= 0) dialog.setNeutralButton("Remove", (d,w) -> loadNotes(mark, true));
         dialog.show();
     }
 
-    private void write(JSONObject mark, boolean remove) {
-        try {
-            ReadingNotes.change(file, mark, remove);
-            notes = ReadingNotes.read(file);
-            showAt(offset);
-            SyncController.sync(activity);
-        }
-        catch (Exception e) { toast("Couldn't save highlights."); }
+    private void loadNotes(JSONObject change, boolean remove) {
+        noteWorker.execute(() -> {
+            if (change != null) {
+                try { ReadingNotes.change(file, change, remove); }
+                catch (Exception e) {
+                    activity.runOnUiThread(() -> toast("Couldn't save highlights."));
+                    return;
+                }
+                SyncController.publish(activity);
+            }
+            try {
+                List<JSONObject> saved = ReadingNotes.read(file);
+                activity.runOnUiThread(() -> {
+                    if (!isShowing() || activity.isDestroyed()) return;
+                    notes = saved;
+                    showAt(offset);
+                });
+            } catch (Exception e) {
+                activity.runOnUiThread(() -> { if (isShowing()) toast("Couldn't open highlights."); });
+            }
+        });
     }
 
     private void save(boolean done) {
