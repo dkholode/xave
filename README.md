@@ -44,7 +44,7 @@ To look the page over first, touch it before it saves. Xave waits until you tap 
 | Turn pages with volume buttons | **⋮ > Settings > Use volume keys** |
 | Save all your X bookmarks | **⋮ > Import > Import X bookmarks** |
 | Save a PDF | **⋮ > Import > Import PDF** |
-| Read one page at a time or highlight text | Tap **Flip pages** in the reader. |
+| Read one page at a time or highlight text | **⋮ > Settings > Reading mode > Flip pages** |
 | Get new posts or edits | In the reader, choose **⋮ > Follow feed** or **Follow updates**. |
 | Find something you saved | **⋮ > Search** looks through titles, authors, and saved text. |
 | Hide what you've finished | Tap **Show unread** above the list. |

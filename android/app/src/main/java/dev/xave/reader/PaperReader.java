@@ -60,7 +60,7 @@ final class PaperReader extends Dialog {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(15), dp(8), dp(15), dp(8));
         top = row(root);
-        control(top, "Close", this::dismiss);
+        control(top, "Back", this::cancel);
         control(top, "Notes", this::notes);
         control(top, "Options", this::options);
         body = new TextView(activity) {
@@ -141,10 +141,12 @@ final class PaperReader extends Dialog {
         boolean reversed = prefs.getBoolean("reverseTaps", false);
         new AlertDialog.Builder(activity).setTitle("Reading options").setItems(new String[]{
             "Highlight or add a note", "Full screen", reversed ? "Tap right to go forward" : "Tap left to go forward",
-            "Smaller text", "Larger text"}, (dialog, which) -> {
+            "Smaller text", "Larger text", "Settings", "Article actions"}, (dialog, which) -> {
                 if (which == 0) mark();
                 else if (which == 1) fullScreen(true);
                 else if (which == 2) prefs.edit().putBoolean("reverseTaps", !reversed).apply();
+                else if (which == 5) activity.settings();
+                else if (which == 6) activity.readerOptions(top);
                 else {
                     float size = body.getTextSize() / getContext().getResources().getDisplayMetrics().scaledDensity;
                     float next = Math.max(12, Math.min(40, size + (which == 3 ? -2 : 2)));
@@ -186,6 +188,11 @@ final class PaperReader extends Dialog {
         progress.setText(String.format(java.util.Locale.getDefault(), "%d / %d", page + 1, pages.size()));
     }
 
+    void jump(int at) {
+        showAt(at);
+        save(false);
+    }
+
     private void turn(int delta) {
         if (pages.isEmpty()) return;
         int next = page + delta;
@@ -217,10 +224,7 @@ final class PaperReader extends Dialog {
         new AlertDialog.Builder(activity).setTitle("Highlights").setItems(titles, (dialog, i) -> {
             JSONObject note = shown.get(i);
             int at = Passages.locate(text, note.optString("quote"), note.optInt("at"));
-            if (at >= 0) {
-                showAt(at);
-                save(false);
-            }
+            if (at >= 0) jump(at);
             edit(note, i);
         }).show();
     }

@@ -2284,7 +2284,6 @@ public class MainActivity extends Activity {
         readerNote = saved;
         saved.setTextColor(muted()); saved.setMaxLines(2); saved.setEllipsize(TextUtils.TruncateAt.END);
         top.addView(saved, new LinearLayout.LayoutParams(0, -2, 1));
-        top.addView(pill("Flip pages", false, this::pages));
         if (captured) noteSaved(documentSaving ? ReaderDocument.savingMessage(doc, 0, 0) : ReaderDocument.savedMessage(doc), !documentSaving);
         top.addView(icon("⋮", "More options", this::readerOptions));
         divider(screen);
@@ -2383,13 +2382,14 @@ public class MainActivity extends Activity {
         loadDocument();
         // The images finished between reading the save and showing it, so nothing else will show them.
         if (documentSaving && !savingImages.contains(file.getName())) showSavedImages(file, null);
-        if (openPaper) { openPaper = false; pages(); }
+        if (openPaper || find == null && getPreferences(0).getBoolean("flipPages", false)) pages();
+        openPaper = false;
     }
 
     private void pages() {
         if (paper != null || currentFile == null) return;
         String text = Passages.text(document);
-        if (text.isEmpty()) { error("This item has no readable text."); return; }
+        if (text.isEmpty()) { paperOffset = -1; return; }
         if (paperOffset < 0) rememberPosition();
         File file = currentFile;
         float ratio = getPreferences(0).getFloat("position:" + file.getName(), 0);
@@ -2399,6 +2399,9 @@ public class MainActivity extends Activity {
         paperOffset = -1;
         paper = new PaperReader(this, file, text, at, dark, zoom);
         PaperReader shown = paper;
+        paper.setOnCancelListener(d -> {
+            if (paper == shown && getPreferences(0).getBoolean("flipPages", false)) onBackPressed();
+        });
         paper.setOnDismissListener(d -> {
             if (paper != shown) return;
             paper = null;
@@ -2535,7 +2538,7 @@ public class MainActivity extends Activity {
         readingProgress.setText(percent + "%");
     }
 
-    private void readerOptions(View anchor) {
+    void readerOptions(View anchor) {
         List<String> items = new ArrayList<>(Arrays.asList("Find", "Share link", "Export", "Open original", "Settings", "Delete"));
         String source = document.optString("source"), feed = document.optString("feed");
         if (!ReaderDocument.webUrl(source)) { items.remove("Open original"); items.remove("Share link"); }
@@ -2558,7 +2561,10 @@ public class MainActivity extends Activity {
                 String fresh = text.substring(at, Math.min(at + 500, text.length()));
                 new AlertDialog.Builder(this).setTitle(old.isEmpty() ? "New text" : "First edit")
                     .setMessage(old.isEmpty() ? fresh : "Before\n" + old + "\n\nNow\n" + fresh)
-                    .setNegativeButton("Close", null).setPositiveButton("Read here", (d,w) -> { paperOffset = at; pages(); }).show();
+                    .setNegativeButton("Close", null).setPositiveButton("Read here", (d,w) -> {
+                        if (paper != null) paper.jump(at);
+                        else { paperOffset = at; pages(); }
+                    }).show();
             }
             else if ("Share link".equals(item)) shareLink();
             else if ("Export".equals(item)) exportDocument();
@@ -2671,6 +2677,7 @@ public class MainActivity extends Activity {
             .setPositiveButton("Find", (d,w) -> {
                 String words = query.getText().toString().trim();
                 if (words.isEmpty() || browser == null) return;
+                if (paper != null) paper.dismiss();
                 startFind(words);
             }).show();
     }
@@ -2712,7 +2719,7 @@ public class MainActivity extends Activity {
             }).show();
     }
 
-    private void settings() {
+    void settings() {
         SharedPreferences prefs = getPreferences(0);
         Dialog dialog = new Dialog(this, dark ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar);
         LinearLayout page = new LinearLayout(this);
@@ -2737,6 +2744,17 @@ public class MainActivity extends Activity {
         scroll.addView(rows);
         page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         section(rows, "Reading");
+        boolean flip = prefs.getBoolean("flipPages", false);
+        setting(rows, "Reading mode  ·  " + (flip ? "Flip pages" : "Scroll"), () ->
+            new AlertDialog.Builder(this).setTitle("Reading mode")
+                .setSingleChoiceItems(new String[]{"Scroll", "Flip pages"}, flip ? 1 : 0, (picker, which) -> {
+                    picker.dismiss();
+                    prefs.edit().putBoolean("flipPages", which == 1).apply();
+                    dialog.dismiss();
+                    if (!"reader".equals(mode)) return;
+                    if (which == 1) pages();
+                    else if (paper != null) paper.dismiss();
+                }).show());
         String theme = prefs.getString("theme", "system");
         setting(rows, "Theme  ·  " + ("system".equals(theme) ? "System" : dark ? "Dark" : "Light"), () -> {
             dialog.dismiss();

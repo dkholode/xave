@@ -76,8 +76,10 @@ If something is missing, press Back to return to the loaded page, scroll further
 
 ## Read
 
-In an article, tap **Flip pages** for a text view. Tap either edge to turn a page or the middle to hide the controls. **Options** changes text size and tap direction. **Close** returns to the original layout with images. Positions across the two layouts are approximate.
+Choose **⋮ > Settings > Reading mode** in the library or reader. Xave remembers your choice across articles.
 
+- **Scroll** is the default and shows the original layout with images.
+- **Flip pages** shows text one page at a time. Tap either edge to turn a page or the middle to hide controls. Use **Options > Settings > Reading mode** to switch back or **Options > Article actions** to find, share or follow. Items without readable text and library search matches open in Scroll. Positions across layouts are approximate.
 - Select words and tap the page number to highlight them or add a note. With no selection, it picks the current sentence. **Notes** opens the article's highlights for editing or removal.
 
 Page Up and Page Down turn one screen at a time. Turn on **⋮ > Settings > Use volume keys** to go forward with volume down and back with volume up.
