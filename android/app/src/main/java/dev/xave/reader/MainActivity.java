@@ -78,7 +78,6 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.IntConsumer;
 
@@ -102,18 +101,13 @@ public class MainActivity extends Activity {
     // Whether the reader has scrolled to the saved reading position. Until then its scroll is not the reading position.
     private boolean positioned;
     private int restoredScroll = -1;
-    private float pausedPosition = -1;
-    private int pausedOffset;
-    private boolean pausedInPages;
     // Counts reader loads, so a reload's position isn't restored by the previous load's late callback.
     private int documentLoads;
-    private volatile File currentFile;
+    private File currentFile;
     private WebView sourceBrowser;
     private String sourceUrl;
     private TextView readingProgress;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
-    private Future<?> passageSearch;
-    private AlertDialog searching;
     // Image downloads run apart from io so they never delay opening, saving, or exporting articles.
     // Static and never shut down, so a capture finishing after its screen closed still saves.
     private static final ExecutorService captures = CapturePage.saves;
@@ -125,7 +119,6 @@ public class MainActivity extends Activity {
     private static final Object deleting = DocumentFiles.changing;
     private boolean pageFailed;
     private boolean foreground;
-    private FolderWatch syncWatch, inboxWatch;
     // Orphaned images come only from a process that died mid-capture, so one check per process is enough.
     private static boolean orphansChecked;
     private volatile int generation;
@@ -141,7 +134,7 @@ public class MainActivity extends Activity {
     private LinearLayout libraryEntries;
     private ListView libraryScroll;
     private LibraryRows libraryRows;
-    // A sync can insert articles above the row we want to return to.
+    // Background saves can insert articles above the row we want to return to.
     private String libraryAnchor;
     private int libraryTop;
     // Bumped for each search, so a slower search of the saved text drops its results once you type more.
@@ -162,13 +155,10 @@ public class MainActivity extends Activity {
     // Set while the reader shows search matches.
     private String finding;
     private TextView findPrev, findNext;
-    private final List<File> session = new ArrayList<>();
     private final ArrayList<Bundle> trail = new ArrayList<>();
-    private int sessionMinutes;
     private PaperReader paper;
     private boolean openPaper;
     private int paperOffset = -1;
-    private TextView sessionPrev, sessionNext;
     // Saves still downloading, by post key. Static so a link opened again from a new screen or activity waits for its save.
     private static final Set<String> saving = Collections.newSetFromMap(new ConcurrentHashMap<>());
     // Saved items whose missing images are downloading, by file name, so a second tap doesn't start a second download.
@@ -180,15 +170,10 @@ public class MainActivity extends Activity {
     private boolean documentSaving;
     // The reader bar's note, and the hint it ends with: the save confirmation and image progress.
     private TextView readerNote;
-    private TextView pauseReading;
     private String readerHint = "";
     // The activity on screen, so a save that outlives the one that started it updates the library you see.
     private static volatile WeakReference<MainActivity> onScreen = new WeakReference<>(null);
 
-    static boolean inUse(File file) {
-        MainActivity screen = onScreen.get();
-        return file.getName().equals(Narration.playing) || screen != null && file.equals(screen.currentFile);
-    }
     // The post whose saved copy this screen already looked up.
     private String checkedKey;
     // Set until that lookup finishes, so an automatic capture can't save a copy it would have found.
@@ -295,7 +280,7 @@ public class MainActivity extends Activity {
             String savedItem = state.getString("savedItem");
             if (savedItem != null && savedItem.equals(new File(savedItem).getName())
                     && new File(library(), savedItem).isFile()) {
-                restoreSession(state);
+                restoreTrail(state);
                 openPaper = state.getBoolean("paper");
                 openSaved(new File(library(), savedItem));
                 restoreAnchor(state);
@@ -308,25 +293,13 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void restoreSession(Bundle state) {
-        sessionMinutes = state.getInt("sessionMinutes");
-        ArrayList<String> names = state.getStringArrayList("session");
-        if (names != null) for (String name : names) {
-            File file = new File(library(), name);
-            if (name.equals(file.getName()) && file.isFile()) session.add(file);
-        }
+    private void restoreTrail(Bundle state) {
         ArrayList<Bundle> history = state.getParcelableArrayList("trail");
         if (history != null) for (Bundle visit : history) {
             String name = visit.getString("file", "");
             File file = new File(library(), name);
             if (name.equals(file.getName()) && file.isFile()) trail.add(visit);
         }
-    }
-
-    private static ArrayList<String> names(List<File> files) {
-        ArrayList<String> result = new ArrayList<>();
-        for (File file : files) result.add(file.getName());
-        return result;
     }
 
     @Override public void onConfigurationChanged(Configuration config) {
@@ -343,8 +316,6 @@ public class MainActivity extends Activity {
         if ("reader".equals(mode) && currentFile != null) {
             state.putString("savedItem", currentFile.getName());
             state.putBoolean("paper", paper != null);
-            state.putStringArrayList("session", names(session));
-            state.putInt("sessionMinutes", sessionMinutes);
             state.putParcelableArrayList("trail", new ArrayList<>(trail));
         }
         if ("online".equals(mode) && browser != null) state.putString("onlineUrl", browser.getUrl());
@@ -378,14 +349,6 @@ public class MainActivity extends Activity {
         if (Intent.ACTION_SEND.equals(intent.getAction()) && "application/pdf".equals(intent.getType())) {
             Uri pdf = intent.getParcelableExtra(Intent.EXTRA_STREAM);
             if (pdf != null && "content".equals(pdf.getScheme())) importPdf(pdf);
-            return;
-        }
-        if ("dev.xave.reader.LISTEN".equals(intent.getAction())) {
-            String name = intent.getStringExtra("article");
-            if (name != null && name.equals(Narration.playing)) {
-                openPaper = true;
-                openSaved(new File(library(), name));
-            }
             return;
         }
         if (!Intent.ACTION_SEND.equals(intent.getAction())) return;
@@ -434,11 +397,9 @@ public class MainActivity extends Activity {
     private int muted() { return dark ? 0xFFAAAAAA : 0xFF555555; }
 
     private void layout(String nextMode) {
-        cancelPassages();
         if (paper != null) { paper.dismiss(); paper = null; }
         else rememberPosition();
         restoredScroll = -1;
-        pausedPosition = -1;
         generation++;
         searchRun++;
         busy = false;
@@ -450,7 +411,7 @@ public class MainActivity extends Activity {
             browser.destroy(); browser = null;
         }
         if (!"library".equals(nextMode)) endUndo();
-        if (!"reader".equals(nextMode)) { session.clear(); trail.clear(); }
+        if (!"reader".equals(nextMode)) trail.clear();
         mode = nextMode;
         screen = new LinearLayout(this);
         screen.setOrientation(LinearLayout.VERTICAL);
@@ -598,31 +559,22 @@ public class MainActivity extends Activity {
         TextView name = label("Xave", 28); name.setTypeface(Typeface.DEFAULT_BOLD); name.setPadding(0, 0, 0, 0);
         top.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
         search = new EditText(this);
-        top.addView(pill("Start reading", false, this::chooseSession));
-        top.addView(icon("⋮", "More options", v -> popup(v, new String[]{"Search", "Search passages", "Highlights",
-                "Select", "Following", "Import", "Sync devices", "Library files", "Auto-save", "Theme",
-                "Sign out of all sites", "About"}, which -> {
+        top.addView(icon("⋮", "More options", v -> popup(v, new String[]{"Search", "Select", "Following",
+                "Import", "Library files", "Settings"}, which -> {
             if (which == 0) { search.setVisibility(View.VISIBLE); search.requestFocus(); }
-            else if (which == 1) queryPassages();
-            else if (which == 2) passages("", true, null);
-            else if (which == 3) showSelection(null);
-            else if (which == 4) UpdateJob.manage(this);
-            else if (which == 5) popup(v, new String[]{"Import X bookmarks", "Import PDF", "Desktop inbox"}, item -> {
+            else if (which == 1) showSelection(null);
+            else if (which == 2) UpdateJob.manage(this);
+            else if (which == 3) popup(v, new String[]{"Import X bookmarks", "Import PDF"}, item -> {
                 if (item == 0) showBookmarks();
-                else if (item == 1) startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                else startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
                     .addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf"), 72);
-                else InboxJob.show(this);
             });
-            else if (which == 6) SyncController.show(this);
-            else if (which == 7) popup(v, new String[]{"Send library", "Back up library", "Restore from backup"}, item -> {
+            else if (which == 4) popup(v, new String[]{"Send library", "Back up library", "Restore from backup"}, item -> {
                 if (item == 0) sendLibrary();
                 else if (item == 1) backUp();
                 else restore();
             });
-            else if (which == 8) chooseSaving();
-            else if (which == 9) chooseTheme();
-            else if (which == 10) signOut();
-            else about();
+            else settings();
         })));
         LinearLayout field = bar();
         field.setBackground(outline(false)); field.setPadding(dp(16), dp(3), dp(3), dp(3));
@@ -664,105 +616,6 @@ public class MainActivity extends Activity {
         if (checkShared) { checkShared = false; saveShared(); }
         // Focus that came back while the reader showed didn't look at the clipboard.
         if (hasWindowFocus() && !busy) offerCopiedLink();
-    }
-
-    private void queryPassages() {
-        EditText query = new EditText(this);
-        query.setHint("Words or ideas you remember");
-        new AlertDialog.Builder(this).setTitle("Search passages").setView(query)
-            .setPositiveButton("Search", (d,w) -> passages(query.getText().toString().trim(), false, null))
-            .setNeutralButton("Search notes", (d,w) -> passages(query.getText().toString().trim(), true, null))
-            .setNegativeButton("Cancel", null).show();
-    }
-
-    private void cancelPassages() {
-        if (passageSearch != null) passageSearch.cancel(true);
-        if (searching != null) searching.dismiss();
-        passageSearch = null;
-        searching = null;
-    }
-
-    private void passages(String query, boolean notes, File from) {
-        if (!notes && query.isEmpty()) return;
-        cancelPassages();
-        int token = generation;
-        AlertDialog progress = new AlertDialog.Builder(this).setMessage(notes ? "Searching highlights…" : "Searching passages…")
-            .setNegativeButton("Cancel", (d,w) -> cancelPassages()).setOnCancelListener(d -> cancelPassages()).create();
-        searching = progress;
-        ui.postDelayed(() -> { if (searching == progress && !isFinishing()) progress.show(); }, 350);
-        passageSearch = io.submit(() -> {
-            List<Recall.Hit> results = Recall.search(newestFirst(library()), from, query, notes);
-            runOnUiThread(() -> {
-                if (searching != progress) return;
-                progress.dismiss();
-                searching = null;
-                passageSearch = null;
-                if (token != generation || isFinishing()) return;
-                if (results.isEmpty()) {
-                    error(notes ? "No matching highlights. In Pages, select text and tap the page number to add one."
-                        : "No matching passages in your library.");
-                    return;
-                }
-                String[] rows = new String[results.size()];
-                for (int i = 0; i < rows.length; i++) {
-                    Recall.Hit hit = results.get(i);
-                    String preview = hit.quote.length() > 220 ? hit.quote.substring(0, 220) + "…" : hit.quote;
-                    rows[i] = hit.title + "\n" + preview + (hit.note.isEmpty() ? "" : "\nNote: " + hit.note);
-                }
-                new AlertDialog.Builder(this).setTitle(notes ? "Highlights" : from != null ? "Related passages" : "Passages")
-                    .setItems(rows, (d, i) -> {
-                        Recall.Hit hit = results.get(i);
-                        if (from == null) openPassage(hit, false);
-                        else new AlertDialog.Builder(this).setTitle("Compare passages")
-                            .setMessage(query + "\n\n" + rows[i]).setNegativeButton("Close", null)
-                            .setPositiveButton("Read here", (dialog, button) -> openPassage(hit, true)).show();
-                    }).show();
-            });
-        });
-    }
-
-    private void openPassage(Recall.Hit hit, boolean nested) {
-        if (busy) return;
-        if (!nested) rememberLibraryScroll();
-        busy = true;
-        load(hit.file, null, () -> {
-            if (nested) rememberVisit();
-            paperOffset = hit.offset;
-            openPaper = true;
-        });
-    }
-
-    private void chooseSession() {
-        if (busy) return;
-        int[] budgets = {5, 15, 30, 60};
-        SharedPreferences prefs = getPreferences(0);
-        android.widget.CheckBox complete = new android.widget.CheckBox(this);
-        complete.setText("Only items with all images saved");
-        complete.setChecked(prefs.getBoolean("completeImages", false));
-        new AlertDialog.Builder(this).setTitle("How much time do you have?")
-            .setView(complete)
-            .setItems(new String[]{"5 minutes", "15 minutes", "30 minutes", "1 hour"}, (dialog, which) -> {
-                int token = generation;
-                boolean offline = complete.isChecked();
-                prefs.edit().putBoolean("completeImages", offline).apply();
-                io.execute(() -> {
-                    List<File> files = Arrays.asList(newestFirst(library()));
-                    ReadingSession plan = ReadingSession.plan(files, positions(files), budgets[which],
-                        prefs.getInt("readingPace", ReadingSession.WORDS_PER_MINUTE), offline);
-                    runOnUiThread(() -> {
-                        if (token != generation || busy || isFinishing()) return;
-                        if (plan.items.isEmpty()) {
-                            error(offline ? "No unread items fit. Try a longer time or include items with missing images."
-                                : "No unread items fit this session. Try a longer time or save something new.");
-                            return;
-                        }
-                        session.clear();
-                        session.addAll(plan.items);
-                        sessionMinutes = plan.minutes;
-                        openSaved(session.get(0));
-                    });
-                });
-            }).show();
     }
 
     /** Rebuilds only the list, so a save finishing in the background shows up without clearing a link you are typing. */
@@ -1521,7 +1374,6 @@ public class MainActivity extends Activity {
                         ui.post(() -> Toast.makeText(app, "Couldn't finish replacing the old copy. Check your highlights.", Toast.LENGTH_LONG).show());
                     }
                 }
-                if (replaces != null || !downloaded.isEmpty()) SyncController.publish(app);
                 Map<String, ReaderDocument.Picture> pictures = opened.get() ? null : pictures(saved, file, light);
                 savingImages.remove(file.getName());
                 runOnUiThread(() -> {
@@ -2384,14 +2236,6 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void stepSession(int direction) {
-        int index = session.indexOf(currentFile);
-        if (busy || index < 0 || !trail.isEmpty()) return;
-        int next = index + direction;
-        if (next == session.size()) showLibrary();
-        else if (next >= 0) openSaved(session.get(next));
-    }
-
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         int code = event.getKeyCode();
         boolean volume = code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN;
@@ -2402,9 +2246,7 @@ public class MainActivity extends Activity {
                 if (foundOpen && foundFrom < 0) foundFrom = browser.getScrollY();
                 int step = Math.max(1, browser.getHeight() - dp(36));
                 boolean forward = code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_PAGE_DOWN;
-                if (forward && positioned && finding == null && !browser.canScrollVertically(1)
-                        && session.indexOf(currentFile) + 1 < session.size()) stepSession(1);
-                else browser.scrollBy(0, forward ? step : -step);
+                browser.scrollBy(0, forward ? step : -step);
             }
             return true;
         }
@@ -2442,10 +2284,7 @@ public class MainActivity extends Activity {
         readerNote = saved;
         saved.setTextColor(muted()); saved.setMaxLines(2); saved.setEllipsize(TextUtils.TruncateAt.END);
         top.addView(saved, new LinearLayout.LayoutParams(0, -2, 1));
-        pauseReading = pill("Pause", true, () -> Narration.pause(this));
-        pauseReading.setVisibility(file.getName().equals(Narration.playing) ? View.VISIBLE : View.GONE);
-        top.addView(pauseReading);
-        top.addView(pill("Pages", false, this::pages));
+        top.addView(pill("Flip pages", false, this::pages));
         if (captured) noteSaved(documentSaving ? ReaderDocument.savingMessage(doc, 0, 0) : ReaderDocument.savedMessage(doc), !documentSaving);
         top.addView(icon("⋮", "More options", this::readerOptions));
         divider(screen);
@@ -2508,7 +2347,7 @@ public class MainActivity extends Activity {
             }
         });
         browser.setOnScrollChangeListener((view,x,y,oldX,oldY) -> {
-            if (y != oldY && (nested || !session.contains(file))) saved.setText("");
+            if (y != oldY) saved.setText("");
             if (foundOpen && foundFrom >= 0 && Math.abs(y - foundFrom) > dp(8)) { foundOpen = false; positioned = true; }
             updateReadingProgress();
         });
@@ -2533,15 +2372,6 @@ public class MainActivity extends Activity {
         findPrev.setContentDescription("Previous match");
         findPrev.setVisibility(View.GONE);
         footer.addView(findPrev);
-        int index = nested ? -1 : session.indexOf(file);
-        sessionPrev = sessionNext = null;
-        if (index >= 0) {
-            saved.setText(String.format(java.util.Locale.getDefault(), "Reading %d of %d · %d min total", index + 1, session.size(), sessionMinutes));
-            if (index > 0) {
-                sessionPrev = pill("Previous", false, () -> stepSession(-1));
-                footer.addView(sessionPrev);
-            }
-        }
         readingProgress = label("0%", 16); readingProgress.setTypeface(Typeface.DEFAULT_BOLD);
         readingProgress.setGravity(Gravity.CENTER);
         readingProgress.setOnClickListener(v -> { if (finding != null) clearFind(); });
@@ -2550,10 +2380,6 @@ public class MainActivity extends Activity {
         findNext.setContentDescription("Next match");
         findNext.setVisibility(View.GONE);
         footer.addView(findNext);
-        if (index >= 0) {
-            sessionNext = pill(index + 1 == session.size() ? "Finish" : "Next", false, () -> stepSession(1));
-            footer.addView(sessionNext);
-        }
         loadDocument();
         // The images finished between reading the save and showing it, so nothing else will show them.
         if (documentSaving && !savingImages.contains(file.getName())) showSavedImages(file, null);
@@ -2568,41 +2394,17 @@ public class MainActivity extends Activity {
         File file = currentFile;
         float ratio = getPreferences(0).getFloat("position:" + file.getName(), 0);
         int at = paperOffset >= 0 ? paperOffset : Math.round(text.length() * ratio);
-        if (paperOffset >= 0 && !file.getName().equals(Narration.playing))
+        if (paperOffset >= 0)
             getPreferences(0).edit().putFloat("position:" + file.getName(), Math.min(1f, (float)at / text.length())).apply();
         paperOffset = -1;
-        int index = session.indexOf(file);
-        boolean more = trail.isEmpty() && index >= 0 && index + 1 < session.size();
-        paper = new PaperReader(this, file, text, at, dark, zoom, more ? () -> {
-            openPaper = true;
-            stepSession(1);
-        } : null);
+        paper = new PaperReader(this, file, text, at, dark, zoom);
         PaperReader shown = paper;
-        paper.getWindow().setMediaController(Narration.controller);
         paper.setOnDismissListener(d -> {
             if (paper != shown) return;
             paper = null;
             restoreScroll(file);
         });
         paper.show();
-    }
-
-    // Android may associate the speech engine's audio with another app's media session.
-    static void routeMediaKeys() {
-        MainActivity screen = onScreen.get();
-        if (screen == null || screen.isDestroyed()) return;
-        screen.setMediaController(Narration.controller);
-        if (screen.paper != null) screen.paper.getWindow().setMediaController(Narration.controller);
-    }
-
-    static void narrationChanged(String name, int at, boolean playing) {
-        MainActivity screen = onScreen.get();
-        if (screen == null || screen.isDestroyed()) return;
-        if (!playing && "library".equals(screen.mode)) screen.libraryChanged();
-        if (screen.currentFile == null || !name.equals(screen.currentFile.getName())) return;
-        screen.pauseReading.setVisibility(playing ? View.VISIBLE : View.GONE);
-        if (screen.paper != null) screen.paper.changed(at, playing);
-        else if (!playing) screen.restoreScroll(screen.currentFile);
     }
 
     private void restoreScroll(File file) {
@@ -2734,37 +2536,18 @@ public class MainActivity extends Activity {
     }
 
     private void readerOptions(View anchor) {
-        List<String> items = new ArrayList<>(Arrays.asList("Text size", "Find", "Theme", "Share link", "Export", "Open original", "Delete"));
-        boolean volumePages = getPreferences(0).getBoolean("volumePages", false);
-        items.add(3, volumePages ? "Use keys for volume" : "Turn pages with volume keys");
-        items.add(4, "Related passages");
+        List<String> items = new ArrayList<>(Arrays.asList("Find", "Share link", "Export", "Open original", "Settings", "Delete"));
         String source = document.optString("source"), feed = document.optString("feed");
         if (!ReaderDocument.webUrl(source)) { items.remove("Open original"); items.remove("Share link"); }
-        if (ReaderDocument.capturable(source) && !document.optBoolean("excerpt") && !LocalImport.isPdf(source))
-            items.add(5, UpdateJob.urls(this, "pages").contains(source) ? "Stop updates" : "Follow updates");
-        if (ReaderDocument.capturable(feed)) items.add(5, UpdateJob.urls(this, "feeds").contains(feed) ? "Unfollow feed" : "Follow feed");
+        if (ReaderDocument.capturable(source) && !LocalImport.isPdf(source))
+            items.add(1, UpdateJob.urls(this, "pages").contains(source) ? "Stop updates" : "Follow updates");
+        if (ReaderDocument.capturable(feed)) items.add(1, UpdateJob.urls(this, "feeds").contains(feed) ? "Unfollow feed" : "Follow feed");
         if (document.has("change")) items.add(0, "What changed");
         if (!documentSaving && ImageDownloads.retryable(document, documentPictures::containsKey) > 0) items.add(items.size() - 1, "Retry missing images");
         popup(anchor, items.toArray(new String[0]), which -> {
             String item = items.get(which);
-            if ("Text size".equals(item)) {
-                LinearLayout sizes = new LinearLayout(this);
-                sizes.setGravity(Gravity.CENTER_VERTICAL);
-                sizes.setPadding(dp(20), dp(12), dp(20), 0);
-                LinearLayout.LayoutParams third = new LinearLayout.LayoutParams(0, -2, 1);
-                third.setMargins(dp(6), 0, dp(6), 0);
-                TextView value = label(zoom + "%", 18);
-                value.setGravity(Gravity.CENTER);
-                TextView smaller = pill("A−", false, () -> { changeZoom(zoom - 10); value.setText(zoom + "%"); });
-                TextView larger = pill("A+", false, () -> { changeZoom(zoom + 10); value.setText(zoom + "%"); });
-                smaller.setContentDescription("Smaller text"); larger.setContentDescription("Larger text");
-                sizes.addView(smaller, third); sizes.addView(value, third); sizes.addView(larger, third);
-                new AlertDialog.Builder(this).setTitle("Text size").setView(sizes).setPositiveButton("Done", null)
-                    .setNeutralButton("Reset", (d,w) -> { changeZoom(systemZoom()); getPreferences(0).edit().remove("zoom").apply(); }).show();
-            } else if ("Find".equals(item)) find();
-            else if ("Theme".equals(item)) chooseTheme();
-            else if ("Use keys for volume".equals(item) || "Turn pages with volume keys".equals(item))
-                getPreferences(0).edit().putBoolean("volumePages", !volumePages).apply();
+            if ("Find".equals(item)) find();
+            else if ("Settings".equals(item)) settings();
             else if ("Follow updates".equals(item) || "Stop updates".equals(item)) UpdateJob.follow(this, "pages", source);
             else if ("Follow feed".equals(item) || "Unfollow feed".equals(item))
                 new AlertDialog.Builder(this).setTitle(item + "?").setMessage(feed).setNegativeButton("Cancel", null)
@@ -2776,13 +2559,6 @@ public class MainActivity extends Activity {
                 new AlertDialog.Builder(this).setTitle(old.isEmpty() ? "New text" : "First edit")
                     .setMessage(old.isEmpty() ? fresh : "Before\n" + old + "\n\nNow\n" + fresh)
                     .setNegativeButton("Close", null).setPositiveButton("Read here", (d,w) -> { paperOffset = at; pages(); }).show();
-            }
-            else if ("Related passages".equals(item)) {
-                String text = Passages.text(document);
-                float range = Math.max(1, browser.getContentHeight() * browser.getScale() - browser.getHeight());
-                int at = Math.min(Math.max(0, text.length() - 1), Math.max(0, Math.round(text.length() * browser.getScrollY() / range)));
-                int start = Passages.sentence(text, at);
-                passages(document.optString("title") + "\n" + text.substring(start, Math.min(text.length(), start + 350)), false, currentFile);
             }
             else if ("Share link".equals(item)) shareLink();
             else if ("Export".equals(item)) exportDocument();
@@ -2833,7 +2609,6 @@ public class MainActivity extends Activity {
                     // The library dates and orders items by this time, so finishing a save's images doesn't make it new.
                     file.setLastModified(saved);
                 }
-                if (downloaded > 0) SyncController.publish(app);
                 String message = missing == 0 ? "No images left to download"
                     : downloaded == 0 ? "Couldn't download images.\nCheck your connection."
                     : downloaded < missing ? "Downloaded " + downloaded + " of " + missing + " images"
@@ -2902,8 +2677,6 @@ public class MainActivity extends Activity {
 
     private void startFind(String words) {
         finding = words;
-        if (sessionPrev != null) sessionPrev.setVisibility(View.GONE);
-        if (sessionNext != null) sessionNext.setVisibility(View.GONE);
         findPrev.setVisibility(View.VISIBLE);
         findNext.setVisibility(View.VISIBLE);
         browser.setFindListener((active, count, done) -> {
@@ -2918,8 +2691,6 @@ public class MainActivity extends Activity {
         finding = null;
         findPrev.setVisibility(View.GONE);
         findNext.setVisibility(View.GONE);
-        if (sessionPrev != null) sessionPrev.setVisibility(View.VISIBLE);
-        if (sessionNext != null) sessionNext.setVisibility(View.VISIBLE);
         if (browser != null) browser.clearMatches();
         updateReadingProgress();
     }
@@ -2941,15 +2712,88 @@ public class MainActivity extends Activity {
             }).show();
     }
 
-    private void chooseSaving() {
-        boolean review = getPreferences(0).getBoolean("review", false);
-        new AlertDialog.Builder(this).setTitle("Auto-save")
-            .setSingleChoiceItems(new String[]{"Save when the page loads", "Review the page, then tap Capture"}, review ? 1 : 0, (dialog,which) -> {
-                dialog.dismiss();
-                getPreferences(0).edit().putBoolean("review", which == 1).apply();
-                fillLibrary();
-            }).show();
+    private void settings() {
+        SharedPreferences prefs = getPreferences(0);
+        Dialog dialog = new Dialog(this, dark ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar);
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setBackgroundColor(bg());
+        page.setPadding(dp(20), dp(12), dp(20), dp(12));
+        page.setOnApplyWindowInsetsListener((view, insets) -> {
+            view.setPadding(dp(20) + insets.getSystemWindowInsetLeft(), dp(12) + insets.getSystemWindowInsetTop(),
+                dp(20) + insets.getSystemWindowInsetRight(), dp(12) + insets.getSystemWindowInsetBottom());
+            return insets;
+        });
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = label("Settings", 28);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        header.addView(pill("Done", false, dialog::dismiss));
+        page.addView(header);
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout rows = new LinearLayout(this);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(rows);
+        page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        section(rows, "Reading");
+        String theme = prefs.getString("theme", "system");
+        setting(rows, "Theme  ·  " + ("system".equals(theme) ? "System" : dark ? "Dark" : "Light"), () -> {
+            dialog.dismiss();
+            chooseTheme();
+        });
+        LinearLayout sizes = new LinearLayout(this);
+        sizes.setGravity(Gravity.CENTER_VERTICAL);
+        sizes.addView(label("Text size", 18), new LinearLayout.LayoutParams(0, -2, 1));
+        TextView value = label(zoomPercent(), 17);
+        TextView smaller = pill("A−", false, () -> { changeZoom(zoom - 10); value.setText(zoomPercent()); });
+        TextView larger = pill("A+", false, () -> { changeZoom(zoom + 10); value.setText(zoomPercent()); });
+        smaller.setContentDescription("Smaller text");
+        larger.setContentDescription("Larger text");
+        sizes.addView(smaller);
+        sizes.addView(value);
+        sizes.addView(larger);
+        rows.addView(sizes);
+        setting(rows, "Reset text size", () -> {
+            changeZoom(systemZoom());
+            prefs.edit().remove("zoom").apply();
+            value.setText(zoomPercent());
+        });
+        section(rows, "Page turns");
+        toggle(rows, "Use volume keys", "volumePages", false);
+        toggle(rows, "Tap left to go forward", "reverseTaps", false);
+        section(rows, "Saving");
+        toggle(rows, "Review before saving", "review", true);
+        section(rows, "Xave");
+        setting(rows, "Sign out of all sites", this::signOut);
+        setting(rows, "About", this::about);
+        dialog.setContentView(page);
+        dialog.show();
+        dialog.getWindow().setLayout(-1, -1);
     }
+
+    private void setting(LinearLayout rows, String name, Runnable action) {
+        TextView row = label(name, 18);
+        row.setMinHeight(dp(52));
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setOnClickListener(v -> action.run());
+        rows.addView(row);
+    }
+
+    private void toggle(LinearLayout rows, String name, String key, boolean refreshLibrary) {
+        android.widget.CheckBox box = new android.widget.CheckBox(this);
+        box.setText(name);
+        box.setTextSize(18);
+        box.setTextColor(fg());
+        box.setMinHeight(dp(52));
+        box.setChecked(getPreferences(0).getBoolean(key, false));
+        box.setOnCheckedChangeListener((v, checked) -> {
+            getPreferences(0).edit().putBoolean(key, checked).apply();
+            if (refreshLibrary && "library".equals(mode)) fillLibrary();
+        });
+        rows.addView(box);
+    }
+
 
     private void deleteCurrent() {
         File target = currentFile;
@@ -2965,10 +2809,14 @@ public class MainActivity extends Activity {
         });
     }
 
+    private String zoomPercent() {
+        return java.text.NumberFormat.getPercentInstance().format(zoom / 100.0);
+    }
+
     private void changeZoom(int size) {
         zoom = Math.max(70, Math.min(190, size));
         getPreferences(0).edit().putInt("zoom", zoom).apply();
-        browser.getSettings().setTextZoom(zoom);
+        if ("reader".equals(mode) && browser != null) browser.getSettings().setTextZoom(zoom);
     }
 
     /** Reading text starts at the system font size, in the 10% steps that A− and A+ use. */
@@ -3067,7 +2915,6 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (SyncController.result(this, request, result, data) || InboxJob.result(this, request, result, data)) return;
         if (request == 72) {
             if (result == RESULT_OK && data != null && data.getData() != null) importPdf(data.getData());
             return;
@@ -3197,7 +3044,7 @@ public class MainActivity extends Activity {
     }
 
     private void rememberPosition() {
-        if (paper != null || currentFile != null && currentFile.getName().equals(Narration.playing)) return;
+        if (paper != null) return;
         if (!positioned || !"reader".equals(mode) || browser == null || currentFile == null) return;
         if (restoredScroll == browser.getScrollY()) return;
         restoredScroll = -1;
@@ -3211,8 +3058,6 @@ public class MainActivity extends Activity {
 
     @Override protected void onStop() {
         super.onStop();
-        SyncController.sync(this);
-        SyncController.schedule(this);
         // Starting a job resumes timers in every WebView, including a sign-in page kept for Back.
         if (sourceBrowser == null && (browser == null || !onX(mode))) allowBackgroundCapture();
     }
@@ -3224,14 +3069,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onPause() {
         foreground = false;
-        syncWatch.close();
-        inboxWatch.close();
         rememberPosition();
-        if ("reader".equals(mode) && currentFile != null && browser != null) {
-            pausedPosition = getPreferences(0).getFloat("position:" + currentFile.getName(), 0);
-            pausedInPages = paper != null;
-            pausedOffset = pausedInPages ? paper.offset() : browser.getScrollY();
-        }
         // WebView.onPause stops media but not page scripts; pauseTimers stops JavaScript in every WebView.
         if (browser != null) { browser.onPause(); browser.pauseTimers(); }
         super.onPause();
@@ -3245,33 +3083,10 @@ public class MainActivity extends Activity {
     }
     @Override protected void onResume() {
         super.onResume();
-        setMediaController(Narration.controller);
         foreground = true;
-        syncWatch = SyncController.watch(this);
-        inboxWatch = InboxJob.watch(this);
-        refreshReader();
-        SyncController.sync(this);
-        InboxJob.check(this);
         if (browser != null) { browser.onResume(); syncTimers(); }
         if (checkShared && "library".equals(mode)) { checkShared = false; saveShared(); }
     }
-    void libraryChanged() {
-        if (isDestroyed() || isFinishing()) return;
-        if ("library".equals(mode) && libraryEntries != null) fillLibrary();
-        else refreshReader();
-    }
-
-    private void refreshReader() {
-        if (!foreground || !"reader".equals(mode) || currentFile == null || browser == null) return;
-        // A slow provider can finish after the reader has already moved on.
-        float position = getPreferences(0).getFloat("position:" + currentFile.getName(), 0);
-        boolean resume = pausedPosition >= 0 && position > pausedPosition && !currentFile.getName().equals(Narration.playing)
-            && pausedInPages == (paper != null) && pausedOffset == (paper == null ? browser.getScrollY() : paper.offset());
-        if (paper != null) paper.refresh(resume ? position : 0);
-        else if (resume && !foundOpen) restoreScroll(currentFile);
-        if (resume) pausedPosition = -1;
-    }
-
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         // Android lets an app read the clipboard only while it has focus.
@@ -3336,7 +3151,6 @@ public class MainActivity extends Activity {
         else super.onBackPressed();
     }
     @Override protected void onDestroy() {
-        cancelPassages();
         if (paper != null) { paper.dismiss(); paper = null; }
         currentFile = null;
         generation++;

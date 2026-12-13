@@ -32,14 +32,10 @@ final class Passages {
     }
 
     static int end(String text, int start) {
-        int space = start;
         for (int i = start; i < text.length(); i++) {
             char c = text.charAt(i);
-            if (Character.isWhitespace(c)) space = i;
             if (c == '\n' || ".!?。！？".indexOf(c) >= 0
                     && (i + 1 == text.length() || Character.isWhitespace(text.charAt(i + 1)))) return i + 1;
-            // Speech engines limit utterance length, even for one unbroken code block.
-            if (i - start >= 1800) return space > start ? space : Character.isLowSurrogate(c) ? i - 1 : i;
         }
         return text.length();
     }
@@ -55,11 +51,6 @@ final class Passages {
     static int skipSpace(String text, int offset) {
         while (offset < text.length() && Character.isWhitespace(text.charAt(offset))) offset++;
         return offset;
-    }
-
-    static int speechStart(String text, int offset, int pageStart) {
-        if (offset >= text.length() - 1) return skipSpace(text, pageStart);
-        return skipSpace(text, Math.max(pageStart, sentence(text, offset)));
     }
 
     static int sentence(String text, int offset) {

@@ -35,14 +35,7 @@ final class DocumentFiles {
     }
 
     static void writeSummary(File file, JSONObject document) throws Exception {
-        JSONObject summary = ReaderDocument.summary(document);
-        if (document.has("change")) summary.put("revision", revision(document));
-        writeAtomic(new File(file + ".meta"), summary.toString());
-    }
-
-    static String revision(JSONObject document) throws Exception {
-        byte[] text = Passages.text(document).getBytes(StandardCharsets.UTF_8);
-        return Base64.getEncoder().encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(text));
+        writeAtomic(new File(file + ".meta"), ReaderDocument.summary(document).toString());
     }
 
     /** An article's images live in a folder named after it, beside the library folder. */
@@ -56,7 +49,7 @@ final class DocumentFiles {
             + Base64.getEncoder().encodeToString(Files.readAllBytes(image.toPath()));
     }
 
-    // A new revision must never overwrite the images the current article still references.
+    // A refreshed capture must never overwrite the images the current article still references.
     static List<String> newNames(JSONObject doc, File staging, File images, List<String> names) throws Exception {
         List<String> renamed = new ArrayList<>();
         int n = 999;

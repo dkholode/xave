@@ -119,8 +119,6 @@ final class ReaderDocument {
 
     /** Library row text: the first post of a thread, or the title of an X Article, plus the source link so a new link can find its saved copy. */
     static JSONObject summary(JSONObject document) throws JSONException {
-        if (document.optBoolean("excerpt"))
-            return new JSONObject().put("title", document.optString("title")).put("detail", "Selection").put("source", "");
         Matcher thread = THREAD_TITLE.matcher(document.optString("title"));
         if (thread.matches()) {
             return new JSONObject().put("title", firstPost(document)).put("detail", thread.group()).put("source", document.optString("source"));

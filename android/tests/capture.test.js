@@ -996,28 +996,6 @@ test('A docs page without a feed saves its headings, lists, and code', () => {
   assert(!JSON.stringify(doc.blocks).includes('Installing the command line tool'), 'Captured the docs navigation');
   f.close();
 });
-test('An embedded excerpt takes the feed of the page it was saved from', () => {
-  const link = document.createElement('link');
-  link.rel = 'alternate';
-  link.type = 'application/rss+xml';
-  link.href = 'https://example.org/articles/rss';
-  document.head.append(link);
-  const f = fixture(`<link rel="alternate" type="application/atom+xml" href="/embed/feed"><p>Selected words</p>`);
-  try {
-    f.doc.getSelection().selectAllChildren(f.doc.querySelector('p'));
-    const excerpt = JSON.parse(f.doc.defaultView.__xaveCollector.selection(true));
-    assert(excerpt.feed === 'https://example.org/articles/rss', 'Wrong feed: ' + excerpt.feed);
-  } finally { link.remove(); f.close(); }
-});
-
-test('A selection in a navigation button explains that the region cannot be saved', () => {
-  const f = fixture(`<nav><button>Next page</button></nav><article><p>${paragraph}</p></article>`);
-  f.doc.getSelection().selectAllChildren(f.doc.querySelector('button'));
-  const result = JSON.parse(f.doc.defaultView.__xaveCollector.selection());
-  assert(/cannot save|can’t save|can't save|unsupported/i.test(result.error || ''), 'Misleading selection result: ' + JSON.stringify(result));
-  f.close();
-});
-
 test('Starlight section links do not repeat the heading when read aloud', () => {
   const f = fixture(`<meta property="og:type" content="article"><main><h1>Guide</h1><div class="sl-markdown-content"><p>${paragraph}</p>`
     + `<div class="sl-heading-wrapper level-h2"><h2 id="setup">Setup</h2><a class="sl-anchor-link" href="#setup">`
@@ -1028,14 +1006,11 @@ test('Starlight section links do not repeat the heading when read aloud', () => 
   f.close();
 });
 
-test('A Starlight docs note is saved with the page and on its own when selected', () => {
+test('A Starlight docs note is saved with the page', () => {
   const f = fixture(`<meta property="og:type" content="article"><main><h1>Upgrading</h1><div class="sl-markdown-content"><p>${paragraph}</p>`
     + `<aside aria-label="Caution" class="starlight-aside starlight-aside--caution"><p class="starlight-aside__title" aria-hidden="true">Caution</p>`
-    + `<div class="starlight-aside__content"><p id="note">Back up the library folder before you upgrade.</p></div></aside><p>${paragraph}</p><p>${paragraph}</p></div></main>`, 'https://docs.example.org/guides/upgrading/');
+    + `<div class="starlight-aside__content"><p>Back up the library folder before you upgrade.</p></div></aside><p>${paragraph}</p><p>${paragraph}</p></div></main>`, 'https://docs.example.org/guides/upgrading/');
   assert(JSON.stringify(f.capture().blocks).includes('Back up the library folder'), 'Lost the note: ' + JSON.stringify(f.capture()).slice(0, 160));
-  f.doc.getSelection().selectAllChildren(f.doc.querySelector('#note'));
-  const picked = JSON.parse(f.doc.defaultView.__xaveCollector.selection());
-  assert(JSON.stringify(picked.blocks.map(b => b.text)) === JSON.stringify(['Back up the library folder before you upgrade.']), 'Wrong selection: ' + JSON.stringify(picked));
   f.close();
 });
 test('A newsletter laid out in tables saves its text without the header and footer tables', () => {
@@ -1197,21 +1172,6 @@ test('A YouTube video whose transcript is closed asks for it and keeps waiting',
   const f = watch(`<ytd-transcript-renderer style="display:none">${segment('0:00', 'Hidden words.')}</ytd-transcript-renderer>`);
   assert(f.summary().article === false && f.summary().refused === false, 'Wrong summary: ' + JSON.stringify(f.summary()));
   assert(/transcript/.test(f.capture().error || ''), 'Did not ask for the transcript: ' + JSON.stringify(f.capture()).slice(0, 120));
-  f.close();
-});
-test('A selection saves only the selected text, under the page title and address', () => {
-  const f = fixture(`${feed}<main><p id="a">Skipped opening. Kept start of the selection</p><h2>Kept heading</h2><p id="b">Kept end. Skipped closing.</p></main>`, 'https://example.org/notes');
-  f.doc.title = 'Field notes';
-  const range = f.doc.createRange();
-  range.setStart(f.doc.querySelector('#a').firstChild, 'Skipped opening. '.length);
-  range.setEnd(f.doc.querySelector('#b').firstChild, 'Kept end.'.length);
-  f.doc.getSelection().addRange(range);
-  const doc = JSON.parse(f.doc.defaultView.__xaveCollector.selection());
-  assert(doc.excerpt === true, 'A selection must not be treated as a complete article');
-  assert(doc.title === 'Field notes' && doc.source === 'https://example.org/notes' && doc.feed === 'https://example.org/rss.xml', 'Wrong metadata: ' + JSON.stringify(doc).slice(0, 160));
-  assert(JSON.stringify(doc.blocks.map(b => b.text)) === JSON.stringify(['Kept start of the selection', 'Kept heading', 'Kept end.']), 'Wrong selection: ' + JSON.stringify(doc.blocks));
-  f.doc.getSelection().removeAllRanges();
-  assert(/Select/.test(JSON.parse(f.doc.defaultView.__xaveCollector.selection()).error || ''), 'Saved an empty selection');
   f.close();
 });
 document.getElementById('results').textContent = results.join('\n');

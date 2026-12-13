@@ -6,20 +6,14 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
-import java.util.function.BiFunction;
-import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
-import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -45,7 +39,7 @@ final class LibraryBackup {
      * Throws when the library exceeds read()'s limits, so a backup that reports success can always be restored.
      */
     static int write(File root, OutputStream out) throws Exception {
-        return write(root, out, Collections.emptyMap());
+        return write(root, out, new LinkedHashMap<>());
     }
 
     static int write(File root, OutputStream out, Map<String, Float> positions) throws Exception {
@@ -107,12 +101,8 @@ final class LibraryBackup {
         return read(in, root, maxBytes, new LinkedHashMap<>());
     }
 
+    /** Also puts the backup's reading position for each of its articles now in the library into positions, by file name. */
     static int read(InputStream in, File root, long maxBytes, Map<String, Float> positions) throws Exception {
-        return read(in, root, maxBytes, positions, null, file -> false);
-    }
-
-    static int read(InputStream in, File root, long maxBytes, Map<String, Float> positions,
-            BiFunction<String, JSONObject, String> destination, Predicate<File> defer) throws Exception {
         File library = new File(root, "library");
         library.mkdirs();
         File stage = new File(root, "restore");
@@ -122,8 +112,6 @@ final class LibraryBackup {
             // The library shows each article's file time as its save date and sorts by it, so the backup's time is put back.
             Map<String, Long> articles = new LinkedHashMap<>();
             Map<String, Float> incoming = new LinkedHashMap<>();
-            Map<String, String> targets = new LinkedHashMap<>();
-            Set<String> updates = new HashSet<>();
             long total = 0;
             int entries = 0;
             boolean complete = false;
@@ -156,14 +144,9 @@ final class LibraryBackup {
                 byte[] bytes = ImageDownloads.readLimited(zip, article.matches() ? ARTICLE_BYTES : ImageDownloads.MAX_IMAGE_BYTES, Long.MAX_VALUE);
                 total = count(total, bytes.length, maxBytes);
                 if (article.matches()) {
-                    JSONObject doc = parse(new String(bytes, StandardCharsets.UTF_8));
-                    if (doc == null) continue;
-                    String name = article.group(1) + ".json";
-                    String target = destination == null ? name : destination.apply(name, doc);
-                    if (target == null) continue;
-                    targets.put(article.group(1), target);
-                    if (destination != null && doc.has("change") && doc.has("ancestors")) updates.add(article.group(1));
-                    File file = new File(new File(stage, "library"), name);
+                    String text = new String(bytes, StandardCharsets.UTF_8);
+                    if (parse(text) == null) continue;
+                    File file = new File(new File(stage, "library"), article.group(1) + ".json");
                     file.getParentFile().mkdirs();
                     Files.write(file.toPath(), bytes);
                     articles.put(article.group(1), entry.getTime());
@@ -175,26 +158,16 @@ final class LibraryBackup {
             }
             if (!complete) throw new Exception("Backup is incomplete");
             List<File> added = new ArrayList<>();
-            List<File> obsolete = new ArrayList<>();
-            Map<String, Float> resets = new LinkedHashMap<>();
             Map<File, File> replaced = new LinkedHashMap<>();
             try {
                 for (String id : articles.keySet()) {
-                    File file = new File(library, targets.get(id));
+                    File file = new File(library, id + ".json");
                     // A backup can predate edits made since, so the save already on the device wins, as does one in the
                     // trash, which Undo can still bring back with its images.
-                    if (file.exists()) {
-                        if (destination != null) {
-                            float reset = updates.contains(id) ? refresh(file, stage, id, replaced, obsolete, defer) : -1;
-                            if (reset >= 0) resets.merge(file.getName(), reset, Math::min);
-                            else completeImages(file, stage, id, replaced);
-                        }
-                        continue;
-                    }
-                    if (new File(new File(root, "trash"), file.getName()).exists()) continue;
+                    if (file.exists() || new File(new File(root, "trash"), file.getName()).exists()) continue;
                     added.add(file);
                     // The article goes in before its images, so the startup sweep for orphaned images never sees them alone.
-                    Files.move(new File(new File(stage, "library"), id + ".json").toPath(), file.toPath());
+                    Files.move(new File(new File(stage, "library"), file.getName()).toPath(), file.toPath());
                     if (articles.get(id) > 0) file.setLastModified(articles.get(id));
                     File images = new File(new File(stage, "images"), id);
                     if (images.isDirectory()) {
@@ -205,15 +178,17 @@ final class LibraryBackup {
                     }
                     DocumentFiles.writeSummary(file, parse(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8)));
                 }
-                // Several saves of one post can map to a single local article. Keep its original notes for rollback.
+                // Highlights also reach an article the device already has. The previous notes stay in the stage for rollback.
                 for (String id : articles.keySet()) {
-                    File owner = new File(library, targets.get(id));
+                    File owner = new File(library, id + ".json");
                     File staged = new File(stage, id + ".notes");
                     if (!owner.isFile() || !staged.isFile()) continue;
                     String combined = ReadingNotes.combined(owner, Files.readAllBytes(staged.toPath()));
                     if (combined == null) continue;
                     File target = ReadingNotes.file(owner);
-                    preserve(target, stage, replaced);
+                    File previous = new File(stage, target.getName() + ".old");
+                    if (target.isFile()) Files.copy(target.toPath(), previous.toPath());
+                    replaced.put(target, previous.isFile() ? previous : null);
                     DocumentFiles.writeAtomic(target, combined);
                 }
             } catch (Exception e) {
@@ -229,105 +204,14 @@ final class LibraryBackup {
                 }
                 throw e;
             }
-            // Publish progress only after every article has committed. A second transfer can advance an existing copy.
-            for (File image : obsolete) image.delete();
-            resets.forEach((name, reset) -> positions.computeIfPresent(name, (key, value) -> Math.min(value, reset)));
             for (Map.Entry<String, Float> entry : incoming.entrySet()) {
-                String name = targets.get(entry.getKey());
-                if (name != null && new File(library, name).isFile())
-                    positions.merge(name, entry.getValue(), Math::max);
+                String name = entry.getKey() + ".json";
+                if (new File(library, name).isFile()) positions.put(name, entry.getValue());
             }
             return added.size();
         } finally {
             delete(stage);
         }
-    }
-
-    // A peer may have sent the article before its pictures finished downloading. Only fill empty slots
-    // that still point to the same resource. A local edit or a reused file name always wins.
-    private static void completeImages(File file, File stage, String id, Map<File, File> replaced) throws Exception {
-        File incoming = new File(new File(stage, "images"), id);
-        if (!incoming.isDirectory()) return;
-        File images = DocumentFiles.images(file);
-        JSONObject local = parse(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8));
-        if (local == null || ImageDownloads.retryable(local, name -> new File(images, name).isFile()) == 0) return;
-        File article = new File(new File(stage, "library"), id + ".json");
-        JSONObject other = parse(new String(Files.readAllBytes(article.toPath()), StandardCharsets.UTF_8));
-        if (other == null || !local.optString("source").equals(other.optString("source"))
-                || !Passages.text(local).equals(Passages.text(other))) return;
-        JSONArray blocks = local.optJSONArray("blocks"), remote = other.optJSONArray("blocks");
-        if (blocks == null || remote == null || blocks.length() != remote.length()) return;
-        boolean changed = false;
-        for (int i = 0; i < blocks.length(); i++) {
-            JSONObject mine = blocks.optJSONObject(i), theirs = remote.optJSONObject(i);
-            if (mine == null || theirs == null || !"image".equals(mine.optString("kind"))
-                    || !"image".equals(theirs.optString("kind"))) continue;
-            for (String field : new String[]{"file", "clip"}) {
-                boolean picture = field.equals("file");
-                String url = picture ? "url" : "video";
-                String name = theirs.optString(field);
-                if (!(picture ? ReaderDocument.imageFile(name) : ReaderDocument.clipFile(name))
-                        || mine.optString(url).isEmpty() || !mine.optString(url).equals(theirs.optString(url))) continue;
-                String existing = mine.optString(field);
-                if ((picture ? ReaderDocument.imageFile(existing) : ReaderDocument.clipFile(existing))
-                        && new File(images, existing).isFile()) continue;
-                File from = new File(incoming, name), to = new File(images, name);
-                if (!from.isFile() || to.exists()) continue;
-                images.mkdirs();
-                Files.move(from.toPath(), to.toPath());
-                replaced.put(to, null);
-                mine.put(field, name);
-                changed = true;
-            }
-        }
-        if (!changed) return;
-        preserve(file, stage, replaced);
-        long saved = file.lastModified();
-        DocumentFiles.writeAtomic(file, local.toString());
-        file.setLastModified(saved);
-    }
-
-    // Only advance a followed article along its own history. File dates can change when a provider copies a ZIP.
-    private static float refresh(File file, File stage, String id, Map<File, File> replaced,
-            List<File> obsolete, Predicate<File> defer) throws Exception {
-        File article = new File(new File(stage, "library"), id + ".json");
-        if (!article.isFile()) return -1;
-        JSONObject next = parse(new String(Files.readAllBytes(article.toPath()), StandardCharsets.UTF_8));
-        JSONArray ancestors = next == null ? null : next.optJSONArray("ancestors");
-        if (ancestors == null) return -1;
-        JSONObject old = parse(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8));
-        if (old == null || !old.optString("source").equals(next.optString("source"))) return -1;
-        JSONArray history = old.optJSONArray("ancestors");
-        int depth = history == null ? 0 : history.length();
-        if (depth >= ancestors.length() || !DocumentFiles.revision(old).equals(ancestors.optString(depth))) return -1;
-        for (int i = 0; i < depth; i++) if (!history.optString(i).equals(ancestors.optString(i))) return -1;
-        int change = Subscriptions.firstChange(old, next);
-        File incoming = new File(new File(stage, "images"), id);
-        if (change < 0 || defer.test(file) || ImageDownloads.retryable(next, name -> new File(incoming, name).isFile()) > 0) return -1;
-        File images = DocumentFiles.images(file);
-        File[] prior = images.listFiles();
-        if (prior != null) Collections.addAll(obsolete, prior);
-        String[] names = incoming.list();
-        if (names != null) {
-            images.mkdirs();
-            for (String name : DocumentFiles.newNames(next, incoming, images, java.util.Arrays.asList(names))) {
-                File target = new File(images, name);
-                Files.move(new File(incoming, name).toPath(), target.toPath());
-                replaced.put(target, null);
-            }
-        }
-        preserve(file, stage, replaced);
-        preserve(new File(file + ".meta"), stage, replaced);
-        DocumentFiles.writeAtomic(file, next.toString());
-        DocumentFiles.writeSummary(file, next);
-        return (float)change / Passages.text(next).length();
-    }
-
-    private static void preserve(File file, File stage, Map<File, File> replaced) throws Exception {
-        if (replaced.containsKey(file)) return;
-        File previous = new File(stage, file.getName() + ".old");
-        if (file.isFile()) Files.copy(file.toPath(), previous.toPath(), java.nio.file.StandardCopyOption.COPY_ATTRIBUTES);
-        replaced.put(file, previous.isFile() ? previous : null);
     }
 
     /** Reads past an entry the restore doesn't use, so a zip bomb hidden in one still hits the size limit. */

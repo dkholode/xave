@@ -35,25 +35,22 @@ final class PaperReader extends Dialog {
     private final SharedPreferences prefs;
     private final File file;
     private final String text;
-    private final TextView body, progress, audio;
+    private final TextView body, progress;
     private final LinearLayout top, bottom;
     private final List<Integer> pages = new ArrayList<>();
     private List<JSONObject> notes = new ArrayList<>();
     private final boolean dark;
     private int page, offset, width, height;
-    private long pageStarted;
     private boolean hidden;
-    private final Runnable nextArticle;
 
     // Layout's constants work on Android 8. The equivalent LineBreaker constants need Android 10.
     @android.annotation.SuppressLint("WrongConstant")
-    PaperReader(MainActivity activity, File file, String text, int start, boolean dark, int zoom, Runnable nextArticle) {
+    PaperReader(MainActivity activity, File file, String text, int start, boolean dark, int zoom) {
         super(activity, android.R.style.Theme_Material_NoActionBar_Fullscreen);
         this.activity = activity;
         this.file = file;
         this.text = text;
         this.dark = dark;
-        this.nextArticle = nextArticle;
         prefs = activity.getPreferences(0);
         offset = Math.max(0, Math.min(start, text.length() - 1));
         loadNotes(null, false);
@@ -64,7 +61,6 @@ final class PaperReader extends Dialog {
         root.setPadding(dp(15), dp(8), dp(15), dp(8));
         top = row(root);
         control(top, "Close", this::dismiss);
-        audio = control(top, file.getName().equals(Narration.playing) ? "Pause" : "Listen", this::listen);
         control(top, "Notes", this::notes);
         control(top, "Options", this::options);
         body = new TextView(activity) {
@@ -175,7 +171,6 @@ final class PaperReader extends Dialog {
 
     private void showAt(int at) {
         if (pages.isEmpty()) return;
-        pageStarted = android.os.SystemClock.elapsedRealtime();
         offset = Math.min(at, text.length() - 1);
         int index = java.util.Collections.binarySearch(pages, offset);
         page = index >= 0 ? index : Math.max(0, -index - 2);
@@ -187,27 +182,16 @@ final class PaperReader extends Dialog {
             if (pos < 0 || pos >= end || pos + quote.length() <= start) continue;
             shown.setSpan(new UnderlineSpan(), Math.max(0, pos - start), Math.min(end, pos + quote.length()) - start, 0);
         }
-        if (file.getName().equals(Narration.playing)) shown.setSpan(new BackgroundColorSpan(dark ? 0xff444444 : 0xffdddddd),
-            offset - start, Math.min(end, Passages.end(text, offset)) - start, 0);
         body.setText(shown);
         progress.setText(String.format(java.util.Locale.getDefault(), "%d / %d", page + 1, pages.size()));
     }
 
     private void turn(int delta) {
         if (pages.isEmpty()) return;
-        if (file.getName().equals(Narration.playing)) Narration.pause(activity);
-        else if (delta > 0 && pageStarted > 0 && offset == pages.get(page)) {
-            int pace = prefs.getInt("readingPace", ReadingSession.WORDS_PER_MINUTE);
-            int nextPace = ReadingSession.pace(pace, ReadingSession.count(body.getText().toString()),
-                android.os.SystemClock.elapsedRealtime() - pageStarted);
-            if (nextPace != pace) prefs.edit().putInt("readingPace", nextPace).apply();
-            pageStarted = 0;
-        }
         int next = page + delta;
         if (next == pages.size()) {
             save(true);
-            if (nextArticle != null) { dismiss(); nextArticle.run(); }
-            else toast("End of article");
+            toast("End of article");
         } else if (next >= 0) { showAt(pages.get(next)); save(false); }
     }
 
@@ -222,18 +206,6 @@ final class PaperReader extends Dialog {
         return super.dispatchKeyEvent(event);
     }
 
-    private void listen() {
-        if (file.getName().equals(Narration.playing)) Narration.pause(activity);
-        else if (!pages.isEmpty()) Narration.play(activity, file, Passages.speechStart(text, offset, pages.get(page)));
-    }
-
-    int offset() { return offset; }
-
-    void refresh(float position) {
-        loadNotes(null, false);
-        if (position > 0) showAt(Math.round(position * text.length()));
-    }
-
     private void notes() {
         if (notes.isEmpty()) { toast("Select text, then tap the page number to add a note."); return; }
         List<JSONObject> shown = notes;
@@ -246,7 +218,6 @@ final class PaperReader extends Dialog {
             JSONObject note = shown.get(i);
             int at = Passages.locate(text, note.optString("quote"), note.optInt("at"));
             if (at >= 0) {
-                if (file.getName().equals(Narration.playing)) Narration.pause(activity);
                 showAt(at);
                 save(false);
             }
@@ -287,7 +258,6 @@ final class PaperReader extends Dialog {
                     activity.runOnUiThread(() -> toast("Couldn't save highlights."));
                     return;
                 }
-                SyncController.publish(activity);
             }
             try {
                 List<JSONObject> saved = ReadingNotes.read(file);
@@ -305,11 +275,5 @@ final class PaperReader extends Dialog {
     private void save(boolean done) {
         float progress = done || page + 1 == pages.size() ? 1f : (float)offset / text.length();
         prefs.edit().putFloat("position:" + file.getName(), progress).apply();
-    }
-
-    void changed(int at, boolean playing) {
-        audio.setText(playing ? "Pause" : "Listen");
-        showAt(playing ? at : offset);
-        pageStarted = 0;
     }
 }

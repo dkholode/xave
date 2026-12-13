@@ -41,19 +41,16 @@ To look the page over first, touch it before it saves. Xave waits until you tap 
 | To | Do this |
 |---|---|
 | Save a link without leaving the app you're in | Share it to **Xave later**. Android can save it in the background. |
-| Read for 5, 15, 30, or 60 minutes | Tap **Start reading** and choose a time. |
-| Turn pages on an e-reader | In the reader, choose **⋮ > Turn pages with volume keys**. |
+| Turn pages with volume buttons | **⋮ > Settings > Use volume keys** |
 | Save all your X bookmarks | **⋮ > Import > Import X bookmarks** |
-| Save a PDF or a page from your computer | **⋮ > Import** for PDFs and the [desktop inbox](extension/README.md) |
-| Read one page at a time, listen or highlight | Tap **Pages** in the reader. |
-| Find a passage or your notes | **⋮ > Search passages** or **⋮ > Highlights** |
+| Save a PDF | **⋮ > Import > Import PDF** |
+| Read one page at a time or highlight text | Tap **Flip pages** in the reader. |
 | Get new posts or edits | In the reader, choose **⋮ > Follow feed** or **Follow updates**. |
 | Find something you saved | **⋮ > Search** looks through titles, authors, and saved text. |
 | Hide what you've finished | Tap **Show unread** above the list. |
 | Delete or export several items | Long-press one, or **⋮ > Select**. |
 | Read on an e-reader app | Select items, then **Export** them as one EPUB. |
-| Change text size or theme, or find text | **⋮** in the reader |
-| Sync articles, notes and progress | **⋮ > Sync devices** with a shared folder and a pairing code |
+| Change text size or theme | **⋮ > Settings** in the library or reader |
 | Send a one-time copy | **⋮ > Library files > Send library**, then **Library files > Restore from backup** on the other device. |
 
 The [user guide](GUIDE.md) covers every option, paid posts, and fixing a capture that missed something.
@@ -70,7 +67,7 @@ Check each capture. Xave saves what the page loaded and can't promise a complete
 
 ## Privacy
 
-Sign-ins stay on the device. Optional sync writes encrypted files to a folder you choose. Library exports and desktop inbox ZIPs are unencrypted. Only share them with people and services you trust. Uninstalling Xave deletes the local library. **⋮ > Sign out of all sites** removes sign-ins and keeps the library.
+Sign-ins stay on the device. Library ZIPs are unencrypted. Only share them with people and services you trust. Uninstalling Xave deletes the local library. **⋮ > Settings > Sign out of all sites** removes sign-ins and keeps the library.
 
 Xave saves pages you can already open in your browser, for personal reading. Respect content owners' rights and X's terms.
 

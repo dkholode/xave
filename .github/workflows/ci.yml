@@ -22,10 +22,6 @@ jobs:
       - name: Build, lint, and unit tests
         run: ./gradlew assembleDebug lintDebug testDebugUnitTest
 
-      - name: Extension tests
-        working-directory: .
-        run: node --test extension/tests/*.test.mjs
-
       - name: Capture tests
         run: |
           python3 tests/build_test_page.py

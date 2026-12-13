@@ -22,9 +22,8 @@
   const hasFeed = () => !!document.querySelector(feedLink);
   const pageBase = () => document.querySelector('base[href]') ? document.baseURI : location.href;
   // A save off X names the first web feed its page declares, so the app can follow the site.
-  const feedOf = (page = document) => {
-    const base = page === document ? pageBase() : page.baseURI;
-    const feed = [...page.querySelectorAll(feedLink)].map(link => safeLink(link.getAttribute('href'), base)).find(Boolean);
+  const feedOf = () => {
+    const feed = [...document.querySelectorAll(feedLink)].map(link => safeLink(link.getAttribute('href'), pageBase())).find(Boolean);
     return feed ? {feed} : {};
   };
   // A theme can give a post's header an <article> of its own, which holds no post.
@@ -443,9 +442,8 @@
     });
   }
 
-  // A part, such as a comment or a selection, is read as it is: no title, no X post rules, and nothing cut after a body.
-  // range limits the part to the text it covers.
-  function article(given = null, {part = false, range = null} = {}) {
+  // A part, such as a comment, is read as it is: no title, no X post rules, and nothing cut after a body.
+  function article(given = null, {part = false} = {}) {
     const xArticle = isX && !part ? document.querySelector('[data-testid="twitterArticleReadView"]') : null;
     // Anonymous status pages render the Article inline, marked by data-article-part instead of test IDs.
     const xBody = isX && !part ? document.querySelector('[data-testid="twitterArticleRichTextView"], [data-article-part="body"]') : null;
@@ -535,7 +533,6 @@
     }
     const inNotes = node => !!(node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement)?.closest(endnotes);
     function walk(node, context = {kind:'text'}, marks = {}) {
-      if (range && !range.intersectsNode(node)) return;
       // The header and cover image before the body stay; everything after it but endnotes goes.
       if (body && !inNotes(node) && (body.compareDocumentPosition(node) & (Node.DOCUMENT_POSITION_FOLLOWING | Node.DOCUMENT_POSITION_CONTAINED_BY))
           === Node.DOCUMENT_POSITION_FOLLOWING) {
@@ -543,10 +540,7 @@
         return;
       }
       if (node.nodeType === Node.TEXT_NODE) {
-        let text = node.textContent;
-        if (node === range?.endContainer) text = text.slice(0, range.endOffset);
-        if (node === range?.startContainer) text = text.slice(range.startOffset);
-        append(marks.code ? text : text.replace(/\s+/g, ' '), marks, context);
+        append(marks.code ? node.textContent : node.textContent.replace(/\s+/g, ' '), marks, context);
         return;
       }
       if (node.nodeType !== Node.ELEMENT_NODE || node.matches(excluded) || !visible(node)) return;
@@ -671,22 +665,9 @@
     // A blog keeps no state between polls, so its source is the page as it is now, including a route in its fragment.
     return JSON.stringify(withQuotes({...result, source: isX ? source : location.href, ...(isX ? {} : feedOf())}));
   }
-  // Only the selected text, read the way capture() reads an article, saves under the page's title.
-  function selection(embedded = false) {
-    const chosen = document.getSelection();
-    const range = chosen?.rangeCount && !chosen.isCollapsed ? chosen.getRangeAt(0) : null;
-    const common = range?.commonAncestorContainer;
-    const root = common && (common.nodeType === Node.ELEMENT_NODE ? common : common.parentElement);
-    const blocks = root ? article(root, {part: true, range}).blocks : [];
-    if (!blocks.length) return JSON.stringify({error: range
-      ? "Xave can't save this selection. Select text in the article body."
-      : 'Select some text on the page first.'});
-    const page = embedded ? window.top.document : document;
-    return JSON.stringify({title: clean(document.title) || location.hostname, excerpt: true, blocks, source: location.href, ...(isX ? {} : feedOf(page))});
-  }
   scan();
   const timer = setInterval(scan, 800);
   window.addEventListener('pagehide', () => clearInterval(timer), {once:true});
   const listed = () => { scan(); return JSON.stringify([...bookmarks.values()]); };
-  window.__xaveCollector = {capture, summary, selection, bookmarks: listed, source, key, stop: () => clearInterval(timer)};
+  window.__xaveCollector = {capture, summary, bookmarks: listed, source, key, stop: () => clearInterval(timer)};
 })();

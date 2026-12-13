@@ -126,7 +126,6 @@ public final class CaptureJob extends JobService {
         private int at;
         // Set when the shared link or a page it links to didn't load, so the link stays queued for a later run.
         private boolean unloaded;
-        private boolean savedAny;
         private boolean busy;
         // Counts loads, so a late callback from the page before can't act on this one.
         private int loads;
@@ -275,7 +274,6 @@ public final class CaptureJob extends JobService {
                         if (stopped) return;
                         if (pdf == null) { forNow(); return; }
                         stored.put(ReaderDocument.postKey(item.url), pdf);
-                        savedAny = true;
                         at++;
                         load();
                     });
@@ -395,7 +393,6 @@ public final class CaptureJob extends JobService {
                     if (stopped) return;
                     if (!saved) { forNow(); return; }
                     stored.put(key, file);
-                    savedAny = true;
                     if (!item.linked) items.addAll(at + 1, linkedItems(doc));
                     at++;
                     load();
@@ -414,9 +411,6 @@ public final class CaptureJob extends JobService {
                     JSONObject old = new JSONObject(read(file));
                     change = Subscriptions.firstChange(old, doc);
                     if (change < 0) return true;
-                    org.json.JSONArray ancestors = old.optJSONArray("ancestors");
-                    if (ancestors == null) ancestors = new org.json.JSONArray();
-                    doc.put("ancestors", ancestors.put(DocumentFiles.revision(old)));
                     String before = Passages.text(old);
                     doc.put("change", change).put("previous", before.substring(Math.min(change, before.length()),
                         Math.min(before.length(), change + 500)));
@@ -478,7 +472,6 @@ public final class CaptureJob extends JobService {
         private void end(boolean retry) {
             if (stopped) return;
             stop();
-            if (savedAny) SyncController.publish(CaptureJob.this);
             jobFinished(params, retry);
         }
 
