@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import org.json.JSONObject;
 
 /**
  * Links shared with "Xave later", one per line, kept until they save. A line ends with a tab and a count once saving it
@@ -41,6 +42,17 @@ final class ShareQueue {
             write(waiting);
             return true;
         }
+    }
+
+    /** A stored post stays queued until its linked pages have been tried and their writes have finished. */
+    static List<String> finishedPosts(List<JSONObject> items, int tried, boolean writing, boolean discard) {
+        List<String> done = new ArrayList<>();
+        for (int i = 0; i < items.size();) {
+            JSONObject post = items.get(i++);
+            while (i < items.size() && items.get(i).optBoolean("linked")) i++;
+            if (i > tried ? discard : !writing && post.optBoolean("stored")) done.add(post.optString("url"));
+        }
+        return done;
     }
 
     List<String> links() throws Exception {

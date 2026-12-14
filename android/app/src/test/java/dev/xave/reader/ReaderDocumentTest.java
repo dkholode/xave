@@ -544,12 +544,17 @@ public final class ReaderDocumentTest {
         assertTrue(snippet, snippet.length() < 140);
     }
 
+    @Test public void aShortAppendixStaysVisibleInUnreadUntilOpened() {
+        assertEquals("Updated", ReaderDocument.readState(0.992f, true));
+        assertEquals("Read", ReaderDocument.readState(0.992f, false));
+    }
+
     @Test public void readStateIsNewUntilScrolledThenAPercentThenRead() {
-        assertEquals("New", ReaderDocument.readState(null));
-        assertEquals("New", ReaderDocument.readState(0.004f));
-        assertEquals("40%", ReaderDocument.readState(0.4f));
-        assertEquals("Read", ReaderDocument.readState(0.985f));
-        assertEquals("Read", ReaderDocument.readState(1f));
+        assertEquals("New", ReaderDocument.readState(null, false));
+        assertEquals("New", ReaderDocument.readState(0.004f, false));
+        assertEquals("40%", ReaderDocument.readState(0.4f, false));
+        assertEquals("Read", ReaderDocument.readState(0.985f, false));
+        assertEquals("Read", ReaderDocument.readState(1f, false));
     }
 
     @Test public void aShortLinkDropsTheSchemeWwwAndTheTrackingQuery() {

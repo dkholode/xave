@@ -187,8 +187,9 @@ final class ReaderDocument {
         return link.replaceFirst("^https://(www\\.)?", "").replaceFirst("\\?.*$", "");
     }
 
-    /** A library row's progress from its saved reading position: New until you scroll, then a percent, then Read. */
-    static String readState(Float position) {
+    /** An edit near the end of a finished article stays unread even above the completion threshold. */
+    static String readState(Float position, boolean updated) {
+        if (updated) return "Updated";
         if (position == null || position < 0.01f) return "New";
         if (position >= 0.98f) return "Read";
         return Math.round(position * 100) + "%";

@@ -253,7 +253,9 @@ public class MainActivity extends Activity {
                     SharedPreferences.Editor edit = positions.edit();
                     // Undo can move an article back while the sweep runs, so the sweep waits for it.
                     synchronized (deleting) {
-                        for (String name : DocumentFiles.emptyTrash(getFilesDir())) edit.remove("position:" + name);
+                        for (String name : DocumentFiles.emptyTrash(getFilesDir())) {
+                            edit.remove("position:" + name).remove("updated:" + name);
+                        }
                         DocumentFiles.removeOrphanImages(getFilesDir());
                     }
                     edit.apply();
@@ -545,7 +547,10 @@ public class MainActivity extends Activity {
             SharedPreferences.Editor edit = positions.edit();
             synchronized (deleting) {
                 for (File file : gone) {
-                    try { DocumentFiles.delete(file); edit.remove("position:" + file.getName()); } catch (Exception ignored) { }
+                    try {
+                        DocumentFiles.delete(file);
+                        edit.remove("position:" + file.getName()).remove("updated:" + file.getName());
+                    } catch (Exception ignored) { }
                 }
             }
             edit.apply();
@@ -723,7 +728,8 @@ public class MainActivity extends Activity {
     private String readState(File file) {
         String key = "position:" + file.getName();
         SharedPreferences prefs = getPreferences(0);
-        return ReaderDocument.readState(prefs.contains(key) ? prefs.getFloat(key, 0) : null);
+        return ReaderDocument.readState(prefs.contains(key) ? prefs.getFloat(key, 0) : null,
+            prefs.getBoolean("updated:" + file.getName(), false));
     }
 
     /** Search reads each row's summary, so it finds titles, first posts, and authors without opening the articles. */
@@ -1084,10 +1090,15 @@ public class MainActivity extends Activity {
         return keys;
     }
 
+    /** Posts can link to a saved article through its original t.co address. */
     private Set<String> storedKeys() {
         Set<String> keys = new HashSet<>();
         for (File file : newestFirst(library())) {
-            try { keys.add(ReaderDocument.postKey(savedSummary(file).optString("source"))); } catch (Exception ignored) { }
+            try {
+                JSONObject summary = savedSummary(file);
+                keys.add(ReaderDocument.postKey(summary.optString("source")));
+                if (summary.has("linkedFrom")) keys.add(ReaderDocument.postKey(summary.optString("linkedFrom")));
+            } catch (Exception ignored) { }
         }
         return keys;
     }
@@ -1371,7 +1382,8 @@ public class MainActivity extends Activity {
                         synchronized (deleting) {
                             if (file.isFile()) DocumentFiles.delete(replaces);
                         }
-                        if (!replaces.exists()) getPreferences(0).edit().remove("position:" + replaces.getName()).apply();
+                        if (!replaces.exists()) getPreferences(0).edit().remove("position:" + replaces.getName())
+                            .remove("updated:" + replaces.getName()).apply();
                     } catch (Exception e) {
                         ui.post(() -> Toast.makeText(app, "Couldn't finish replacing the old copy.", Toast.LENGTH_LONG).show());
                     }
@@ -1414,11 +1426,17 @@ public class MainActivity extends Activity {
             Set<String> stored = storedKeys();
             Set<String> known = new HashSet<>(stored);
             known.addAll(savingNow);
+            Set<String> planned = new HashSet<>(known);
             List<String> done = new ArrayList<>();
             List<JSONObject> items = new ArrayList<>();
             for (String link : links) {
                 String key = ReaderDocument.postKey(link);
-                if (stored.contains(key)) { done.add(link); continue; }
+                if (stored.contains(key)) {
+                    // The background can store a post and stop before the pages it links to, which then save here.
+                    List<JSONObject> resumed = unsavedLinks(key, link, planned);
+                    if (resumed.isEmpty()) done.add(link); else items.addAll(resumed);
+                    continue;
+                }
                 // Another capture of it is saving now, and the link stays queued in case that save never finishes.
                 if (savingNow.contains(key)) continue;
                 // Shown while it saves.
@@ -1436,6 +1454,23 @@ public class MainActivity extends Activity {
                 runImport(items, null, null, null);
             });
         });
+    }
+
+    /** Keep planned links separate from stored keys so the importer still captures each missing page. */
+    private List<JSONObject> unsavedLinks(String key, String link, Set<String> planned) {
+        File file = findSaved(key, true);
+        JSONObject post;
+        try { post = file == null ? null : readSavedDocument(file); } catch (Exception e) { post = null; }
+        if (post == null) return new ArrayList<>();
+        String author = post.optString("title").replaceFirst("^@(\\S+).*", "$1");
+        List<JSONObject> items = linkedItems(post, author, planned);
+        if (items.isEmpty()) return items;
+        try {
+            for (JSONObject item : items) planned.add(ReaderDocument.postKey(item.optString("url")));
+            items.add(0, new JSONObject().put("url", link).put("author", author).put("text", ReaderDocument.shortLink(link))
+                .put("shared", true).put("stored", true));
+        } catch (Exception e) { return new ArrayList<>(); }
+        return items;
     }
 
     /** X's bookmarks page, where you scroll to list older bookmarks, then choose the ones to import. */
@@ -1623,7 +1658,7 @@ public class MainActivity extends Activity {
             Set<String> known = savedKeys();
             runOnUiThread(() -> {
                 importKnown = known;
-                List<JSONObject> links = linkedItems(post, post.optString("title").replaceFirst("^@(\\S+).*", "$1"));
+                List<JSONObject> links = linkedItems(post, post.optString("title").replaceFirst("^@(\\S+).*", "$1"), importKnown);
                 // Once you leave, or when the library has every link, the post saves on its own, as any capture does.
                 if (token != generation || isFinishing() || links.isEmpty()) save(post, cookies, userAgent, null, token);
                 else runImport(links, post, cookies, userAgent);
@@ -1631,11 +1666,11 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** The import items for a saved post's links that the library doesn't have, each marked "linked". */
-    private List<JSONObject> linkedItems(JSONObject doc, String author) {
+    /** The import items for a saved post's links that known doesn't have, each marked "linked". */
+    private static List<JSONObject> linkedItems(JSONObject doc, String author, Set<String> known) {
         List<JSONObject> items = new ArrayList<>();
         for (Map.Entry<String, String> link : ReaderDocument.linkedPages(doc).entrySet()) {
-            if (importKnown.contains(ReaderDocument.postKey(link.getKey()))) continue;
+            if (known.contains(ReaderDocument.postKey(link.getKey()))) continue;
             try { items.add(new JSONObject().put("url", link.getKey()).put("author", author).put("text", link.getValue()).put("linked", true)); }
             catch (Exception ignored) { }
         }
@@ -1720,6 +1755,7 @@ public class MainActivity extends Activity {
         if (importEnding) return;
         if (importAt >= importing.size()) { finishImport(); return; }
         JSONObject bookmark = importing.get(importAt);
+        if (bookmark.optBoolean("stored")) { imported++; importAt++; importNext(); return; }
         importLoads++;
         importHttpStatus = 0;
         importStep = new AutoSave(SystemClock.uptimeMillis(), true);
@@ -1864,11 +1900,18 @@ public class MainActivity extends Activity {
                 if (linked) {
                     try { doc.put("linkedFrom", bookmark.optString("url")); } catch (org.json.JSONException ignored) { }
                 }
+                // The pages a post links to load right after it, and those that are Substack or blog posts save too.
+                String author = bookmark.optString("author");
+                if (author.isEmpty()) author = doc.optString("title").replaceFirst("^@(\\S+).*", "$1");
+                List<JSONObject> pages = linked ? new ArrayList<>() : linkedItems(doc, author, importKnown);
+                boolean shared = bookmark.optBoolean("shared");
                 importWriting++;
                 int run = importRun;
                 save(doc, CapturePage.imageCookies(doc.optJSONArray("blocks"), source), userAgent, null, generation, stored -> {
-                    // A shared link leaves the queue once its text is stored, so Android closing Xave first keeps it queued.
-                    if (stored != null && bookmark.optBoolean("shared")) unqueue(Collections.singletonList(bookmark.optString("url")));
+                    if (stored != null && shared) {
+                        if (pages.isEmpty()) unqueue(Collections.singletonList(bookmark.optString("url")));
+                        else try { bookmark.put("stored", true); } catch (Exception ignored) { }
+                    }
                     if (stored != null) importStored.add(key);
                     if (run != importRun) return;
                     importWriting--;
@@ -1880,10 +1923,7 @@ public class MainActivity extends Activity {
                     }
                     if (importWriting == 0 && importEnding && !isDestroyed()) finishImport();
                 });
-                // The pages a post links to load right after it, and those that are Substack or blog posts save too.
-                String author = bookmark.optString("author");
-                if (author.isEmpty()) author = doc.optString("title").replaceFirst("^@(\\S+).*", "$1");
-                if (!linked) importing.addAll(importAt + 1, linkedItems(doc, author));
+                importing.addAll(importAt + 1, pages);
                 importAt++;
                 importNext();
             } else if (loose && status >= 400) {
@@ -1983,19 +2023,10 @@ public class MainActivity extends Activity {
             .setPositiveButton("Save later", (d,w) -> finishImport()));
     }
 
-    /**
-     * Takes the shared links that failed, except pages that didn't load, out of the queue, and with Discard, every link
-     * not yet tried too. Saved links leave as their text is stored.
-     */
     private void forgetShared() {
-        List<String> done = new ArrayList<>();
+        List<String> done = ShareQueue.finishedPosts(importing, importAt, importWriting > 0, importDiscard);
         for (JSONObject item : importFailed) {
             if (!item.optBoolean("linked") && (importDiscard || !item.optBoolean("retry"))) done.add(item.optString("url"));
-        }
-        if (importDiscard) {
-            for (JSONObject item : importing.subList(importAt, importing.size())) {
-                if (!item.optBoolean("linked")) done.add(item.optString("url"));
-            }
         }
         done.removeIf(link -> !importForgotten.add(link));
         unqueue(done);
@@ -2271,6 +2302,7 @@ public class MainActivity extends Activity {
             }
         }
         layout("reader"); document = doc; documentPictures = pictures; currentFile = file;
+        if (doc.has("change")) getPreferences(0).edit().remove("updated:" + file.getName()).apply();
         documentSaving = pending;
         LinearLayout top = bar();
         boolean nested = !trail.isEmpty();
@@ -2434,6 +2466,11 @@ public class MainActivity extends Activity {
         TextView note = readerNote;
         note.setText(message + (readerHint.isEmpty() ? "" : "\n" + readerHint));
         if (fades && readerHint.isEmpty()) note.postDelayed(() -> { if (note == readerNote) note.setText(""); }, 3000);
+    }
+
+    static boolean hasOpenReader(File file) {
+        MainActivity screen = onScreen.get();
+        return screen != null && screen.reading(file);
     }
 
     private boolean reading(File file) {

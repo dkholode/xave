@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Android 14 and later require it to schedule a job that waits for a network. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Lets the persisted subscription check job survive a reboot. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- Backup stays on so phone-to-phone transfer works on every device. The rules in res/xml
          keep cloud backup empty and browser sign-ins on the device. -->

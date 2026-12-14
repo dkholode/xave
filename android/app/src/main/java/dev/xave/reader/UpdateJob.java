@@ -45,10 +45,13 @@ public final class UpdateJob extends JobService {
 
     static void checked(Context context, String url) { change(context, "pending", url, false); }
 
-    static void follow(Activity activity, String kind, String url) {
+    static void follow(Activity activity, String kind, String url) { follow(activity, kind, url, true); }
+
+    /** With toggle false, an address that is already followed stays followed and keeps its seen-post history. */
+    private static void follow(Activity activity, String kind, String url, boolean toggle) {
         String link = url.trim();
         if (!ReaderDocument.capturable(link)) { toast(activity, "Enter an https link."); return; }
-        boolean enable = !urls(activity, kind).contains(link);
+        boolean enable = !toggle || !urls(activity, kind).contains(link);
         change(activity, kind, link, enable);
         if (!enable) {
             if ("feeds".equals(kind)) prefs(activity).edit().remove(SEEN + link).apply();
@@ -62,8 +65,12 @@ public final class UpdateJob extends JobService {
     static void schedule(Context context) {
         JobScheduler jobs = context.getSystemService(JobScheduler.class);
         if (urls(context, "feeds").isEmpty() && urls(context, "pages").isEmpty()) jobs.cancel(ID);
-        else if (jobs.getPendingJob(ID) == null) jobs.schedule(new JobInfo.Builder(ID, new ComponentName(context, UpdateJob.class))
-            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPeriodic(4 * 60 * 60 * 1000L).build());
+        else {
+            JobInfo pending = jobs.getPendingJob(ID);
+            // Jobs scheduled by older builds were not persisted, so replace them once to survive reboots.
+            if (pending == null || !pending.isPersisted()) jobs.schedule(new JobInfo.Builder(ID, new ComponentName(context, UpdateJob.class))
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPeriodic(4 * 60 * 60 * 1000L).setPersisted(true).build());
+        }
     }
 
     static void manage(Activity activity) {
@@ -77,7 +84,7 @@ public final class UpdateJob extends JobService {
                 EditText url = new EditText(activity);
                 url.setHint("https://example.org/feed");
                 new AlertDialog.Builder(activity).setTitle("Follow RSS or Atom").setView(url)
-                    .setPositiveButton("Follow", (q,i) -> follow(activity, "feeds", url.getText().toString()))
+                    .setPositiveButton("Follow", (q,i) -> follow(activity, "feeds", url.getText().toString(), false))
                     .setNegativeButton("Cancel", null).show();
             }).setNegativeButton("Close", null);
         if (entries.isEmpty()) dialog.setMessage("Follow a feed for new posts or choose Follow updates in a saved article.");

@@ -6,12 +6,28 @@ import static org.junit.Assert.assertTrue;
 
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
+import org.json.JSONObject;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 public final class ShareQueueTest {
     @Rule public final TemporaryFolder folder = new TemporaryFolder();
+
+    @Test public void stoppingDuringLinkedPagesKeepsOnlyUnfinishedPostsUnlessDiscarded() throws Exception {
+        String first = "https://x.com/alice/status/1", second = "https://x.com/alice/status/2";
+        List<JSONObject> items = Arrays.asList(
+            new JSONObject().put("url", first).put("stored", true),
+            new JSONObject().put("linked", true).put("url", "https://example.org/a"),
+            new JSONObject().put("url", second).put("stored", true),
+            new JSONObject().put("linked", true).put("url", "https://example.org/b"),
+            new JSONObject().put("linked", true).put("url", "https://example.org/c"));
+        assertEquals(Collections.singletonList(first), ShareQueue.finishedPosts(items, 4, false, false));
+        assertEquals(Collections.emptyList(), ShareQueue.finishedPosts(items, 5, true, false));
+        assertEquals(Arrays.asList(first, second), ShareQueue.finishedPosts(items, 5, false, false));
+        assertEquals(Arrays.asList(first, second), ShareQueue.finishedPosts(items, 4, false, true));
+    }
 
     @Test public void linksWaitInTheOrderSharedAndASecondLinkToTheSamePostIsNotQueued() throws Exception {
         ShareQueue queue = new ShareQueue(folder.getRoot());

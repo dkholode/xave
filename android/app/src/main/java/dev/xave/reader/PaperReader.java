@@ -151,6 +151,7 @@ final class PaperReader extends Dialog {
             if (first == i && layout.getLineStart(i) < text.length()) pages.add(layout.getLineStart(i));
         }
         showAt(offset);
+        if (pages.size() == 1) save(true);
     }
 
     private void showAt(int at) {

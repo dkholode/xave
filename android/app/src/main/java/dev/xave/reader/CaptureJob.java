@@ -225,7 +225,8 @@ public final class CaptureJob extends JobService {
                 for (String url : UpdateJob.urls(CaptureJob.this, "pending")) {
                     File saved = stored.get(ReaderDocument.postKey(url));
                     if (saved == null) { UpdateJob.checked(CaptureJob.this, url); continue; }
-                    if (tried.contains(url)) continue;
+                    // A stopped reader still serves its images from disk. Leave this refresh pending until it closes.
+                    if (tried.contains(url) || MainActivity.hasOpenReader(saved)) continue;
                     refreshing = saved;
                     links.add(url);
                     break;
@@ -440,7 +441,8 @@ public final class CaptureJob extends JobService {
                             android.content.SharedPreferences prefs = MainActivity.readingPreferences(CaptureJob.this);
                             String position = "position:" + file.getName();
                             float start = change / (float)Math.max(1, Passages.text(doc).length());
-                            prefs.edit().putFloat(position, Math.min(start, prefs.getFloat(position, 0))).apply();
+                            prefs.edit().putFloat(position, Math.min(start, prefs.getFloat(position, 0)))
+                                .putBoolean("updated:" + file.getName(), true).apply();
                             File[] old = images.listFiles();
                             if (old != null) for (File image : old) if (!downloaded.contains(image.getName())) image.delete();
                         }

@@ -95,16 +95,16 @@ Open **⋮ > Settings** from the library or reader to change text size, theme, p
 
 ## Follow new posts and changes
 
-- Choose **⋮ > Follow feed** in an article that declares an RSS or Atom feed. You can also paste a feed address in **⋮ > Following > Add feed**. Xave queues the first entry initially and new entries on later checks.
-- Choose **⋮ > Follow updates** to check an individual page or thread. **What changed** shows the first edited passage. Xave keeps the old copy when the new capture looks incomplete. An update can still miss edits.
-- Open **⋮ > Following** to check now or tap an entry to stop following it. Android schedules checks about every four hours. Leave Xave so queued captures can run. Opening the app after a reboot restores scheduling.
+- Choose **⋮ > Follow feed** in an article that declares an RSS or Atom feed. You can also paste a feed address in **⋮ > Following > Add feed**. Xave queues the first entry initially and new entries on later checks. Adding the same address again keeps your subscription and its history.
+- Choose **⋮ > Follow updates** to check an individual page or thread. **What changed** shows the first edited passage. Xave keeps the old copy when the new capture looks incomplete. Xave waits until you close the article to replace its text and images. An update can still miss edits.
+- Open **⋮ > Following** to check now or tap an entry to stop following it. Android schedules checks about every four hours. Leave Xave so queued captures can run. Android keeps the schedule across restarts.
 
 ## Manage your library
 
 - **⋮ > Import > Import PDF** opens a local PDF. You can also share a PDF or paste a direct HTTPS link ending in `.pdf`. Up to 250 pages and 64 MB are supported. Saved pages are images. Android 15 and later can also extract embedded text for **Flip pages**. Scans need a text layer.
 - Select text in another Android app and choose Xave in its text menu, or share plain text without a link.
 
-- Each item shows how far you've read it: New, a percentage, or Read. **Show unread** hides the ones you've finished.
+- Each item shows how far you've read it: New, a percentage, or Read. **Show unread** hides finished items. A changed article shows **Updated** until you open it, even if only the last sentence changed.
 - **⋮ > Search** finds items by their first line or author, then by their saved text, with the words around the match. An item found by its text opens with **Find** on your search, and Back returns to the same results. Back closes the search.
 - To delete or export items, long-press one or use **⋮ > Select**, check the ones you want, then tap **Delete** or **Export**.
 - Deleting needs no confirmation. The library offers **Undo** until you open something else.
