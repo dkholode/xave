@@ -31,35 +31,8 @@ final class Passages {
         return out.toString();
     }
 
-    static int end(String text, int start) {
-        for (int i = start; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (c == '\n' || ".!?。！？".indexOf(c) >= 0
-                    && (i + 1 == text.length() || Character.isWhitespace(text.charAt(i + 1)))) return i + 1;
-        }
-        return text.length();
-    }
-
-    static int locate(String text, String quote, int original) {
-        if (quote.isEmpty()) return -1;
-        int left = text.lastIndexOf(quote, original);
-        int right = text.indexOf(quote, original);
-        if (left < 0) return right;
-        return right < 0 || original - left <= right - original ? left : right;
-    }
-
     static int skipSpace(String text, int offset) {
         while (offset < text.length() && Character.isWhitespace(text.charAt(offset))) offset++;
         return offset;
-    }
-
-    static int sentence(String text, int offset) {
-        int start = text.lastIndexOf('\n', Math.max(0, offset - 1)) + 1;
-        for (int i = skipSpace(text, start); i < text.length();) {
-            int end = end(text, i);
-            if (end > offset) return i;
-            i = skipSpace(text, end);
-        }
-        return text.length();
     }
 }

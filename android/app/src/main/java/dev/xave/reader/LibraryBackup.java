@@ -31,7 +31,6 @@ final class LibraryBackup {
     // Whole-name matching is the zip-slip guard: a name with ".." or a leading "/" fails the match and is never written.
     private static final Pattern ARTICLE = Pattern.compile("library/([0-9a-f-]{36})\\.json");
     private static final Pattern POSITION = Pattern.compile("position/([0-9a-f-]{36})\\.json");
-    private static final Pattern NOTES = Pattern.compile("notes/([0-9a-f-]{36})\\.json");
     private static final Pattern IMAGE = Pattern.compile("images/([0-9a-f-]{36})/(\\d{1,3}\\.(png|jpg|gif|webp|mp4))");
 
     /**
@@ -56,14 +55,6 @@ final class LibraryBackup {
             total = count(total, bytes.length, TOTAL_BYTES);
             entries = count(entries);
             put(zip, "library/" + article.getName(), bytes, article.lastModified());
-            File notes = ReadingNotes.file(article);
-            if (notes.isFile()) {
-                byte[] marks = Files.readAllBytes(notes.toPath());
-                if (marks.length > ReadingNotes.LIMIT) throw new Exception("Highlights too large to back up");
-                entries = count(entries);
-                total = count(total, marks.length, TOTAL_BYTES);
-                put(zip, "notes/" + article.getName(), marks, 0);
-            }
             Float position = positions.get(article.getName());
             if (position != null && position > 0 && position <= 1) {
                 byte[] progress = position.toString().getBytes(StandardCharsets.UTF_8);
@@ -121,15 +112,6 @@ final class LibraryBackup {
                 Matcher article = ARTICLE.matcher(entry.getName());
                 Matcher image = IMAGE.matcher(entry.getName());
                 Matcher position = POSITION.matcher(entry.getName());
-                Matcher notes = NOTES.matcher(entry.getName());
-                if (notes.matches()) {
-                    byte[] bytes = ImageDownloads.readLimited(zip, ReadingNotes.LIMIT, Long.MAX_VALUE);
-                    total = count(total, bytes.length, maxBytes);
-                    if (!withinLimits(new String(bytes, StandardCharsets.UTF_8))) throw new Exception("Invalid highlights");
-                    stage.mkdirs();
-                    Files.write(new File(stage, notes.group(1) + ".notes").toPath(), bytes);
-                    continue;
-                }
                 if (position.matches()) {
                     byte[] bytes = ImageDownloads.readLimited(zip, 32, Long.MAX_VALUE);
                     total = count(total, bytes.length, maxBytes);
@@ -158,7 +140,6 @@ final class LibraryBackup {
             }
             if (!complete) throw new Exception("Backup is incomplete");
             List<File> added = new ArrayList<>();
-            Map<File, File> replaced = new LinkedHashMap<>();
             try {
                 for (String id : articles.keySet()) {
                     File file = new File(library, id + ".json");
@@ -178,25 +159,7 @@ final class LibraryBackup {
                     }
                     DocumentFiles.writeSummary(file, parse(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8)));
                 }
-                // Highlights also reach an article the device already has. The previous notes stay in the stage for rollback.
-                for (String id : articles.keySet()) {
-                    File owner = new File(library, id + ".json");
-                    File staged = new File(stage, id + ".notes");
-                    if (!owner.isFile() || !staged.isFile()) continue;
-                    String combined = ReadingNotes.combined(owner, Files.readAllBytes(staged.toPath()));
-                    if (combined == null) continue;
-                    File target = ReadingNotes.file(owner);
-                    File previous = new File(stage, target.getName() + ".old");
-                    if (target.isFile()) Files.copy(target.toPath(), previous.toPath());
-                    replaced.put(target, previous.isFile() ? previous : null);
-                    DocumentFiles.writeAtomic(target, combined);
-                }
             } catch (Exception e) {
-                for (Map.Entry<File, File> entry : replaced.entrySet()) {
-                    if (entry.getValue() != null) Files.move(entry.getValue().toPath(), entry.getKey().toPath(),
-                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                    else Files.deleteIfExists(entry.getKey().toPath());
-                }
                 // A failed restore adds nothing, so whatever this one already moved in comes back out.
                 for (File file : added) {
                     try { DocumentFiles.delete(file); } catch (Exception ignored) { }

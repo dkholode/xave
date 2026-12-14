@@ -75,18 +75,6 @@ final class DocumentFiles {
         return renamed;
     }
 
-    static void replace(File old, File saved) throws Exception {
-        synchronized (changing) {
-            if (!saved.isFile()) return;
-            File notes = ReadingNotes.file(old);
-            if (notes.isFile()) {
-                String combined = ReadingNotes.combined(saved, Files.readAllBytes(notes.toPath()));
-                if (combined != null) writeAtomic(ReadingNotes.file(saved), combined);
-            }
-            delete(old);
-        }
-    }
-
     static void delete(File article) throws Exception {
         Files.deleteIfExists(article.toPath());
         Files.deleteIfExists(new File(article + ".meta").toPath());
@@ -146,7 +134,6 @@ final class DocumentFiles {
     private static void removeUnusedImages(File root, String name) throws Exception {
         File article = new File(new File(root, "library"), name);
         if (article.exists() || new File(new File(root, "trash"), name).exists()) return;
-        Files.deleteIfExists(ReadingNotes.file(article).toPath());
         File images = images(article);
         File[] files = images.listFiles();
         if (files != null) for (File image : files) Files.deleteIfExists(image.toPath());

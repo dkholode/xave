@@ -69,22 +69,6 @@ public final class DocumentFilesTest {
         assertFalse(DocumentFiles.images(article).exists());
     }
 
-    @Test public void aRecaptureTakesOverTheOldCopysHighlightsAlongsideItsOwn() throws Exception {
-        File old = new File(library, "old.json");
-        File saved = new File(library, "saved.json");
-        DocumentFiles.writeAtomic(old, doc.toString());
-        DocumentFiles.writeAtomic(saved, doc.toString());
-        ReadingNotes.change(old, new JSONObject().put("at", 2).put("quote", "dy").put("note", "From before"), false);
-        ReadingNotes.change(saved, new JSONObject().put("at", 0).put("quote", "Bo"), false);
-        DocumentFiles.replace(old, saved);
-        assertFalse(old.exists());
-        assertFalse(ReadingNotes.file(old).exists());
-        java.util.List<JSONObject> notes = ReadingNotes.read(saved);
-        assertEquals(2, notes.size());
-        assertEquals("Bo", notes.get(0).getString("quote"));
-        assertEquals("From before", notes.get(1).getString("note"));
-    }
-
     @Test public void imagesLeftByAnInterruptedCaptureAreRemovedWhileSavedImagesStay() throws Exception {
         File live = new File(library, "live.json");
         DocumentFiles.writeAtomic(live, doc.toString());

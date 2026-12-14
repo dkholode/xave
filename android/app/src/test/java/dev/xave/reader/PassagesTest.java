@@ -7,13 +7,6 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 public final class PassagesTest {
-    @Test public void resumeAtTheSameSentenceAfterAnIntroductionIsAdded() {
-        String before = "Old. Read 3.14 carefully. Then stop.";
-        assertEquals("Read 3.14 carefully.", before.substring(5, Passages.end(before, 5)));
-        assertEquals(11, Passages.locate("Intro " + before, "Read 3.14 carefully.", 5));
-        assertEquals(-1, Passages.locate("Unrelated body.", "Deleted.", 10));
-    }
-
     @Test public void proseAndTableCellsReadInOrderWithoutOriginalLinks() throws Exception {
         JSONObject doc = new JSONObject().put("blocks", new JSONArray()
             .put(new JSONObject("{kind:'text',runs:[{text:'Start '},{text:'here.'}]}"))

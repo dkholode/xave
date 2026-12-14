@@ -1368,10 +1368,12 @@ public class MainActivity extends Activity {
                 }
                 if (replaces != null) {
                     try {
-                        DocumentFiles.replace(replaces, file);
+                        synchronized (deleting) {
+                            if (file.isFile()) DocumentFiles.delete(replaces);
+                        }
                         if (!replaces.exists()) getPreferences(0).edit().remove("position:" + replaces.getName()).apply();
                     } catch (Exception e) {
-                        ui.post(() -> Toast.makeText(app, "Couldn't finish replacing the old copy. Check your highlights.", Toast.LENGTH_LONG).show());
+                        ui.post(() -> Toast.makeText(app, "Couldn't finish replacing the old copy.", Toast.LENGTH_LONG).show());
                     }
                 }
                 Map<String, ReaderDocument.Picture> pictures = opened.get() ? null : pictures(saved, file, light);
@@ -2844,7 +2846,7 @@ public class MainActivity extends Activity {
 
     private void sendLibrary() {
         show(new AlertDialog.Builder(this).setTitle("Send your whole library?")
-            .setMessage("The ZIP contains articles, images, highlights, notes and reading progress. Anyone with the file can read it. On the other device, choose Library files, then Restore from backup.")
+            .setMessage("The ZIP contains articles, images and reading progress. Anyone with the file can read it. On the other device, choose Library files, then Restore from backup.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Choose where", (dialog, which) -> {
                 int token = generation;

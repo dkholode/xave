@@ -7,30 +7,21 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.text.Layout;
-import android.text.SpannableString;
 import android.text.StaticLayout;
 import android.text.TextPaint;
-import android.text.style.BackgroundColorSpan;
-import android.text.style.UnderlineSpan;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.Window;
-import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.Executor;
-import java.util.concurrent.Executors;
-import org.json.JSONObject;
 
 final class PaperReader extends Dialog {
-    // A save may wait behind a restore. Closing and reopening the reader must queue the next read after it.
-    private static final Executor noteWorker = Executors.newSingleThreadExecutor();
     private final MainActivity activity;
     private final SharedPreferences prefs;
     private final File file;
@@ -38,7 +29,6 @@ final class PaperReader extends Dialog {
     private final TextView body, progress;
     private final LinearLayout top, bottom;
     private final List<Integer> pages = new ArrayList<>();
-    private List<JSONObject> notes = new ArrayList<>();
     private final boolean dark;
     private int page, offset, width, height;
     private boolean hidden;
@@ -53,7 +43,6 @@ final class PaperReader extends Dialog {
         this.dark = dark;
         prefs = activity.getPreferences(0);
         offset = Math.max(0, Math.min(start, text.length() - 1));
-        loadNotes(null, false);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         getWindow().setBackgroundDrawable(new ColorDrawable(dark ? Color.BLACK : Color.WHITE));
         LinearLayout root = new LinearLayout(activity);
@@ -61,7 +50,6 @@ final class PaperReader extends Dialog {
         root.setPadding(dp(15), dp(8), dp(15), dp(8));
         top = row(root);
         control(top, "Back", this::cancel);
-        control(top, "Notes", this::notes);
         control(top, "Options", this::options);
         body = new TextView(activity) {
             @Override public boolean dispatchTouchEvent(MotionEvent event) {
@@ -84,25 +72,20 @@ final class PaperReader extends Dialog {
         body.setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE);
         body.setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE);
         body.setIncludeFontPadding(false);
-        body.setTextIsSelectable(true);
         root.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
         bottom = row(root);
         control(bottom, "Previous", () -> turn(-1));
-        progress = control(bottom, "", this::mark);
-        progress.setContentDescription("Highlight selected text or current sentence");
+        progress = control(bottom, "", null);
         control(bottom, "Next", () -> turn(1));
         body.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
             if (width != r-l || height != b-t) { width = r-l; height = b-t; paginate(); }
         });
         body.setOnClickListener(v -> {
-            if (body.hasSelection()) return;
             float x = touchX / Math.max(1, width);
             if (x > .33f && x < .67f) fullScreen(!hidden);
             else turn((x < .33f) == prefs.getBoolean("reverseTaps", false) ? 1 : -1);
         });
         setContentView(root);
-        // Otherwise selectable text uses the first page turn to acquire focus.
-        body.requestFocus();
     }
 
     private float touchX = Float.NaN;
@@ -124,7 +107,7 @@ final class PaperReader extends Dialog {
         view.setTypeface(Typeface.DEFAULT_BOLD);
         view.setTextSize(15);
         view.setMinHeight(dp(48));
-        view.setOnClickListener(v -> action.run());
+        if (action != null) view.setOnClickListener(v -> action.run());
         row.addView(view, new LinearLayout.LayoutParams(0, -2, 1));
         return view;
     }
@@ -140,16 +123,15 @@ final class PaperReader extends Dialog {
     private void options() {
         boolean reversed = prefs.getBoolean("reverseTaps", false);
         new AlertDialog.Builder(activity).setTitle("Reading options").setItems(new String[]{
-            "Highlight or add a note", "Full screen", reversed ? "Tap right to go forward" : "Tap left to go forward",
+            "Full screen", reversed ? "Tap right to go forward" : "Tap left to go forward",
             "Smaller text", "Larger text", "Settings", "Article actions"}, (dialog, which) -> {
-                if (which == 0) mark();
-                else if (which == 1) fullScreen(true);
-                else if (which == 2) prefs.edit().putBoolean("reverseTaps", !reversed).apply();
-                else if (which == 5) activity.settings();
-                else if (which == 6) activity.readerOptions(top);
+                if (which == 0) fullScreen(true);
+                else if (which == 1) prefs.edit().putBoolean("reverseTaps", !reversed).apply();
+                else if (which == 4) activity.settings();
+                else if (which == 5) activity.readerOptions(top);
                 else {
                     float size = body.getTextSize() / getContext().getResources().getDisplayMetrics().scaledDensity;
-                    float next = Math.max(12, Math.min(40, size + (which == 3 ? -2 : 2)));
+                    float next = Math.max(12, Math.min(40, size + (which == 2 ? -2 : 2)));
                     prefs.edit().putFloat("paperSize", next).apply();
                     body.setTextSize(next);
                     paginate();
@@ -177,14 +159,7 @@ final class PaperReader extends Dialog {
         int index = java.util.Collections.binarySearch(pages, offset);
         page = index >= 0 ? index : Math.max(0, -index - 2);
         int start = pages.get(page), end = page + 1 < pages.size() ? pages.get(page + 1) : text.length();
-        SpannableString shown = new SpannableString(text.substring(start, end));
-        for (JSONObject note : notes) {
-            String quote = note.optString("quote");
-            int pos = Passages.locate(text, quote, note.optInt("at"));
-            if (pos < 0 || pos >= end || pos + quote.length() <= start) continue;
-            shown.setSpan(new UnderlineSpan(), Math.max(0, pos - start), Math.min(end, pos + quote.length()) - start, 0);
-        }
-        body.setText(shown);
+        body.setText(text.substring(start, end));
         progress.setText(String.format(java.util.Locale.getDefault(), "%d / %d", page + 1, pages.size()));
     }
 
@@ -211,69 +186,6 @@ final class PaperReader extends Dialog {
             return true;
         }
         return super.dispatchKeyEvent(event);
-    }
-
-    private void notes() {
-        if (notes.isEmpty()) { toast("Select text, then tap the page number to add a note."); return; }
-        List<JSONObject> shown = notes;
-        String[] titles = new String[shown.size()];
-        for (int i = 0; i < shown.size(); i++) {
-            JSONObject n = shown.get(i);
-            titles[i] = n.optString("quote") + (n.optString("note").isEmpty() ? "" : "\n" + n.optString("note"));
-        }
-        new AlertDialog.Builder(activity).setTitle("Highlights").setItems(titles, (dialog, i) -> {
-            JSONObject note = shown.get(i);
-            int at = Passages.locate(text, note.optString("quote"), note.optInt("at"));
-            if (at >= 0) jump(at);
-            edit(note, i);
-        }).show();
-    }
-
-    private void mark() {
-        int start = page < pages.size() ? pages.get(page) : 0;
-        int a = body.getSelectionStart(), b = body.getSelectionEnd();
-        int from = a < 0 || a == b ? Passages.sentence(text, offset) : start + Math.min(a, b);
-        int to = a < 0 || a == b ? Passages.end(text, from) : start + Math.max(a, b);
-        if (to <= from) return;
-        try { edit(new JSONObject().put("quote", text.substring(from, to)).put("at", from), -1); }
-        catch (Exception e) { toast("Couldn't select that text."); }
-    }
-
-    private void edit(JSONObject mark, int index) {
-        EditText note = new EditText(activity);
-        note.setHint("Add a note");
-        note.setText(mark.optString("note"));
-        AlertDialog.Builder dialog = new AlertDialog.Builder(activity).setTitle("Highlight").setMessage(mark.optString("quote"))
-            .setView(note).setNegativeButton("Close", null).setPositiveButton("Save", (d,w) -> {
-                try {
-                    JSONObject update = new JSONObject(mark.toString()).put("note", note.getText().toString());
-                    loadNotes(update, false);
-                } catch (Exception e) { toast("Couldn't save the highlight."); }
-            });
-        if (index >= 0) dialog.setNeutralButton("Remove", (d,w) -> loadNotes(mark, true));
-        dialog.show();
-    }
-
-    private void loadNotes(JSONObject change, boolean remove) {
-        noteWorker.execute(() -> {
-            if (change != null) {
-                try { ReadingNotes.change(file, change, remove); }
-                catch (Exception e) {
-                    activity.runOnUiThread(() -> toast("Couldn't save highlights."));
-                    return;
-                }
-            }
-            try {
-                List<JSONObject> saved = ReadingNotes.read(file);
-                activity.runOnUiThread(() -> {
-                    if (!isShowing() || activity.isDestroyed()) return;
-                    notes = saved;
-                    showAt(offset);
-                });
-            } catch (Exception e) {
-                activity.runOnUiThread(() -> { if (isShowing()) toast("Couldn't open highlights."); });
-            }
-        });
     }
 
     private void save(boolean done) {

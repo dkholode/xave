@@ -80,7 +80,6 @@ Choose **⋮ > Settings > Reading mode** in the library or reader. Xave remember
 
 - **Scroll** is the default and shows the original layout with images.
 - **Flip pages** shows text one page at a time. Tap either edge to turn a page or the middle to hide controls. Use **Options > Settings > Reading mode** to switch back or **Options > Article actions** to find, share or follow. Items without readable text and library search matches open in Scroll. Positions across layouts are approximate.
-- Select words and tap the page number to highlight them or add a note. With no selection, it picks the current sentence. **Notes** opens the article's highlights for editing or removal.
 
 Page Up and Page Down turn one screen at a time. Turn on **⋮ > Settings > Use volume keys** to go forward with volume down and back with volume up.
 
@@ -97,7 +96,7 @@ Open **⋮ > Settings** from the library or reader to change text size, theme, p
 ## Follow new posts and changes
 
 - Choose **⋮ > Follow feed** in an article that declares an RSS or Atom feed. You can also paste a feed address in **⋮ > Following > Add feed**. Xave queues the first entry initially and new entries on later checks.
-- Choose **⋮ > Follow updates** to check an individual page or thread. **What changed** shows the first edited passage. Xave keeps the old copy when the new capture looks incomplete. An update can still miss edits or move a highlight.
+- Choose **⋮ > Follow updates** to check an individual page or thread. **What changed** shows the first edited passage. Xave keeps the old copy when the new capture looks incomplete. An update can still miss edits.
 - Open **⋮ > Following** to check now or tap an entry to stop following it. Android schedules checks about every four hours. Leave Xave so queued captures can run. Opening the app after a reboot restores scheduling.
 
 ## Manage your library
@@ -113,7 +112,7 @@ Open **⋮ > Settings** from the library or reader to change text size, theme, p
 
 ## Back up, restore, and sign out
 
-- **⋮ > Library files > Back up library** saves articles, images, highlights, notes and reading progress to one ZIP file.
+- **⋮ > Library files > Back up library** saves articles, images and reading progress to one ZIP file.
 - **⋮ > Library files > Send library** opens Android's share sheet with the same kind of ZIP. Send it only to a destination you trust. Anyone with the file can read it. Sign-ins stay on this device.
 - On the receiving device, choose **⋮ > Library files > Restore from backup** and select the ZIP. Xave adds missing items. For the same saved copy, it keeps the furthest reading position. Repeat the transfer to bring over later saves.
 - Uninstalling the app or clearing its data deletes the library.
