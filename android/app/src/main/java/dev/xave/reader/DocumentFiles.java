@@ -14,6 +14,8 @@ import java.util.List;
 import org.json.JSONObject;
 
 final class DocumentFiles {
+    static final Object changing = new Object();
+
     static void writeAtomic(File file, String content) throws Exception {
         File temporary = File.createTempFile(file.getName() + ".", ".tmp", file.getParentFile());
         try {
@@ -45,6 +47,32 @@ final class DocumentFiles {
     static String dataUrl(File image) throws Exception {
         return "data:" + ReaderDocument.fileType(image.getName()) + ";base64,"
             + Base64.getEncoder().encodeToString(Files.readAllBytes(image.toPath()));
+    }
+
+    // A refreshed capture must never overwrite the images the current article still references.
+    static List<String> newNames(JSONObject doc, File staging, File images, List<String> names) throws Exception {
+        List<String> renamed = new ArrayList<>();
+        int n = 999;
+        org.json.JSONArray blocks = doc.getJSONArray("blocks");
+        for (String name : names) {
+            if (!new File(images, name).exists()) {
+                renamed.add(name);
+                continue;
+            }
+            String next;
+            do {
+                if (n < 0) throw new java.io.IOException();
+                next = n-- + name.substring(name.lastIndexOf('.'));
+            } while (new File(images, next).exists() || names.contains(next));
+            Files.move(new File(staging, name).toPath(), new File(staging, next).toPath());
+            renamed.add(next);
+            for (int i = 0; i < blocks.length(); i++) {
+                JSONObject block = blocks.optJSONObject(i);
+                if (block == null) continue;
+                for (String field : new String[]{"file", "clip"}) if (name.equals(block.optString(field))) block.put(field, next);
+            }
+        }
+        return renamed;
     }
 
     static void delete(File article) throws Exception {

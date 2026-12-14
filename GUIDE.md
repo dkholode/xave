@@ -8,6 +8,7 @@ Everything Xave does, by task. For a quick start, see the [README](README.md).
 - [Paid posts](#paid-posts)
 - [Fix a capture](#fix-a-capture)
 - [Read](#read)
+- [Follow new posts and changes](#follow-new-posts-and-changes)
 - [Manage your library](#manage-your-library)
 - [Back up, restore, and sign out](#back-up-restore-and-sign-out)
 - [Capture limits](#capture-limits)
@@ -19,7 +20,7 @@ Everything Xave does, by task. For a quick start, see the [README](README.md).
 
 What to expect:
 
-- A blog post saves only if its site has an RSS or Atom feed.
+- Xave can also recognize long articles on sites without feeds, including docs and newsletters.
 - A link you already saved opens your saved copy.
 - A thread scrolls by itself until no more of its posts load.
 - If images take more than a moment, the text opens first and the images appear once they download.
@@ -33,7 +34,7 @@ Touch the page before it saves, and Xave stops and waits for you. Then:
 - Expand long posts, and scroll to load the posts you want.
 - Tap **Capture**.
 
-To always review the page and tap **Capture** yourself, choose **⋮ > Auto-save > Review the page, then tap Capture** in the library.
+To review pages before saving, turn on **⋮ > Settings > Review before saving**. Tap **Capture** when ready.
 
 ### Linked articles
 
@@ -41,14 +42,14 @@ When a post links to a Substack or blog post, Xave saves the post, then opens ea
 
 ## Save links for later
 
-- **Share to Xave later** to keep reading where you are. The link waits, and the next time you open Xave it saves every waiting link one at a time.
-- A link that doesn't load, such as when you're offline, waits for the next time.
+- **Share to Xave later** to keep reading where you are. Android schedules the save when a network is available. Battery restrictions can delay it.
+- If a page needs your attention or fails repeatedly, Xave tries it when you next open the library.
 - Stopping asks whether to save the rest later or discard them.
 - If you copy a link to an X or substack.com post and then open Xave, the library offers to save it.
 
 ## Import X bookmarks
 
-1. In the library, choose **⋮ > Import X bookmarks**.
+1. In the library, choose **⋮ > Import > Import X bookmarks**.
 2. Sign in to X if it asks, then scroll down to load older bookmarks.
 3. Tap **Choose**, check the ones you want, and tap **Import**.
 
@@ -75,7 +76,14 @@ If something is missing, press Back to return to the loaded page, scroll further
 
 ## Read
 
-The reader's **⋮** menu has text size, find, theme, share link, export, open original, and delete. It adds **Retry missing images** when a save is missing some.
+Choose **⋮ > Settings > Reading mode** in the library or reader. Xave remembers your choice across articles.
+
+- **Scroll** is the default and shows the original layout with images.
+- **Flip pages** shows text one page at a time. Tap either edge to turn a page or the middle to hide controls. Use **Options > Settings > Reading mode** to switch back or **Options > Article actions** to find, share or follow. Items without readable text and library search matches open in Scroll. Positions across layouts are approximate.
+
+Page Up and Page Down turn one screen at a time. Turn on **⋮ > Settings > Use volume keys** to go forward with volume down and back with volume up.
+
+Open **⋮ > Settings** from the library or reader to change text size, theme, page controls and saving. **Find**, **Share link**, **Export**, **Open original** and **Delete** stay in the reader menu. **Retry missing images** appears when a save is missing some.
 
 - Your reading position is saved.
 - Text starts at your system font size.
@@ -85,9 +93,18 @@ The reader's **⋮** menu has text size, find, theme, share link, export, open o
 - **Export** saves a self-contained HTML file, or opens Android's Print / Save as PDF dialog if a print service is installed.
 - **Theme** follows your system's dark mode by default. Choose **Light** on e-ink screens for the sharpest text.
 
+## Follow new posts and changes
+
+- Choose **⋮ > Follow feed** in an article that declares an RSS or Atom feed. You can also paste a feed address in **⋮ > Following > Add feed**. Xave queues the first entry initially and new entries on later checks. Adding the same address again keeps your subscription and its history.
+- Choose **⋮ > Follow updates** to check an individual page or thread. **What changed** shows the first edited passage. Xave keeps the old copy when the new capture looks incomplete. Xave waits until you close the article to replace its text and images. An update can still miss edits.
+- Open **⋮ > Following** to check now or tap an entry to stop following it. Android schedules checks about every four hours. Leave Xave so queued captures can run. Android keeps the schedule across restarts.
+
 ## Manage your library
 
-- Each item shows how far you've read it: New, a percentage, or Read. **Show unread** hides the ones you've finished.
+- **⋮ > Import > Import PDF** opens a local PDF. You can also share a PDF or paste a direct HTTPS link ending in `.pdf`. Up to 250 pages and 64 MB are supported. Saved pages are images. Android 15 and later can also extract embedded text for **Flip pages**. Scans need a text layer.
+- Select text in another Android app and choose Xave in its text menu, or share plain text without a link.
+
+- Each item shows how far you've read it: New, a percentage, or Read. **Show unread** hides finished items. A changed article shows **Updated** until you open it, even if only the last sentence changed.
 - **⋮ > Search** finds items by their first line or author, then by their saved text, with the words around the match. An item found by its text opens with **Find** on your search, and Back returns to the same results. Back closes the search.
 - To delete or export items, long-press one or use **⋮ > Select**, check the ones you want, then tap **Delete** or **Export**.
 - Deleting needs no confirmation. The library offers **Undo** until you open something else.
@@ -95,11 +112,12 @@ The reader's **⋮** menu has text size, find, theme, share link, export, open o
 
 ## Back up, restore, and sign out
 
-- **⋮ > Back up library** saves your library to one zip file.
-- **⋮ > Restore from backup** adds it back, on this or another device.
+- **⋮ > Library files > Back up library** saves articles, images and reading progress to one ZIP file.
+- **⋮ > Library files > Send library** opens Android's share sheet with the same kind of ZIP. Send it only to a destination you trust. Anyone with the file can read it. Sign-ins stay on this device.
+- On the receiving device, choose **⋮ > Library files > Restore from backup** and select the ZIP. Xave adds missing items. For the same saved copy, it keeps the furthest reading position. Repeat the transfer to bring over later saves.
 - Uninstalling the app or clearing its data deletes the library.
 - Xave doesn't use cloud backup. On Android 12 and later, Android's transfer to a new phone copies your library but not your sign-in.
-- **⋮ > Sign out of all sites** removes every sign-in, including X and Substack, and keeps the library.
+- **⋮ > Settings > Sign out of all sites** removes every sign-in, including X and Substack, and keeps the library.
 
 ## Capture limits
 
@@ -111,8 +129,9 @@ The reader's **⋮** menu has text size, find, theme, share link, export, open o
 
 ### Blog posts
 
-- The page must hold one post: one Substack post body, or on other blogs exactly one `<article>`. A blog's home page that lists several posts isn't saved.
-- A page without `<article>` saves only when it declares itself an article (`og:type`) and marks exactly one post body, such as `.post-content` or `.prose`.
+- Xave looks for a single post body. On unmarked pages it uses clusters of longer paragraphs, lists or code. Short pages and indexes may be skipped.
+- GitHub issues, pull requests and discussions, Hacker News and Reddit save loaded comments. Site layout changes can prevent capture.
+- To save a YouTube transcript, open the video link directly in Xave. In the desktop layout, expand the description, choose **Show transcript**, then tap **Capture**. **Xave later** cannot open the transcript for you. Only videos with an available transcript work. The video stays online.
 - Xave leaves out subscribe boxes and a closing subscribe link. When the site marks its post body, it also leaves out whatever follows it, such as related posts.
 - Other text a site adds after every post may be saved with it.
 
@@ -126,7 +145,7 @@ The reader's **⋮** menu has text size, find, theme, share link, export, open o
 
 ### Quoted posts and links
 
-- A quoted post is saved as a link to it, not its text. Save it separately to read it offline.
+- A quoted post includes its visible words and author when available. If the quote didn't load, use its link to open the original.
 - Capturing needs internet access. Saved reading blocks scripts and network loads.
-- Opening a link to X takes you back online.
-- Tapping another link asks whether to save it in Xave or open it in your browser. Saving works when it leads to a Substack or blog post.
+- A link to another saved item opens that copy offline. Tap **‹** or press Back to return to the passage you left.
+- If the item isn't saved, Xave asks before opening X online. For other links, you can open the browser or save a supported article.

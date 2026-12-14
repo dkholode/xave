@@ -20,7 +20,7 @@ import org.json.JSONObject;
 /** Backs the library up to one zip and restores it. The zip comes from outside the app, so it is untrusted. */
 final class LibraryBackup {
     private static final int ARTICLE_BYTES = 8 * 1024 * 1024;
-    private static final long TOTAL_BYTES = 1024L * 1024 * 1024;
+    static final long TOTAL_BYTES = 1024L * 1024 * 1024;
     static final int MAX_ENTRIES = 50_000;
     // A capture nests about 5 levels deep; rendering and summaries recurse through every level.
     private static final int MAX_DEPTH = 32;
@@ -30,6 +30,7 @@ final class LibraryBackup {
     static final String COMPLETE = "backup-complete";
     // Whole-name matching is the zip-slip guard: a name with ".." or a leading "/" fails the match and is never written.
     private static final Pattern ARTICLE = Pattern.compile("library/([0-9a-f-]{36})\\.json");
+    private static final Pattern POSITION = Pattern.compile("position/([0-9a-f-]{36})\\.json");
     private static final Pattern IMAGE = Pattern.compile("images/([0-9a-f-]{36})/(\\d{1,3}\\.(png|jpg|gif|webp|mp4))");
 
     /**
@@ -37,6 +38,10 @@ final class LibraryBackup {
      * Throws when the library exceeds read()'s limits, so a backup that reports success can always be restored.
      */
     static int write(File root, OutputStream out) throws Exception {
+        return write(root, out, new LinkedHashMap<>());
+    }
+
+    static int write(File root, OutputStream out, Map<String, Float> positions) throws Exception {
         ZipOutputStream zip = new ZipOutputStream(out);
         int written = 0;
         int entries = 1;
@@ -50,6 +55,13 @@ final class LibraryBackup {
             total = count(total, bytes.length, TOTAL_BYTES);
             entries = count(entries);
             put(zip, "library/" + article.getName(), bytes, article.lastModified());
+            Float position = positions.get(article.getName());
+            if (position != null && position > 0 && position <= 1) {
+                byte[] progress = position.toString().getBytes(StandardCharsets.UTF_8);
+                entries = count(entries);
+                total = count(total, progress.length, TOTAL_BYTES);
+                put(zip, "position/" + article.getName(), progress, 0);
+            }
             File images = DocumentFiles.images(article);
             File[] files = images.listFiles();
             if (files != null) for (File image : files) {
@@ -77,6 +89,11 @@ final class LibraryBackup {
      * each new article in with its images. maxBytes caps the expanded size of every entry, skipped ones included.
      */
     static int read(InputStream in, File root, long maxBytes) throws Exception {
+        return read(in, root, maxBytes, new LinkedHashMap<>());
+    }
+
+    /** Also puts the backup's reading position for each of its articles now in the library into positions, by file name. */
+    static int read(InputStream in, File root, long maxBytes, Map<String, Float> positions) throws Exception {
         File library = new File(root, "library");
         library.mkdirs();
         File stage = new File(root, "restore");
@@ -85,6 +102,7 @@ final class LibraryBackup {
             ZipInputStream zip = new ZipInputStream(in);
             // The library shows each article's file time as its save date and sorts by it, so the backup's time is put back.
             Map<String, Long> articles = new LinkedHashMap<>();
+            Map<String, Float> incoming = new LinkedHashMap<>();
             long total = 0;
             int entries = 0;
             boolean complete = false;
@@ -93,6 +111,14 @@ final class LibraryBackup {
                 complete = COMPLETE.equals(entry.getName());
                 Matcher article = ARTICLE.matcher(entry.getName());
                 Matcher image = IMAGE.matcher(entry.getName());
+                Matcher position = POSITION.matcher(entry.getName());
+                if (position.matches()) {
+                    byte[] bytes = ImageDownloads.readLimited(zip, 32, Long.MAX_VALUE);
+                    total = count(total, bytes.length, maxBytes);
+                    float value = Float.parseFloat(new String(bytes, StandardCharsets.UTF_8));
+                    if (value > 0 && value <= 1) incoming.put(position.group(1), value);
+                    continue;
+                }
                 if (!article.matches() && !image.matches()) {
                     total = count(total, drain(zip, maxBytes - total), maxBytes);
                     continue;
@@ -140,6 +166,10 @@ final class LibraryBackup {
                     try { delete(DocumentFiles.images(file)); } catch (Exception ignored) { }
                 }
                 throw e;
+            }
+            for (Map.Entry<String, Float> entry : incoming.entrySet()) {
+                String name = entry.getKey() + ".json";
+                if (new File(library, name).isFile()) positions.put(name, entry.getValue());
             }
             return added.size();
         } finally {

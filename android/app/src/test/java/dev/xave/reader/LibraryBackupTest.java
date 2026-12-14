@@ -11,7 +11,9 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
@@ -49,6 +51,27 @@ public final class LibraryBackupTest {
 
     private static ByteArrayInputStream asInput(ByteArrayOutputStream backup) {
         return new ByteArrayInputStream(backup.toByteArray());
+    }
+
+    @Test public void aRestoreReportsTheBackupsReadingPositionsForNewAndExistingArticles() throws Exception {
+        File library = folder.newFolder("phone", "library");
+        DocumentFiles.writeAtomic(new File(library, A + ".json"), doc("One").toString());
+        DocumentFiles.writeAtomic(new File(library, B + ".json"), doc("Two").toString());
+        DocumentFiles.writeAtomic(new File(library, C + ".json"), doc("Three").toString());
+        Map<String, Float> phone = new HashMap<>();
+        phone.put(A + ".json", 0.25f);
+        phone.put(B + ".json", 0.75f);
+        phone.put(C + ".json", 0f);
+        ByteArrayOutputStream backup = new ByteArrayOutputStream();
+        LibraryBackup.write(library.getParentFile(), backup, phone);
+        File reader = folder.newFolder("reader", "library");
+        DocumentFiles.writeAtomic(new File(reader, B + ".json"), doc("Two").toString());
+        Map<String, Float> progress = new HashMap<>();
+        assertEquals(2, LibraryBackup.read(asInput(backup), reader.getParentFile(), 4096, progress));
+        Map<String, Float> expected = new HashMap<>();
+        expected.put(A + ".json", 0.25f);
+        expected.put(B + ".json", 0.75f);
+        assertEquals(expected, progress);
     }
 
     @Test public void aBackupRestoresArticlesAndTheirImagesIntoAnEmptyLibrary() throws Exception {

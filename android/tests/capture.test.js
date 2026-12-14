@@ -46,13 +46,19 @@ test('X Articles use their article title and content instead of Conversation or 
   assert(!text.includes('Conversation') && !text.includes('Outer page clutter') && !text.includes('825K views'), 'Captured page controls');
   f.close();
 });
-test('Login pages and pages outside X without a feed produce an explicit capture error', () => {
+test('Login pages and pages without a feed or article declaration produce an explicit capture error', () => {
   const login = fixture('<main><h1>Sign in</h1><p>Please sign in first.</p></main>', 'https://x.com/i/flow/login');
   assert(!!login.capture().error, 'Login page was treated as an article'); login.close();
   const blog = fixture(`<article><h1>A blog post</h1><p>${paragraph}</p></article>`);
   assert(!!blog.capture().error, 'Captured a page outside X'); blog.close();
 });
 const feed = '<link rel="alternate" type="application/rss+xml" href="/rss.xml">';
+test('A page declaring itself an article can save its single post without a feed', () => {
+  const f = fixture(`<meta property="og:type" content="article"><article><h1>Writing an index</h1><p>${paragraph}</p></article>`);
+  assert(f.summary().article && !f.summary().refused, 'Auto-save refused a declared article');
+  assert(f.capture().title === 'Writing an index', 'Lost the article without an RSS feed');
+  f.close();
+});
 test('A blog post on a site with a feed saves its article without the footer or a repeated title', () => {
   const f = fixture(`${feed}<main><article><header><h1>Brute force</h1></header><div class="post-body"><p>${paragraph}</p><h2>Evidence</h2><p>Closing paragraph.</p></div><footer><a href="/about">subscribe</a></footer></article></main>`);
   assert(f.summary().article === true && f.summary().articleLength > 0, 'Did not report the blog post as loaded');
@@ -164,6 +170,24 @@ test('A page without an article element is refused unless it declares an article
   assert(!!twoBodies.capture().error && twoBodies.summary().article === false, 'Saved a page with two post bodies');
   twoBodies.close();
 });
+test('A post whose theme puts its header in an article of its own saves its body', () => {
+  const f = fixture(`${feed}<meta property="og:type" content="article"><article><header><h1>Weekly Update 533</h1><span>08 December 2026</span></header></article>`
+    + `<main><article><section class="post"><p>${paragraph}</p><p>Closing paragraph.</p></section></article></main>`, 'https://example.org/weekly-update-533/');
+  assert(f.summary().article === true && f.summary().refused === false, 'Wrong summary: ' + JSON.stringify(f.summary()));
+  const doc = f.capture();
+  assert(JSON.stringify(doc.blocks.map(b => b.text)) === JSON.stringify([paragraph.trim(), 'Closing paragraph.']), 'Wrong post: ' + JSON.stringify(doc).slice(0, 200));
+  f.close();
+});
+test('A post titled by a lower heading is not named after the site or book in the page\'s only h1', () => {
+  for (const [top, tab] of [['<div id="smallhead"><h1><a href="/">My Weblog</a></h1></div>', 'What Is Ownership?'], ['<div class="menu-bar"><h1 class="menu-title">The Book</h1></div>', 'What is Ownership? - The Book']]) {
+    const f = fixture(`${feed}${top}<div class="entry"><main><h2>What Is Ownership?</h2><p>${paragraph}</p><h2>The Stack</h2><p>${paragraph}</p><p>${paragraph}</p></main></div>`, 'https://example.org/book/ownership.html');
+    f.doc.title = tab;
+    const doc = f.capture();
+    assert(doc.title === 'What Is Ownership?', 'Wrong title under ' + tab + ': ' + doc.title);
+    assert(JSON.stringify(doc.blocks.filter(b => b.kind === 'heading').map(b => b.text)) === JSON.stringify(['The Stack']), 'Repeated the title or lost a heading: ' + JSON.stringify(doc.blocks.filter(b => b.kind === 'heading')));
+    f.close();
+  }
+});
 test('A paid post without an article element waits when its paywall sits beside its marked body', () => {
   const f = fixture(`${feed}<meta property="og:type" content="article"><h1>Members post</h1><div class="prose"><p>${paragraph}</p></div>`
     + `<aside class="gh-post-upgrade-cta"><p>This post is for paying subscribers only.</p><a href="#/portal/signup">Subscribe now</a></aside>`, 'https://example.org/blog/members');
@@ -203,6 +227,7 @@ test('A page that answered with an error saves nothing, and only a site check wa
   const answered = (f, status, url = f.location.href) => { f.doc.defaultView.performance.getEntriesByType = () => [{responseStatus: status, name: url}]; };
   const missing = fixture(`${feed}<article><h1>Page not found</h1><p>${paragraph}</p></article>`);
   answered(missing, 404);
+  assert(missing.summary().refused === true, 'A missing page with an RSS feed kept auto-save waiting');
   assert(/404/.test(missing.capture().error || ''), 'Saved an error page: ' + JSON.stringify(missing.capture()).slice(0, 80));
   missing.close();
   const check = fixture('<p>Checking your browser before you continue.</p>');
@@ -307,7 +332,7 @@ test('A paid post shows that only its free part loaded and asks for sign-in when
   assert(open.summary().paywall === true, 'Missed the gate once it showed');
   open.close();
 });
-test('A loaded page without a feed or with several posts reports that capture will refuse it', () => {
+test('A loaded page with neither feed nor article declaration, or several posts, reports refusal', () => {
   const plain = fixture(`<article><h1>No feed</h1><p>${paragraph}</p></article>`);
   assert(plain.summary().refused === true, 'Did not report a page without a feed');
   Object.defineProperty(plain.doc, 'readyState', {value: 'interactive'});
@@ -614,6 +639,24 @@ test('Anonymous X refuses an article without a post identity', () => {
   const f = fixture('<article><div dir="auto" class="whitespace-pre-wrap">Unidentified post</div></article>', `https://x.com/alice/status/${root}`);
   assert(!!f.capture().error, 'Captured unidentified content'); f.close();
 });
+test('Anonymous X on a desktop names each post by its time link, which has no time element', () => {
+  const head = who => `<a href="/${who}" aria-current="page"><div dir="auto">${who}</div></a>`;
+  const f = fixture(`<main><article>${head('alice')}<div dir="auto" lang="en" class="whitespace-pre-wrap"><span>First post</span></div><span><a href="/alice/status/${root}" aria-current="page">2:50 PM · Mar 21, 2026</a></span></article>`
+    + `<article role="none"><a href="/bob">bob</a><span><a id="r1-time" href="/bob/status/20000000000000000003">Mar 22</a></span><div dir="auto" class="whitespace-pre-wrap">Other author</div></article>`
+    + `<article role="none"><a href="/alice">alice</a><span><a id="r2-time" href="/alice/status/${reply}">Mar 23</a></span><div dir="auto" class="whitespace-pre-wrap">Second post</div><a href="/alice/status/${reply}/photo/1"><span>View media</span></a></article></main>`, `https://x.com/alice/status/${root}`);
+  const doc = f.capture();
+  assert(doc.title === '@alice · 2 posts', 'Wrong title: ' + JSON.stringify(doc).slice(0, 160));
+  const lines = doc.blocks.map(b => b.kind === 'divider' ? '---' : b.kind === 'link' ? b.text + ' ' + b.url : b.text);
+  assert(JSON.stringify(lines) === JSON.stringify(['First post', `2:50 PM · Mar 21, 2026 https://x.com/alice/status/${root}`, '---', 'Second post', `Mar 23 https://x.com/alice/status/${reply}`]), 'Wrong thread: ' + JSON.stringify(lines));
+  f.close();
+});
+test('Anonymous X on a desktop keeps a photo shown beside its media link, not inside it', () => {
+  const f = fixture(`<main><article><a href="/alice"><img src="https://pbs.twimg.com/profile_images/1/a_normal.jpg" alt="@alice"></a><div><div inert=""><div data-slot="xds-context-menu-trigger"><img alt="Image" src="https://pbs.twimg.com/media/abc?format=jpg&amp;name=large"></div></div>`
+    + `<a href="/alice/status/${root}/photo/1"><span>View media</span></a></div><span><a href="/alice/status/${root}" aria-current="page">2:02 PM · Mar 21, 2026</a></span></article></main>`, `https://x.com/alice/status/${root}`);
+  const doc = f.capture();
+  assert(JSON.stringify(doc.blocks.map(b => b.kind + ' ' + b.url)) === JSON.stringify(['image https://pbs.twimg.com/media/abc?format=jpg&name=large', `link https://x.com/alice/status/${root}`]), 'Wrong post: ' + JSON.stringify(doc).slice(0, 200));
+  f.close();
+});
 test('Anonymous X status pages capture an inline X Article instead of its empty post text', () => {
   const f = fixture(`<main><article><div dir="auto" class="whitespace-pre-wrap"></div><div><div data-article-part="cover"><img src="https://pbs.twimg.com/media/cover.jpg"></div><h1 data-article-part="title">What is a harness?</h1><div data-article-part="byline">6 min read</div><div data-article-part="body"><style>.x{}</style><div style="display:contents"><p>${paragraph}</p><h3>Humans use interfaces</h3><ul><li value="1">First point</li></ul></div></div></div><a href="https://m.x.com/alice/status/${root}?launch_app_store=true&ct=engagement_view_post">7:16 PM · Oct 22, 2026</a><div data-engagement-action="like">4.1K</div></article></main>`, `https://x.com/alice/status/${root}`);
   assert(f.summary().article === true, 'Did not recognize the inline X Article');
@@ -877,6 +920,258 @@ test('A table that lays out a page, around images or headings, is read as the bl
   const doc = f.capture();
   assert(!doc.blocks.some(b => b.kind === 'table'), 'Saved a layout table as data');
   assert(doc.blocks.some(b => b.kind === 'heading' && b.text === 'Section'), 'Lost the heading inside the layout table');
+  f.close();
+});
+test('A captured page names the RSS or Atom feed it declares, and only a web feed without credentials', () => {
+  const rss = fixture(`${feed}<article><h1>Fed</h1><p>${paragraph}</p></article>`, 'https://example.org/blog/fed');
+  assert(rss.capture().feed === 'https://example.org/rss.xml', 'Wrong feed: ' + rss.capture().feed);
+  rss.close();
+  const atom = fixture(`<link rel="alternate" type="application/atom+xml" href="https://user:pw@example.org/atom">${feed}<article><h1>Fed</h1><p>${paragraph}</p></article>`);
+  assert(atom.capture().feed === 'https://example.org/rss.xml', 'Kept a feed with credentials: ' + atom.capture().feed);
+  atom.close();
+  const x = fixture(post('alice', root, 'No feed on X'), `https://x.com/alice/status/${root}`);
+  assert(!('feed' in x.capture()), 'Gave an X thread a feed');
+  x.close();
+});
+test('A quoted post keeps its text and author beside the thread, referenced from its placeholder', () => {
+  const f = fixture(`<article data-testid="tweet"><div data-testid="User-Name">alice</div><a href="https://x.com/alice/status/${root}"><time datetime="2026-10-20">Today</time></a><div data-testid="tweetText">Look at this</div><div data-testid="quoteTweet"><div data-testid="User-Name">Bob Builder @bob</div><a href="/bob/status/30000000000000000003"><time datetime="2026-10-19">Yesterday</time></a><div data-testid="tweetText">Quoted <a href="https://example.org/q">words</a></div></div></article>`, `https://x.com/alice/status/${root}`);
+  const doc = f.capture();
+  const placeholder = doc.blocks.find(b => b.text === '[Quoted post — see original]');
+  assert(placeholder && placeholder.quote === 0, 'Placeholder does not reference its quote: ' + JSON.stringify(placeholder));
+  assert(JSON.stringify(doc.quotes) === JSON.stringify([{author: 'bob', text: 'Quoted words', url: 'https://x.com/bob/status/30000000000000000003'}]), 'Wrong quotes: ' + JSON.stringify(doc.quotes));
+  f.close();
+  const unlinked = fixture(`<article data-testid="tweet"><a href="https://x.com/alice/status/${root}"><time datetime="2026-10-20">Today</time></a><div data-testid="tweetText">Look</div><div data-testid="quoteTweet"><div data-testid="User-Name">Carol @carol</div><div data-testid="tweetText">Unlinked words</div></div></article>`, `https://x.com/alice/status/${root}`);
+  assert(JSON.stringify(unlinked.capture().quotes) === JSON.stringify([{author: 'carol', text: 'Unlinked words'}]), 'Wrong unlinked quote: ' + JSON.stringify(unlinked.capture().quotes));
+  unlinked.close();
+  const plain = fixture(post('alice', root, 'No quote'), `https://x.com/alice/status/${root}`);
+  assert(!('quotes' in plain.capture()), 'Added quotes to a thread without any');
+  plain.close();
+});
+const essay = [1, 2, 3].map(n => `<p>Paragraph ${n}. ${paragraph}</p>`).join('');
+test('A page without a feed saves its one readable article and leaves out the page around it', () => {
+  const f = fixture(`<header><nav><a href="/">Home</a></nav></header><main><h1>Why plain text lasts</h1><div class="byline">By Dana</div><div class="story">${essay}</div><aside><p>${'Sidebar promo text that should not count. '.repeat(3)}</p></aside></main><footer><p>${'Footer text about the site and its owners. '.repeat(3)}</p></footer>`, 'https://example.org/2026/plain-text');
+  const summary = f.summary();
+  assert(summary.article === true && summary.refused === false && summary.paywall === false, 'Wrong summary: ' + JSON.stringify(summary));
+  const doc = f.capture();
+  assert(doc.title === 'Why plain text lasts', 'Wrong title: ' + doc.title);
+  const text = JSON.stringify(doc.blocks);
+  assert(text.includes('Paragraph 1.') && text.includes('Paragraph 3.'), 'Lost the article: ' + text.slice(0, 120));
+  assert(!/Home|Sidebar promo|Footer text/.test(text), 'Captured the page around the article');
+  assert(!('feed' in doc), 'Named a feed the page does not declare');
+  f.close();
+});
+test('A page without a feed that lists posts, or holds too little text, is refused', () => {
+  const cards = [1, 2, 3, 4].map(n => `<div class="card"><h2><a href="/posts/${n}">Post ${n}</a></h2><p>${paragraph}</p></div>`).join('');
+  const index = fixture(`<main><h1>Blog</h1><div class="posts">${cards}</div></main>`, 'https://example.org/blog');
+  assert(index.summary().refused === true && index.summary().article === false, 'Did not refuse an index: ' + JSON.stringify(index.summary()));
+  assert(!!index.capture().error, 'Saved an index page');
+  index.close();
+  const anchors = fixture(`<main><h1>Guide</h1>${[1, 2, 3].map(n => `<h2 id="s${n}"><a href="#s${n}">Section ${n}</a></h2><p>${paragraph}</p>`).join('')}</main>`, 'https://example.org/guide');
+  assert(!anchors.capture().error, 'Took headings linked to their own sections for an index');
+  anchors.close();
+});
+test('An MDN reference includes its introduction, later examples and code inside the example element', () => {
+  const f = fixture('<main id="content"><div><h1>Article elements</h1>'
+    + '<section class="content-section"><p>An article represents a self-contained composition.</p></section></div>'
+    + '<div><section class="content-section"><h2>Usage</h2><ul><li>' + paragraph + '</li><li>' + paragraph + '</li><li>' + paragraph + '</li></ul></section>'
+    + '<section class="content-section"><h2>Examples</h2><mdn-code-example></mdn-code-example></section>'
+    + '<section class="content-section article-footer"><p>Leave feedback</p></section></div></main>', 'https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/article');
+  f.doc.querySelector('mdn-code-example').attachShadow({mode:'open'}).innerHTML = '<button>Copy</button><pre>&lt;article&gt;News&lt;/article&gt;</pre>';
+  const doc = f.capture();
+  assert(doc.title === 'Article elements' && doc.blocks[0].text === 'An article represents a self-contained composition.', 'Lost the introduction');
+  assert(doc.blocks.filter(b => b.kind === 'heading').map(b => b.text).join(',') === 'Usage,Examples', 'Lost a section');
+  assert(doc.blocks.some(b => b.kind === 'code' && b.text === '<article>News</article>'), 'Lost the code');
+  assert(!JSON.stringify(doc.blocks).includes('Leave feedback'), 'Included the site footer');
+  f.close();
+});
+
+test('A docs page without a feed saves its headings, lists, and code', () => {
+  const f = fixture(`<nav class="sidebar"><ul><li><a href="/install">Installing the command line tool</a></li><li><a href="/config">Configuring the command line tool</a></li></ul></nav>`
+    + `<main><article><h1>Configuration</h1><p>${paragraph}</p><h2>Options</h2><ul><li>timeout: how long to wait for a response before giving up</li><li>retries: how many times to retry a request that failed</li></ul>`
+    + `<pre><code>timeout = 30\nretries = 3</code></pre><p>Each option can also come from the environment, which wins over the file.</p></article></main><footer>Edit this page</footer>`, 'https://docs.example.org/guide/configuration');
+  const doc = f.capture();
+  assert(doc.title === 'Configuration', 'Wrong title: ' + JSON.stringify(doc).slice(0, 120));
+  assert(doc.blocks.some(b => b.kind === 'code' && b.text === 'timeout = 30\nretries = 3'), 'Lost the code');
+  assert(doc.blocks.some(b => b.kind === 'listItem' && b.text.startsWith('retries')), 'Lost the list');
+  assert(!JSON.stringify(doc.blocks).includes('Installing the command line tool'), 'Captured the docs navigation');
+  f.close();
+});
+test('Starlight section links do not repeat the heading when read aloud', () => {
+  const f = fixture(`<meta property="og:type" content="article"><main><h1>Guide</h1><div class="sl-markdown-content"><p>${paragraph}</p>`
+    + `<div class="sl-heading-wrapper level-h2"><h2 id="setup">Setup</h2><a class="sl-anchor-link" href="#setup">`
+    + `<span class="sr-only" data-pagefind-ignore>Section titled “Setup”</span></a></div><p>${paragraph}</p><p>${paragraph}</p></div></main>`);
+  const blocks = f.capture().blocks;
+  assert(blocks.some(b => b.kind === 'heading' && b.text === 'Setup'), 'Lost the heading');
+  assert(!JSON.stringify(blocks).includes('Section titled'), 'Repeated the hidden link label');
+  f.close();
+});
+
+test('A Starlight docs note is saved with the page', () => {
+  const f = fixture(`<meta property="og:type" content="article"><main><h1>Upgrading</h1><div class="sl-markdown-content"><p>${paragraph}</p>`
+    + `<aside aria-label="Caution" class="starlight-aside starlight-aside--caution"><p class="starlight-aside__title" aria-hidden="true">Caution</p>`
+    + `<div class="starlight-aside__content"><p>Back up the library folder before you upgrade.</p></div></aside><p>${paragraph}</p><p>${paragraph}</p></div></main>`, 'https://docs.example.org/guides/upgrading/');
+  assert(JSON.stringify(f.capture().blocks).includes('Back up the library folder'), 'Lost the note: ' + JSON.stringify(f.capture()).slice(0, 160));
+  f.close();
+});
+test('A newsletter laid out in tables saves its text without the header and footer tables', () => {
+  const f = fixture(`<table id="bodyTable"><tr><td><table id="templateHeader"><tr><td><a href="https://example.org/view">View this email in your browser</a></td></tr></table>`
+    + `<table id="templateBody"><tr><td class="mcnTextContent"><h1>November update</h1>${essay}</td></tr></table>`
+    + `<table id="templateFooter"><tr><td><p>${'You are receiving this because you signed up. '.repeat(2)}<a href="https://example.org/unsubscribe">Unsubscribe</a></p></td></tr></table></td></tr></table>`, 'https://us1.campaign-archive.com/?u=abc&id=def');
+  const doc = f.capture();
+  assert(doc.title === 'November update' && JSON.stringify(doc.blocks).includes('Paragraph 3.'), 'Lost the newsletter: ' + JSON.stringify(doc).slice(0, 160));
+  assert(!/View this email|Unsubscribe|receiving this/.test(JSON.stringify(doc.blocks)), 'Captured the email chrome');
+  f.close();
+});
+test('A page without a feed waits on a paywall the page shows or declares', () => {
+  const gate = fixture(`<main><article><h1>Scoop</h1>${essay}<div class="article-paywall-overlay">Subscribe to continue reading</div></article></main>`, 'https://news.example.org/scoop');
+  assert(gate.summary().paywall === true, 'Missed a paywall gate');
+  gate.close();
+  const declared = fixture(`<script type="application/ld+json">{"@type": "NewsArticle", "isAccessibleForFree": false}</script><main><article><h1>Scoop</h1>${essay}</article></main>`, 'https://news.example.org/scoop');
+  assert(declared.summary().paywall === true, 'Missed a paywall the page declares');
+  declared.close();
+});
+const author = (name, time) => `<a class="author" href="/${name}">${name}</a> commented <relative-time datetime="${time}">on Nov 2</relative-time>`;
+const ghComment = (name, time, body) => `<div class="timeline-comment"><div class="timeline-comment-header">${author(name, time)}</div><div class="comment-body markdown-body">${body}</div></div>`;
+test('A GitHub README saves its rendered text under the repository name', () => {
+  const f = fixture(`<header><nav><a href="/pulls">Pull requests</a></nav></header><main><div class="file-navigation"><a href="/alice/tool/tree/main/src">src</a></div>`
+    + `<div id="readme"><article class="markdown-body entry-content" itemprop="text"><div class="markdown-heading"><h1>tool</h1><a class="anchor" aria-label="Permalink: tool" href="#tool"><svg></svg></a></div><p>${paragraph}</p><pre><code>npm install tool</code></pre></article></div>`
+    + `<div class="Layout-sidebar"><h2>About</h2><p>${'A sidebar description of the repository. '.repeat(3)}</p></div></main>`, 'https://github.com/alice/tool');
+  assert(f.summary().article === true, 'Did not report the README as loaded');
+  const doc = f.capture();
+  assert(doc.title === 'alice/tool', 'Wrong title: ' + doc.title);
+  assert(doc.blocks.some(b => b.kind === 'code' && b.text === 'npm install tool'), 'Lost the README');
+  assert(!/sidebar description|Pull requests|"src"/.test(JSON.stringify(doc.blocks)), 'Captured the repository page around the README');
+  f.close();
+});
+test('A GitHub issue or discussion saves its title and each comment under its author', () => {
+  const page = `<h1><bdi class="js-issue-title markdown-title">Crash on start</bdi> <span>#7</span></h1><div class="js-discussion">`
+    + ghComment('bob', '2026-11-02T10:00:00Z', `<p>It crashes. ${paragraph}</p><p>Mentioning <a class="user-mention" data-hovercard-type="user" href="/carol">@carol</a>.</p>`)
+    + ghComment('alice', '2026-11-03T09:00:00Z', '<p>Fixed in 1.2.</p>')
+    + '<div hidden><div class="markdown-body"><p>Unsent draft</p></div></div></div>';
+  for (const url of ['https://github.com/alice/tool/issues/7', 'https://github.com/alice/tool/discussions/7']) {
+    const f = fixture(page, url);
+    const doc = f.capture();
+    assert(doc.title === 'Crash on start', 'Wrong title at ' + url + ': ' + doc.title);
+    const lines = doc.blocks.map(b => b.kind === 'divider' ? '---' : b.text);
+    assert(JSON.stringify(lines) === JSON.stringify(['bob · 2026-11-02', 'It crashes. ' + paragraph.trim(), 'Mentioning @carol.', '---', 'alice · 2026-11-03', 'Fixed in 1.2.']), 'Wrong comments at ' + url + ': ' + JSON.stringify(lines));
+    assert(doc.blocks[0].runs[0].bold === true, 'Author is not set apart: ' + JSON.stringify(doc.blocks[0]));
+    f.close();
+  }
+});
+test('A GitHub discussion names each comment by its own header, and a reply whom it answers', () => {
+  const box = (name, time, body, replies = '') => `<div class="timeline-comment"><h2 class="timeline-comment-header-text"><a data-hovercard-type="user" href="/${name}">${name}</a> <relative-time datetime="${time}">on Nov 2</relative-time></h2>`
+    + `<div class="comment-body markdown-body">${body}</div>${replies}</div>`;
+  const f = fixture(`<h1><span class="js-issue-title markdown-title">Globs and paths</span></h1><div class="gh-header-meta"><a class="author" href="/opener">opener</a> started this conversation</div>`
+    + box('opener', '2026-11-02T10:00:00Z', `<p>${paragraph}</p>`)
+    + box('helper', '2026-11-03T10:00:00Z', '<p>Use a glob.</p>', `<div class="js-nested-comment-container">${box('opener', '2026-11-04T10:00:00Z', '<p>Thanks.</p>')}</div>`)
+    + box('third', '2026-11-11T10:00:00Z', '<p>Same here.</p>'), 'https://github.com/alice/tool/discussions/9');
+  const lines = f.capture().blocks.map(b => b.kind === 'divider' ? '---' : b.text);
+  assert(JSON.stringify(lines) === JSON.stringify(['opener · 2026-11-02', paragraph.trim(), '---', 'helper · 2026-11-03', 'Use a glob.', '---', 'opener, replying to helper · 2026-11-04', 'Thanks.', '---', 'third · 2026-11-11', 'Same here.']),
+    'Wrong discussion: ' + JSON.stringify(lines));
+  f.close();
+});
+test('A GitHub issue leaves out the messages of commits that reference it', () => {
+  const f = fixture(`<h1><bdi data-testid="issue-title">Crash on start</bdi></h1>` + ghComment('bob', '2026-11-02T10:00:00Z', `<p>${paragraph}</p>`)
+    + `<ol><li><a href="/carol">carol</a> referenced this issue <a href="/carol/fork/commit/abc123"><div class="markdown-body">Stop the demo script asserting a count</div></a></li></ol>`, 'https://github.com/alice/tool/issues/7');
+  const lines = f.capture().blocks.map(b => b.text);
+  assert(JSON.stringify(lines) === JSON.stringify(['bob · 2026-11-02', paragraph.trim()]), 'Saved a commit message as a comment: ' + JSON.stringify(lines));
+  f.close();
+});
+test('A GitHub pull request is titled by its heading, not the browser tab', () => {
+  const f = fixture(`<h1><span class="f1 markdownTitle__a1b2c3">Handle recursive types</span><span class="sr-only"> - #20</span></h1>` + ghComment('bob', '2026-11-02T10:00:00Z', `<p>${paragraph}</p>`), 'https://github.com/alice/tool/pull/20');
+  f.doc.title = 'Handle recursive types by bob · Pull Request #20 · alice/tool';
+  assert(f.capture().title === 'Handle recursive types', 'Wrong title: ' + f.capture().title);
+  f.close();
+});
+test('Reddit link posts keep the linked story ahead of the discussion', () => {
+  const f = fixture('<shreddit-post post-title="A story" content-href="https://example.org/story"></shreddit-post>'
+    + '<shreddit-comment author="reader"><p slot="comment">' + 'A useful discussion. '.repeat(10) + '</p></shreddit-comment>',
+    'https://www.reddit.com/r/books/comments/abc/story/');
+  const doc = f.capture();
+  assert(doc.blocks[0].kind === 'link' && doc.blocks[0].url === 'https://example.org/story', 'Story missing');
+  f.close();
+});
+test('Reddit\'s mobile site saves comments it folds into details, and the source drops its browser check', () => {
+  const comment = (name, depth, body, children = '') => `<shreddit-comment author="${name}" depth="${depth}"><details open><summary>${name} • 12h ago</summary><div><div slot="comment"><p>${body}</p></div></div>${children}</details></shreddit-comment>`;
+  const f = fixture('<shreddit-post post-title="Levels" author="op" content-href="https://example.org/levels"><h1 slot="title">Levels</h1></shreddit-post>'
+    + comment('ann', 0, paragraph, comment('ben', 1, 'Agreed.')), 'https://www.reddit.com/r/programming/comments/abc/levels/?solution=f00&js_challenge=1&jsc_token=b4r');
+  const doc = f.capture();
+  const lines = doc.blocks.map(b => b.kind === 'divider' ? '---' : b.kind === 'link' ? 'link ' + b.url : b.text);
+  assert(JSON.stringify(lines) === JSON.stringify(['link https://example.org/levels', 'ann', paragraph.trim(), '---', 'ben, replying to ann', 'Agreed.']), 'Wrong thread: ' + JSON.stringify(lines));
+  assert(doc.source === 'https://www.reddit.com/r/programming/comments/abc/levels/', 'Kept the check in the source: ' + doc.source);
+  f.close();
+});
+
+test('A Reddit post saves its text and loaded comments, with who each reply answers', () => {
+  const expected = ['carol', paragraph.trim(), '---', 'dave', 'A novel.', '---', 'erin, replying to dave', 'Which one?', '---', 'finn', 'Poetry.'];
+  const lines = doc => doc.blocks.map(b => b.kind === 'divider' ? '---' : b.text);
+  const shreddit = fixture(`<shreddit-post post-title="What are you reading?" author="carol"><h1 slot="title">What are you reading?</h1><div slot="text-body"><div class="md"><p>${paragraph}</p></div></div></shreddit-post>`
+    + `<shreddit-comment-tree><shreddit-comment author="dave" depth="0"><div slot="comment"><p>A novel.</p></div><shreddit-comment author="erin" depth="1"><div slot="comment"><p>Which one?</p></div></shreddit-comment></shreddit-comment>`
+    + `<shreddit-comment author="finn" depth="0"><div slot="comment"><p>Poetry.</p></div></shreddit-comment></shreddit-comment-tree>`, 'https://www.reddit.com/r/books/comments/abc/what_are_you_reading/');
+  const doc = shreddit.capture();
+  assert(doc.title === 'What are you reading?', 'Wrong title: ' + doc.title);
+  assert(JSON.stringify(lines(doc)) === JSON.stringify(expected), 'Wrong thread: ' + JSON.stringify(lines(doc)));
+  shreddit.close();
+  const comment = (name, body, children = '') => `<div class="thing comment"><div class="entry"><p class="tagline"><a class="author" href="/user/${name}">${name}</a></p><form class="usertext"><div class="usertext-body"><div class="md"><p>${body}</p></div></div></form></div><div class="child">${children}</div></div>`;
+  const old = fixture(`<div id="siteTable"><div class="thing link"><p class="title"><a class="title" href="/r/books/comments/abc/">What are you reading?</a></p><p class="tagline">submitted by <a class="author" href="/user/carol">carol</a></p><div class="expando"><form class="usertext"><div class="usertext-body"><div class="md"><p>${paragraph}</p></div></div></form></div></div></div>`
+    + `<div class="commentarea"><div class="sitetable nestedlisting">${comment('dave', 'A novel.', comment('erin', 'Which one?'))}${comment('finn', 'Poetry.')}</div></div>`, 'https://old.reddit.com/r/books/comments/abc/what_are_you_reading/');
+  assert(JSON.stringify(lines(old.capture())) === JSON.stringify(expected), 'Wrong old Reddit thread: ' + JSON.stringify(lines(old.capture())));
+  old.close();
+});
+test('A Hacker News item saves its link, text, and comments in thread order', () => {
+  const row = (id, name, indent, body) => `<tr class="athing comtr" id="${id}"><td><table><tr><td class="ind" indent="${indent}"></td><td class="default"><div><span class="comhead"><a class="hnuser" href="user?id=${name}">${name}</a></span></div><div class="comment"><div class="commtext c00">${body}</div><div class="reply"><a href="reply?id=${id}">reply</a></div></div></td></tr></table></td></tr>`;
+  const f = fixture(`<table class="fatitem"><tr class="athing submission" id="1"><td class="title"><span class="titleline"><a href="https://example.com/story">Show HN: A reader</a></span></td></tr>`
+    + `<tr><td class="subtext"><span class="subline"><a class="hnuser" href="user?id=pg">pg</a></span></td></tr><tr><td><div class="toptext">${paragraph}</div></td></tr></table>`
+    + `<table class="comment-tree">${row(2, 'dang', 0, 'First comment<p>Second paragraph.</p>')}${row(3, 'tptacek', 1, 'A reply.')}${row(4, 'jl', 0, 'Another thread.')}</table>`, 'https://news.ycombinator.com/item?id=1');
+  const doc = f.capture();
+  assert(doc.title === 'Show HN: A reader', 'Wrong title: ' + doc.title);
+  const lines = doc.blocks.map(b => b.kind === 'divider' ? '---' : b.kind === 'link' ? 'link ' + b.url : b.text);
+  assert(JSON.stringify(lines) === JSON.stringify(['link https://example.com/story', 'pg', paragraph.trim(), '---', 'dang', 'First comment', 'Second paragraph.', '---', 'tptacek, replying to dang', 'A reply.', '---', 'jl', 'Another thread.']), 'Wrong item: ' + JSON.stringify(lines));
+  f.close();
+});
+test('A Hacker News item seen signed out names its authors by their profile links', () => {
+  const row = (id, name, indent, body) => `<tr class="athing comtr" id="${id}"><td><table><tr><td class="ind" indent="${indent}"></td><td class="default"><div><span class="comhead"><a href="user?id=${name}">${name}</a> <span class="age"><a href="item?id=${id}">1 hour ago</a></span></span></div><div class="comment"><div class="commtext c00">${body}</div></div></td></tr></table></td></tr>`;
+  const f = fixture(`<table class="fatitem"><tr class="athing submission" id="1"><td class="title"><span class="titleline"><a href="item?id=1">Ask HN: Which books?</a></span></td></tr>`
+    + `<tr><td class="subtext"><span class="subline"><span class="score">160 points</span> by <a href="user?id=asker">asker</a></span></td></tr><tr><td><div class="toptext">${paragraph}</div></td></tr></table>`
+    + `<table class="comment-tree">${row(2, 'reader', 0, 'Start with the basics.')}${row(3, 'asker', 1, 'Thanks.')}</table>`, 'https://news.ycombinator.com/item?id=1');
+  const lines = f.capture().blocks.map(b => b.kind === 'divider' ? '---' : b.text);
+  assert(JSON.stringify(lines) === JSON.stringify(['asker', paragraph.trim(), '---', 'reader', 'Start with the basics.', '---', 'asker, replying to reader', 'Thanks.']), 'Wrong item: ' + JSON.stringify(lines));
+  f.close();
+});
+const segment = (time, text) => `<ytd-transcript-segment-renderer><div class="segment-timestamp">${time}</div><yt-formatted-string class="segment-text">${text}</yt-formatted-string></ytd-transcript-segment-renderer>`;
+const watch = transcript => fixture(`<ytd-watch-metadata><h1 class="ytd-watch-metadata"><yt-formatted-string>Building a reader</yt-formatted-string></h1><ytd-channel-name><a href="/@maker">Maker</a></ytd-channel-name></ytd-watch-metadata>`
+  + `<div id="description"><p>${'Description text with links to merch. '.repeat(4)}</p></div>${transcript}`, 'https://www.youtube.com/watch?v=abc123&t=42s');
+test('A YouTube video saves its visible transcript in timed paragraphs that link back to the video', () => {
+  const f = watch(`<ytd-transcript-renderer><ytd-transcript-section-header-renderer><h2>Intro</h2></ytd-transcript-section-header-renderer>${segment('0:00', 'Hello and welcome.')}${segment('0:30', 'Today we build a reader.')}${segment('1:05', 'First, the parser.')}`
+    + `<ytd-transcript-section-header-renderer><h2>Parsing</h2></ytd-transcript-section-header-renderer>${segment('1:10', 'It reads the page.')}${segment('1:01:02', 'That is all.')}</ytd-transcript-renderer>`);
+  assert(f.summary().article === true, 'Did not report the transcript as loaded');
+  const doc = f.capture();
+  assert(doc.title === 'Building a reader', 'Wrong title: ' + doc.title);
+  assert(JSON.stringify(doc.blocks[0]) === JSON.stringify({kind: 'text', text: '[Video not saved offline — see original]', url: 'https://www.youtube.com/watch?v=abc123'}), 'Wrong video note: ' + JSON.stringify(doc.blocks[0]));
+  assert(doc.blocks[1].text === 'Maker', 'Lost the channel: ' + JSON.stringify(doc.blocks[1]));
+  const at = seconds => 'https://www.youtube.com/watch?v=abc123&t=' + seconds + 's';
+  const rest = doc.blocks.slice(2).map(b => b.kind === 'heading' ? '# ' + b.text : b.runs);
+  assert(JSON.stringify(rest) === JSON.stringify(['# Intro', [{text: '0:00', url: at(0)}, {text: ' Hello and welcome. Today we build a reader.'}], [{text: '1:05', url: at(65)}, {text: ' First, the parser.'}],
+    '# Parsing', [{text: '1:10', url: at(70)}, {text: ' It reads the page.'}], [{text: '1:01:02', url: at(3662)}, {text: ' That is all.'}]]), 'Wrong transcript: ' + JSON.stringify(rest));
+  assert(!JSON.stringify(doc).includes('merch'), 'Captured the description');
+  f.close();
+});
+test('A YouTube transcript in its newer panel saves in the same timed paragraphs under its chapters', () => {
+  const line = (time, text) => `<timeline-item-view-model><div><transcript-segment-view-model><div aria-hidden="true" class="ytwTranscriptSegmentViewModelTimestamp">${time}</div>`
+    + `<div class="ytwTranscriptSegmentViewModelTimestampA11yLabel">${time} seconds</div><span class="ytAttributedStringHost" role="text">${text}</span></transcript-segment-view-model></div></timeline-item-view-model>`;
+  const chapter = title => `<macro-markers-panel-item-view-model><timeline-chapter-view-model><h3 class="ytwTimelineChapterViewModelTitle">${title}</h3></timeline-chapter-view-model></macro-markers-panel-item-view-model>`;
+  const f = watch(`<div id="panel">${chapter('Intro')}${line('0:05', '   ')}${line('0:20', 'Good afternoon, I am excited to talk to so many programmers.')}${line('1:30', 'Computers matter more every year.')}${chapter('Coding')}${line('2:00', 'Programs.')}</div>`);
+  assert(f.summary().article === true, 'Did not report the transcript as loaded: ' + JSON.stringify(f.summary()));
+  const at = seconds => 'https://www.youtube.com/watch?v=abc123&t=' + seconds + 's';
+  const rest = f.capture().blocks.slice(2).map(b => b.kind === 'heading' ? '# ' + b.text : b.runs);
+  assert(JSON.stringify(rest) === JSON.stringify(['# Intro', [{text: '0:20', url: at(20)}, {text: ' Good afternoon, I am excited to talk to so many programmers.'}], [{text: '1:30', url: at(90)}, {text: ' Computers matter more every year.'}],
+    '# Coding', [{text: '2:00', url: at(120)}, {text: ' Programs.'}]]), 'Wrong transcript: ' + JSON.stringify(rest));
+  f.close();
+});
+test('A YouTube video whose transcript is closed asks for it and keeps waiting', () => {
+  const f = watch(`<ytd-transcript-renderer style="display:none">${segment('0:00', 'Hidden words.')}</ytd-transcript-renderer>`);
+  assert(f.summary().article === false && f.summary().refused === false, 'Wrong summary: ' + JSON.stringify(f.summary()));
+  assert(/transcript/.test(f.capture().error || ''), 'Did not ask for the transcript: ' + JSON.stringify(f.capture()).slice(0, 120));
   f.close();
 });
 document.getElementById('results').textContent = results.join('\n');

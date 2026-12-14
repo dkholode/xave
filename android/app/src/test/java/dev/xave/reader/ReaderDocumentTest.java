@@ -15,6 +15,25 @@ import org.junit.BeforeClass;
 import org.junit.Test;
 
 public final class ReaderDocumentTest {
+    @Test public void quotedTextKeepsItsOwnAuthorAndCannotInjectMarkup() throws Exception {
+        JSONObject doc = article().put("quotes", new JSONArray().put(new JSONObject()
+            .put("author", "other").put("text", "Separate <script>words</script>")));
+        doc.getJSONArray("blocks").put(text("[Quoted post — see original]").put("quote", 0)
+            .put("url", "https://x.com/other/status/2"));
+        String html = ReaderDocument.html(doc, name -> null);
+        assertTrue(html.contains("@other"));
+        assertTrue(html.contains("Separate &lt;script&gt;words&lt;/script&gt;"));
+        assertTrue(html.contains("https://x.com/other/status/2"));
+        assertFalse(html.contains("<script>"));
+    }
+
+    @Test public void savedArticleKeepsTheShortLinkThatOpenedItFromAThread() throws Exception {
+        JSONObject doc = article().put("source", "https://example.org/post").put("linkedFrom", "https://t.co/abc123");
+        JSONObject summary = ReaderDocument.summary(doc);
+        assertEquals("https://example.org/post", summary.getString("source"));
+        assertEquals("https://t.co/abc123", summary.optString("linkedFrom"));
+    }
+
     @BeforeClass public static void fixClockAndLocale() {
         Locale.setDefault(Locale.US);
         TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
@@ -380,6 +399,22 @@ public final class ReaderDocumentTest {
         assertFalse(ReaderDocument.capturedFrom("https://example.org/a-post", "http://example.org/a-post"));
     }
 
+    @Test public void redditThreadsDropTemporaryParametersWithoutAcceptingAnotherThread() {
+        String link = "https://www.reddit.com/r/reading/comments/abc12/page_turns/";
+        assertTrue(ReaderDocument.capturedFrom(link + "?js_challenge=1&sort=new", link));
+        assertFalse(ReaderDocument.capturedFrom(link, link + "other_comment/"));
+        assertFalse(ReaderDocument.capturedFrom(link, link.replace("abc12", "abc13")));
+        assertFalse(ReaderDocument.capturedFrom("https://www.reddit.com/search?q=one", "https://www.reddit.com/search?q=two"));
+    }
+
+    @Test public void youtubeLinksMatchOnlyAnotherViewOfTheSameVideo() {
+        String video = "https://www.youtube.com/watch?v=abc123_X-yZ";
+        assertEquals(ReaderDocument.postKey(video), ReaderDocument.postKey("https://youtu.be/abc123_X-yZ?t=42"));
+        assertTrue(ReaderDocument.capturedFrom("https://m.youtube.com/watch?list=videos&v=abc123_X-yZ", video));
+        assertFalse(ReaderDocument.capturedFrom(video, "https://www.youtube.com/watch?v=anotherCode"));
+        assertFalse(ReaderDocument.capturedFrom("https://fake.youtube.com/watch?v=abc123_X-yZ", video));
+    }
+
     @Test public void storedImagesRenderByNameAndUnsafeNamesFallBackToPlaceholders() throws Exception {
         JSONObject pictured = new JSONObject().put("blocks", new JSONArray()
             .put(new JSONObject().put("kind", "image").put("file", "0.jpg").put("text", "A chart"))
@@ -509,12 +544,17 @@ public final class ReaderDocumentTest {
         assertTrue(snippet, snippet.length() < 140);
     }
 
+    @Test public void aShortAppendixStaysVisibleInUnreadUntilOpened() {
+        assertEquals("Updated", ReaderDocument.readState(0.992f, true));
+        assertEquals("Read", ReaderDocument.readState(0.992f, false));
+    }
+
     @Test public void readStateIsNewUntilScrolledThenAPercentThenRead() {
-        assertEquals("New", ReaderDocument.readState(null));
-        assertEquals("New", ReaderDocument.readState(0.004f));
-        assertEquals("40%", ReaderDocument.readState(0.4f));
-        assertEquals("Read", ReaderDocument.readState(0.985f));
-        assertEquals("Read", ReaderDocument.readState(1f));
+        assertEquals("New", ReaderDocument.readState(null, false));
+        assertEquals("New", ReaderDocument.readState(0.004f, false));
+        assertEquals("40%", ReaderDocument.readState(0.4f, false));
+        assertEquals("Read", ReaderDocument.readState(0.985f, false));
+        assertEquals("Read", ReaderDocument.readState(1f, false));
     }
 
     @Test public void aShortLinkDropsTheSchemeWwwAndTheTrackingQuery() {

@@ -10,7 +10,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/dkholode/xave" alt="License"></a>
 </p>
 
-Save X posts, threads, and Articles, plus Substack and blog posts, to read offline on Android.
+Save posts, threads, articles, PDFs and selected text to read offline on Android.
 
 - **Offline copies.** Each save is a clean copy on your device, with no scripts and no network loads.
 - **Any Android 8+ device.** Phones, tablets, and e-ink readers like the Boox Palma.
@@ -40,29 +40,34 @@ To look the page over first, touch it before it saves. Xave waits until you tap 
 
 | To | Do this |
 |---|---|
-| Save a link without leaving the app you're in | Share it to **Xave later**. It saves next time you open Xave. |
-| Save all your X bookmarks | **⋮ > Import X bookmarks** |
+| Save a link without leaving the app you're in | Share it to **Xave later**. Android can save it in the background. |
+| Turn pages with volume buttons | **⋮ > Settings > Use volume keys** |
+| Save all your X bookmarks | **⋮ > Import > Import X bookmarks** |
+| Save a PDF | **⋮ > Import > Import PDF** |
+| Read one page at a time | **⋮ > Settings > Reading mode > Flip pages** |
+| Get new posts or edits | In the reader, choose **⋮ > Follow feed** or **Follow updates**. |
 | Find something you saved | **⋮ > Search** looks through titles, authors, and saved text. |
 | Hide what you've finished | Tap **Show unread** above the list. |
 | Delete or export several items | Long-press one, or **⋮ > Select**. |
 | Read on an e-reader app | Select items, then **Export** them as one EPUB. |
-| Change text size or theme, or find text | **⋮** in the reader |
-| Move your library to a new device | **⋮ > Back up library**, then **⋮ > Restore from backup** there. |
+| Change text size or theme | **⋮ > Settings** in the library or reader |
+| Send a one-time copy | **⋮ > Library files > Send library**, then **Library files > Restore from backup** on the other device. |
 
 The [user guide](GUIDE.md) covers every option, paid posts, and fixing a capture that missed something.
 
 ## What gets saved
 
 - X: single posts, threads by the post's author, and X Articles.
-- Substack posts, and blog posts from sites with an RSS or Atom feed.
+- Substack, blogs, docs, newsletters and news articles, including pages without feeds.
+- GitHub READMEs and discussions, Reddit and Hacker News discussions, and visible YouTube transcripts.
 - Images and GIFs. A video keeps its still frame, linked to the original.
-- Not saved: replies from other accounts, and the text of quoted posts (you get a link).
+- On X, quotes include the visible text and author when available. Replies by other accounts are left out.
 
 Check each capture. Xave saves what the page loaded and can't promise a complete thread. See [capture limits](GUIDE.md#capture-limits).
 
 ## Privacy
 
-Your library and sign-ins stay on your device, with no cloud backup. Uninstalling Xave deletes the library, so back it up first. **⋮ > Sign out of all sites** removes every sign-in and keeps the library.
+Sign-ins stay on the device. Library ZIPs are unencrypted. Only share them with people and services you trust. Uninstalling Xave deletes the local library. **⋮ > Settings > Sign out of all sites** removes sign-ins and keeps the library.
 
 Xave saves pages you can already open in your browser, for personal reading. Respect content owners' rights and X's terms.
 
