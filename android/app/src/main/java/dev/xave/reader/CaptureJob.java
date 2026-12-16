@@ -431,18 +431,20 @@ public final class CaptureJob extends JobService {
             boolean update = refreshing != null && !item.linked;
             File file = update ? refreshing : new File(library(CaptureJob.this), UUID.randomUUID() + ".json");
             File staging = new File(staging(CaptureJob.this), UUID.randomUUID().toString());
+            boolean replaceable = !item.linked && !update && !ReaderDocument.linkedPages(doc).isEmpty();
             CapturePage.saves.execute(() -> {
                 if (stopped) return;
+                // Noted before the post is written, since the job can stop before the note below would run.
+                if (replaceable) try { queue.stored(shared, file); } catch (Exception ignored) { }
                 boolean saved = store(doc, cookies, userAgent, file, staging, update);
                 ui.post(() -> {
                     if (stopped) return;
                     if (!saved) { forNow(); return; }
                     stored.put(key, file);
                     if (!item.linked) {
-                        if (!update && !ReaderDocument.linkedPages(doc).isEmpty()) {
+                        if (replaceable) {
                             post = file;
                             postUrl = doc.optString("source");
-                            try { queue.stored(shared, file); } catch (Exception ignored) { }
                         }
                         items.addAll(at + 1, linkedItems(doc));
                     }

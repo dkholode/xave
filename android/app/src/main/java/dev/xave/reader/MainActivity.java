@@ -1462,7 +1462,6 @@ public class MainActivity extends Activity {
             Set<String> stored = storedKeys();
             Set<String> known = new HashSet<>(stored);
             known.addAll(savingNow);
-            Set<String> planned = new HashSet<>(known);
             List<String> done = new ArrayList<>();
             List<JSONObject> items = new ArrayList<>();
             for (String link : links) {
@@ -1472,7 +1471,7 @@ public class MainActivity extends Activity {
                 // A short link that led to the post it stored answers to neither key, so its note on the queue counts too.
                 if (stored.contains(key) || storedAs != null && new File(library(), storedAs).isFile()) {
                     // The background can store a post and stop before the pages it links to, which then save here.
-                    List<JSONObject> resumed = unsavedLinks(key, link, planned, storedAs);
+                    List<JSONObject> resumed = unsavedLinks(key, link, known, storedAs);
                     if (resumed.isEmpty()) done.add(link); else items.addAll(resumed);
                     continue;
                 }
@@ -1496,10 +1495,11 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Keep planned links separate from stored keys so the importer still captures each missing page. A post that saving
-     * the link stored, as storedAs, gives way to an article among them, at once when the library has them all.
+     * The import items for the pages a stored post links to that known doesn't have. Two posts that link to one page each
+     * load it, so the article stands in for both. A post that saving the link stored, as storedAs, gives way to an article
+     * among them, at once when the library has them all.
      */
-    private List<JSONObject> unsavedLinks(String key, String link, Set<String> planned, String storedAs) {
+    private List<JSONObject> unsavedLinks(String key, String link, Set<String> known, String storedAs) {
         File ours = storedAs == null ? null : new File(library(), storedAs);
         File file = ours != null && ours.isFile() ? ours : findSaved(key, true);
         JSONObject post;
@@ -1507,7 +1507,7 @@ public class MainActivity extends Activity {
         if (post == null) return new ArrayList<>();
         boolean replaceable = file.equals(ours);
         String author = post.optString("title").replaceFirst("^@(\\S+).*", "$1");
-        List<JSONObject> items = linkedItems(post, author, planned, replaceable ? post.optString("source") : null);
+        List<JSONObject> items = linkedItems(post, author, known, replaceable ? post.optString("source") : null);
         if (items.isEmpty()) {
             if (replaceable) dropReplaced(file);
             return items;
@@ -1516,7 +1516,6 @@ public class MainActivity extends Activity {
             JSONObject stored = new JSONObject().put("url", link).put("author", author).put("text", ReaderDocument.shortLink(link))
                 .put("shared", true).put("stored", true);
             if (replaceable) stored.put("file", file.getName()).put("found", ReaderDocument.linkedPages(post).size() > items.size());
-            for (JSONObject item : items) planned.add(ReaderDocument.postKey(item.optString("url")));
             items.add(0, stored);
         } catch (Exception e) { return new ArrayList<>(); }
         return items;
@@ -2081,11 +2080,12 @@ public class MainActivity extends Activity {
         // A capture still running on the page would otherwise save and open the next link once it returns.
         importLoads++;
         if (browser != null) browser.stopLoading();
-        List<String> articles = new ArrayList<>();
-        for (JSONObject item : importing) if (item.has("article")) articles.add(item.optString("article"));
         Map<String, String> links = ReaderDocument.linkedPages(following);
-        // Links the library already had weren't opened.
-        if (links.size() > importing.size()) for (String link : links.keySet()) articles.add(ReaderDocument.postKey(link));
+        // In the post's order, so the first article it links to opens. One that a link led to through a redirect, and the
+        // library had before, answers only to its own key.
+        List<String> articles = new ArrayList<>();
+        for (String link : links.keySet()) articles.add(ReaderDocument.postKey(link));
+        for (JSONObject item : importing) if (item.has("article")) articles.add(item.optString("article"));
         File article = importArticle, postFile = importPost;
         if (article == null && articles.isEmpty() && postFile == null) { showLibrary(); error("Couldn't save this capture. Check available storage."); return; }
         String failure = importFailed.isEmpty() ? "" : importFailed.get(0).optString("reason");
@@ -2096,11 +2096,12 @@ public class MainActivity extends Activity {
         // Every save's text is stored by now, so the reader opens while their images still download, after waiting up to
         // READER_WAIT_MS for them as a single save does.
         io.execute(() -> {
-            File found = article;
+            File found = null;
             for (int i = 0; found == null && i < articles.size(); i++) {
                 File saved = findSaved(articles.get(i), true);
                 try { if (saved != null && ReaderDocument.article(savedSummary(saved).optString("source"))) found = saved; } catch (Exception ignored) { }
             }
+            if (found == null) found = article;
             File target = found != null ? found : postFile;
             if (target == null) {
                 runOnUiThread(() -> { if (token == generation && !isFinishing()) { showLibrary(); error("Couldn't save this capture. Check available storage."); } });
