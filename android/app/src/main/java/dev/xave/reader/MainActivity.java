@@ -1467,10 +1467,11 @@ public class MainActivity extends Activity {
             List<JSONObject> items = new ArrayList<>();
             for (String link : links) {
                 String key = ReaderDocument.postKey(link);
-                if (stored.contains(key)) {
+                String storedAs;
+                try { storedAs = queue.storedAs(link); } catch (Exception e) { storedAs = null; }
+                // A short link that led to the post it stored answers to neither key, so its note on the queue counts too.
+                if (stored.contains(key) || storedAs != null && new File(library(), storedAs).isFile()) {
                     // The background can store a post and stop before the pages it links to, which then save here.
-                    String storedAs;
-                    try { storedAs = queue.storedAs(link); } catch (Exception e) { storedAs = null; }
                     List<JSONObject> resumed = unsavedLinks(key, link, planned, storedAs);
                     if (resumed.isEmpty()) done.add(link); else items.addAll(resumed);
                     continue;
@@ -1576,7 +1577,10 @@ public class MainActivity extends Activity {
             try {
                 JSONArray found = new JSONArray((String) new JSONTokener(result).nextValue());
                 for (int i = 0; i < found.length(); i++) {
-                    JSONObject bookmark = found.getJSONObject(i);
+                    JSONObject given = found.getJSONObject(i);
+                    // X's page writes this list, so only what it shows comes through; the import keeps its own state on each item.
+                    JSONObject bookmark = new JSONObject().put("url", given.getString("url")).put("author", given.optString("author"))
+                        .put("text", given.optString("text")).put("article", given.optBoolean("article"));
                     JSONObject kept = listed.get(bookmark.getString("url"));
                     if (kept == null || bookmark.optString("text").length() > kept.optString("text").length()) listed.put(bookmark.getString("url"), bookmark);
                 }
@@ -1761,7 +1765,8 @@ public class MainActivity extends Activity {
         captures.execute(() -> {
             boolean dropped;
             synchronized (deleting) {
-                try { dropped = DocumentFiles.dropReplaced(post); } catch (Exception e) { dropped = false; }
+                // A reader showing the post serves its images from disk, so the post stays.
+                try { dropped = !hasOpenReader(post) && DocumentFiles.dropReplaced(post); } catch (Exception e) { dropped = false; }
             }
             if (!dropped) return;
             readingPreferences(app).edit().remove("position:" + post.getName()).remove("updated:" + post.getName()).apply();

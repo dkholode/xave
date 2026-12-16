@@ -119,6 +119,8 @@ public final class CaptureJob extends JobService {
         private String collector;
         private ShareQueue queue;
         private Map<String, File> stored;
+        // Each saved item by its own source only, so a refresh never lands on an article that stands in for a post.
+        private Map<String, File> sources;
         // Links this run has tried, so one that failed for now waits for the next run.
         private final Set<String> tried = new HashSet<>();
         private String shared;
@@ -157,10 +159,12 @@ public final class CaptureJob extends JobService {
             CapturePage.saves.execute(() -> {
                 // What a run stopped mid-download left behind. Saves run one at a time here, so none is using it.
                 clear(staging);
-                Map<String, File> keys = storedFiles(library);
+                Map<String, File> own = new HashMap<>();
+                Map<String, File> keys = storedFiles(library, own);
                 ui.post(() -> {
                     if (stopped) return;
                     stored = keys;
+                    sources = own;
                     nextLink();
                 });
             });
@@ -228,7 +232,7 @@ public final class CaptureJob extends JobService {
             refreshing = null;
             if (links.isEmpty()) {
                 for (String url : UpdateJob.urls(CaptureJob.this, "pending")) {
-                    File saved = stored.get(ReaderDocument.postKey(url));
+                    File saved = sources.get(ReaderDocument.postKey(url));
                     if (saved == null) { UpdateJob.checked(CaptureJob.this, url); continue; }
                     // A stopped reader still serves its images from disk. Leave this refresh pending until it closes.
                     if (tried.contains(url) || MainActivity.hasOpenReader(saved)) continue;
@@ -560,16 +564,24 @@ public final class CaptureJob extends JobService {
         }
     }
 
-    /** The post keys each saved item answers to, with its file, read from the summaries the library keeps. */
-    private static Map<String, File> storedFiles(File library) {
+    /**
+     * The post keys each saved item answers to, with its file, read from the summaries the library keeps. sources gets each
+     * item by its own source link only.
+     */
+    private static Map<String, File> storedFiles(File library, Map<String, File> sources) {
         Map<String, File> keys = new HashMap<>();
         File[] files = library.listFiles((dir, name) -> name.endsWith(".json"));
         if (files == null) return keys;
         for (File file : files) {
             try {
-                for (String key : ReaderDocument.keys(DocumentFiles.summary(file), true)) keys.put(key, file);
+                JSONObject summary = DocumentFiles.summary(file);
+                for (String key : ReaderDocument.keys(summary, true)) keys.put(key, file);
+                String source = ReaderDocument.postKey(summary.optString("source"));
+                if (source != null) sources.put(source, file);
             } catch (Exception ignored) { }
         }
+        // A post still saved answers to its own link, ahead of an article that stands in for it.
+        keys.putAll(sources);
         return keys;
     }
 
