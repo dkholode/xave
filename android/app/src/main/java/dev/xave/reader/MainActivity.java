@@ -221,6 +221,8 @@ public class MainActivity extends Activity {
     private boolean importShared, importDiscard;
     // Links this run already took out of the queue. Taking one out again would drop the same link shared since.
     private final Set<String> importForgotten = new HashSet<>();
+    // The article each linked page this import loaded led to, so another post that links there reuses it without loading it.
+    private final Map<String, String> importResolved = new HashMap<>();
     // Set when Xave opens or comes back to the front, so links shared with "Xave later" start saving once the library
     // shows, rather than pulling you out of what you were reading.
     private boolean checkShared;
@@ -1327,16 +1329,16 @@ public class MainActivity extends Activity {
     }
 
     private void save(JSONObject doc, Map<String, String> cookies, String userAgent, File replaces, int token) {
-        save(doc, cookies, userAgent, replaces, token, null);
+        save(doc, cookies, userAgent, replaces, token, null, null);
     }
 
     /**
      * Downloads the images and writes the capture. It finishes even if you leave the screen, so no save is lost silently.
      * With written, it saves in the background, as an import does, and tells written the stored file, or null when the
-     * text couldn't be stored.
+     * text couldn't be stored. queued is a shared link whose post this is, noted on the queue with the file it saves as.
      */
     private void save(JSONObject doc, Map<String, String> cookies, String userAgent, File replaces, int screenToken,
-            java.util.function.Consumer<File> written) {
+            java.util.function.Consumer<File> written, String queued) {
         boolean open = written == null;
         int token = open ? screenToken : -1;
         if (token == generation) status.setText("Saving…");
@@ -1353,6 +1355,8 @@ public class MainActivity extends Activity {
                 } catch (Exception ignored) { }
             }
             File file = new File(library(), UUID.randomUUID() + ".json");
+            // Noted before the post is written, so a link whose save Android cuts short still resumes this post's links.
+            if (queued != null) try { new ShareQueue(getFilesDir()).stored(queued, file); } catch (Exception ignored) { }
             // Marked before the text is stored, so a reader that opens the text as soon as it appears waits for the images.
             boolean images = ReaderDocument.imageCount(doc) > 0;
             if (images) savingImages.add(file.getName());
@@ -1472,6 +1476,7 @@ public class MainActivity extends Activity {
                 if (stored.contains(key) || storedAs != null && new File(library(), storedAs).isFile()) {
                     // The background can store a post and stop before the pages it links to, which then save here.
                     List<JSONObject> resumed = unsavedLinks(key, link, known, storedAs);
+                    if (resumed == null) continue;
                     if (resumed.isEmpty()) done.add(link); else items.addAll(resumed);
                     continue;
                 }
@@ -1497,7 +1502,7 @@ public class MainActivity extends Activity {
     /**
      * The import items for the pages a stored post links to that known doesn't have. Two posts that link to one page each
      * load it, so the article stands in for both. A post that saving the link stored, as storedAs, gives way to an article
-     * among them, at once when the library has them all.
+     * among them, at once when the library has them all; then the link leaves the queue with that, and this returns null.
      */
     private List<JSONObject> unsavedLinks(String key, String link, Set<String> known, String storedAs) {
         File ours = storedAs == null ? null : new File(library(), storedAs);
@@ -1509,8 +1514,9 @@ public class MainActivity extends Activity {
         String author = post.optString("title").replaceFirst("^@(\\S+).*", "$1");
         List<JSONObject> items = linkedItems(post, author, known, replaceable ? post.optString("source") : null);
         if (items.isEmpty()) {
-            if (replaceable) dropReplaced(file);
-            return items;
+            if (!replaceable) return items;
+            dropReplaced(file, link);
+            return null;
         }
         try {
             JSONObject stored = new JSONObject().put("url", link).put("author", author).put("text", ReaderDocument.shortLink(link))
@@ -1757,16 +1763,20 @@ public class MainActivity extends Activity {
 
     /**
      * Deletes a post this capture saved, as deleting it from the library would, once an article in the library stands in
-     * for it. Runs on captures, after the saves of the post's links.
+     * for it. Runs on captures, after the saves of the post's links. link is the shared link that saved the post, which
+     * leaves the queue once that's decided.
      */
-    private void dropReplaced(File post) {
+    private void dropReplaced(File post, String link) {
         Context app = getApplicationContext();
+        ShareQueue queue = link == null ? null : new ShareQueue(getFilesDir());
         captures.execute(() -> {
             boolean dropped;
             synchronized (deleting) {
                 // A reader showing the post serves its images from disk, so the post stays.
                 try { dropped = !hasOpenReader(post) && DocumentFiles.dropReplaced(post); } catch (Exception e) { dropped = false; }
             }
+            // Only now, so Xave closing before this point leaves the link queued to finish next time.
+            if (queue != null) try { queue.remove(Collections.singletonList(link)); } catch (Exception ignored) { }
             if (!dropped) return;
             readingPreferences(app).edit().remove("position:" + post.getName()).remove("updated:" + post.getName()).apply();
             ui.post(() -> {
@@ -1782,7 +1792,7 @@ public class MainActivity extends Activity {
         // The page has to stay on screen to load, so a screen that goes dark would stall the import.
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         importRun++;
-        importing = queue; importAt = 0; imported = 0; importedLinked = 0; importFailed.clear(); importForgotten.clear(); importWriting = 0; importEnding = false;
+        importing = queue; importAt = 0; imported = 0; importedLinked = 0; importFailed.clear(); importForgotten.clear(); importResolved.clear(); importWriting = 0; importEnding = false;
         importShared = post == null && queue.get(0).optBoolean("shared"); importDiscard = false;
         following = post; importPost = null; importArticle = null; importLanding = false;
         LinearLayout top = bar();
@@ -1843,7 +1853,7 @@ public class MainActivity extends Activity {
                 importWriting--;
                 importPost = file;
                 if (importWriting == 0 && importEnding && !isDestroyed()) finishImport();
-            });
+            }, null);
         }
         importNext();
     }
@@ -1868,6 +1878,19 @@ public class MainActivity extends Activity {
             tip.setText(author.isEmpty() ? headline(bookmark) : (bookmark.optBoolean("linked") ? "Linked from @" : "@") + author + ": " + headline(bookmark));
         }
         String url = bookmark.optString("url");
+        String resolved = bookmark.optBoolean("linked") ? importResolved.get(url) : null;
+        if (resolved != null) {
+            if (bookmark.has("post")) {
+                try { bookmark.put("article", resolved); } catch (Exception ignored) { }
+                standIn(Collections.singletonList(resolved), bookmark.optString("post"));
+            }
+            int next = ++importAt;
+            int run = importRun;
+            ui.post(() -> {
+                if (run == importRun && next == importAt && "import".equals(mode) && !isDestroyed()) importNext();
+            });
+            return;
+        }
         if (LocalImport.isPdf(url)) {
             importPdfLink(bookmark, url);
             return;
@@ -1991,6 +2014,7 @@ public class MainActivity extends Activity {
                     // A shared link to a post already stored, such as a t.co link, leaves the queue. One whose post is still
                     // saving stays, in case that save never finishes.
                     if (bookmark.optBoolean("shared") && importStored.contains(key)) unqueue(Collections.singletonList(bookmark.optString("url")));
+                    if (linked && ReaderDocument.article(source)) importResolved.put(bookmark.optString("url"), key);
                     if (linked && bookmark.has("post") && ReaderDocument.article(source)) {
                         try { bookmark.put("article", key); } catch (Exception ignored) { }
                         standIn(Collections.singletonList(key), bookmark.optString("post"));
@@ -1998,6 +2022,7 @@ public class MainActivity extends Activity {
                     importAt++; importNext(); return;
                 }
                 importKnown.add(key);
+                if (linked && ReaderDocument.article(source)) importResolved.put(bookmark.optString("url"), key);
                 if (linked) {
                     try {
                         doc.put("linkedFrom", bookmark.optString("url"));
@@ -2020,13 +2045,9 @@ public class MainActivity extends Activity {
                         try { bookmark.put("file", stored.getName()); } catch (Exception ignored) { }
                     }
                     if (stored != null && shared) {
-                        if (pages.isEmpty()) unqueue(Collections.singletonList(bookmark.optString("url")));
-                        else {
-                            try { bookmark.put("stored", true); } catch (Exception ignored) { }
-                            ShareQueue queue = new ShareQueue(getFilesDir());
-                            String link = bookmark.optString("url");
-                            queueing.execute(() -> { try { queue.stored(link, stored); } catch (Exception ignored) { } });
-                        }
+                        // A post with links leaves the queue once it's known whether an article replaces it.
+                        if (!links) unqueue(Collections.singletonList(bookmark.optString("url")));
+                        else try { bookmark.put("stored", true); } catch (Exception ignored) { }
                     }
                     if (stored != null) importStored.add(key);
                     if (run != importRun) return;
@@ -2043,7 +2064,7 @@ public class MainActivity extends Activity {
                         addFailure(bookmark, linked ? "Couldn't save the linked post. Check available storage." : "Couldn't save this post. Check available storage.");
                     }
                     if (importWriting == 0 && importEnding && !isDestroyed()) finishImport();
-                });
+                }, shared && links ? bookmark.optString("url") : null);
                 importing.addAll(importAt + 1, pages);
                 importAt++;
                 importNext();
@@ -2081,11 +2102,13 @@ public class MainActivity extends Activity {
         importLoads++;
         if (browser != null) browser.stopLoading();
         Map<String, String> links = ReaderDocument.linkedPages(following);
-        // In the post's order, so the first article it links to opens. One that a link led to through a redirect, and the
-        // library had before, answers only to its own key.
+        // In the post's order, so the first article it links to opens. One a link led to through a redirect, which the
+        // library had before, answers only to the key it resolved to.
         List<String> articles = new ArrayList<>();
-        for (String link : links.keySet()) articles.add(ReaderDocument.postKey(link));
-        for (JSONObject item : importing) if (item.has("article")) articles.add(item.optString("article"));
+        for (String link : links.keySet()) {
+            if (importResolved.containsKey(link)) articles.add(importResolved.get(link));
+            articles.add(ReaderDocument.postKey(link));
+        }
         File article = importArticle, postFile = importPost;
         if (article == null && articles.isEmpty() && postFile == null) { showLibrary(); error("Couldn't save this capture. Check available storage."); return; }
         String failure = importFailed.isEmpty() ? "" : importFailed.get(0).optString("reason");
@@ -2107,7 +2130,7 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> { if (token == generation && !isFinishing()) { showLibrary(); error("Couldn't save this capture. Check available storage."); } });
                 return;
             }
-            if (postFile != null && target != postFile) dropReplaced(postFile);
+            if (postFile != null && target != postFile) dropReplaced(postFile, null);
             long until = SystemClock.uptimeMillis() + READER_WAIT_MS;
             while (savingImages.contains(target.getName()) && SystemClock.uptimeMillis() < until) {
                 try { Thread.sleep(100); } catch (InterruptedException e) { break; }
@@ -2164,13 +2187,15 @@ public class MainActivity extends Activity {
         for (JSONObject item : importFailed) {
             if (!item.optBoolean("linked") && (importDiscard || !item.optBoolean("retry"))) done.add(item.optString("url"));
         }
+        // A post that may give way to an article leaves the queue with that decision instead.
+        for (JSONObject item : importing) if (item.has("file")) done.remove(item.optString("url"));
         done.removeIf(link -> !importForgotten.add(link));
         unqueue(done);
     }
 
     /**
      * Has each post this import saved give way to an article among its links once they've been tried, or now when they
-     * won't be. Returns how many do.
+     * won't be, and only then lets its shared link leave the queue. Returns how many give way.
      */
     private int dropReplacedPosts() {
         int replaced = 0;
@@ -2179,9 +2204,9 @@ public class MainActivity extends Activity {
             boolean article = post.optBoolean("found");
             while (i < importing.size() && importing.get(i).optBoolean("linked")) article |= importing.get(i++).has("article");
             // A shared link stopped before its post's links stays queued, and its post waits for them.
-            if (!post.has("file") || !article || i > importAt && importShared && !importDiscard) continue;
-            dropReplaced(new File(library(), post.optString("file")));
-            replaced++;
+            if (!post.has("file") || i > importAt && importShared && !importDiscard) continue;
+            dropReplaced(new File(library(), post.optString("file")), post.optBoolean("shared") ? post.optString("url") : null);
+            if (article) replaced++;
         }
         return replaced;
     }
