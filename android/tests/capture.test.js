@@ -933,6 +933,19 @@ test('A captured page names the RSS or Atom feed it declares, and only a web fee
   assert(!('feed' in x.capture()), 'Gave an X thread a feed');
   x.close();
 });
+test('A blog post keeps the read time its publisher states, and gets none it does not state', () => {
+  const minutes = head => {
+    const f = fixture(`${feed}${head}<article><h1>Timed</h1><p>${paragraph}</p></article>`);
+    const doc = f.capture(); f.close();
+    return doc.readMinutes;
+  };
+  assert(minutes('<span data-testid="storyReadTime">5 min read</span>') === 5, 'Wrong Medium read time');
+  assert(minutes('<span class="byline-reading-time"><span>•</span> 1 min read</span>') === 1, 'Wrong Ghost read time');
+  assert(minutes('<meta name="twitter:label1" content="Written by"><meta name="twitter:data1" content="Ann"><meta name="twitter:label2" content="Est. reading time"><meta name="twitter:data2" content="8 minutes">') === 8, 'Wrong Twitter card read time');
+  assert(minutes('<script type="application/ld+json">{"@graph": [{"@type": "WebPage", "timeRequired": "PT3M"}, {"@type": "BlogPosting", "timeRequired": "PT1H5M"}]}</script>') === 65, 'Wrong JSON-LD read time');
+  const none = minutes('<p>A 5 min read about patience.</p><span class="byline-reading-time">A quick read</span>');
+  assert(none === undefined, 'Estimated a read time the page does not state: ' + none);
+});
 test('A quoted post keeps its text and author beside the thread, referenced from its placeholder', () => {
   const f = fixture(`<article data-testid="tweet"><div data-testid="User-Name">alice</div><a href="https://x.com/alice/status/${root}"><time datetime="2026-10-20">Today</time></a><div data-testid="tweetText">Look at this</div><div data-testid="quoteTweet"><div data-testid="User-Name">Bob Builder @bob</div><a href="/bob/status/30000000000000000003"><time datetime="2026-10-19">Yesterday</time></a><div data-testid="tweetText">Quoted <a href="https://example.org/q">words</a></div></div></article>`, `https://x.com/alice/status/${root}`);
   const doc = f.capture();

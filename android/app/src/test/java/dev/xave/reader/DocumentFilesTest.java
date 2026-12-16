@@ -108,6 +108,34 @@ public final class DocumentFilesTest {
         assertEquals(java.util.Collections.emptyList(), DocumentFiles.emptyTrash(root));
     }
 
+    @Test public void aSavedPostLeavesWithItsImagesOnlyOnceAnArticleStandsInForIt() throws Exception {
+        JSONObject thread = new JSONObject().put("title", "@alice · 1 post").put("source", "https://x.com/alice/status/1")
+            .put("blocks", new JSONArray().put(new JSONObject().put("kind", "text").put("text", "Read this").put("runs", new JSONArray()
+                .put(new JSONObject().put("text", "example.org/essay").put("url", "https://t.co/abc")))));
+        File post = new File(library, "post.json");
+        DocumentFiles.writeAtomic(post, thread.toString());
+        DocumentFiles.writeSummary(post, thread);
+        File image = new File(DocumentFiles.images(post), "0.png");
+        image.getParentFile().mkdirs();
+        Files.write(image.toPath(), new byte[]{1});
+        JSONObject essay = new JSONObject().put("title", "Essay").put("source", "https://example.org/essay").put("blocks", new JSONArray());
+        File article = new File(library, "essay.json");
+        DocumentFiles.writeAtomic(article, essay.toString());
+        DocumentFiles.writeSummary(article, essay);
+        assertTrue(article.setLastModified(1_000_000_000_000L));
+
+        assertFalse(DocumentFiles.dropReplaced(post));
+        assertTrue(post.isFile());
+
+        DocumentFiles.addFromPost(article, "https://x.com/alice/status/1");
+        assertEquals("Standing in moved the article in the library", 1_000_000_000_000L, article.lastModified());
+        assertTrue(DocumentFiles.dropReplaced(post));
+        assertFalse(post.exists());
+        assertFalse(new File(post + ".meta").exists());
+        assertFalse(DocumentFiles.images(post).exists());
+        assertTrue(ReaderDocument.keys(DocumentFiles.summary(article), false).contains("status:1"));
+    }
+
     @Test public void undoLeavesAnArticleSavedUnderTheSameNameSince() throws Exception {
         File article = new File(library, "same.json");
         DocumentFiles.writeAtomic(article, doc.toString());

@@ -141,6 +141,11 @@ public class MainActivity extends Activity {
     private volatile int searchRun;
     // Deleted items Undo can bring back, while the library you deleted them from shows.
     private List<File> trashed;
+    private Runnable undoTimer;
+    // Selecting happens in the library's own list, so it keeps your place; these bars swap while it does.
+    private boolean selecting, offerHidden;
+    private View libraryBar, linkField, selectBar;
+    private TextView deletePill;
     // An item opened from a match in its text, which opens showing the matches.
     private String pendingFind;
     // Opened at a search match, so where Find left the page isn't where you read up to until you scroll it yourself.
@@ -201,7 +206,7 @@ public class MainActivity extends Activity {
     // that it has opened.
     private int importStarted;
     // Set while saving the links of a post you shared or pasted, rather than bookmarks: the post, its stored file, and the
-    // first linked post that saved, which opens when the links are done.
+    // first linked post that saved, which opens in the post's place when the links are done.
     private JSONObject following;
     private File importPost, importArticle;
     private boolean importLanding;
@@ -406,6 +411,8 @@ public class MainActivity extends Activity {
         searchRun++;
         busy = false;
         ui.removeCallbacks(poll);
+        ui.removeCallbacks(undoTimer);
+        selecting = false;
         if (imageViewer != null) imageViewer.dismiss();
         if (browser != null) {
             browser.stopLoading();
@@ -567,7 +574,7 @@ public class MainActivity extends Activity {
         top.addView(icon("⋮", "More options", v -> popup(v, new String[]{"Search", "Select", "Following",
                 "Import", "Library files", "Settings"}, which -> {
             if (which == 0) { search.setVisibility(View.VISIBLE); search.requestFocus(); }
-            else if (which == 1) showSelection(null);
+            else if (which == 1) startSelection(null);
             else if (which == 2) UpdateJob.manage(this);
             else if (which == 3) popup(v, new String[]{"Import X bookmarks", "Import PDF"}, item -> {
                 if (item == 0) showBookmarks();
@@ -581,7 +588,21 @@ public class MainActivity extends Activity {
             });
             else settings();
         })));
+        libraryBar = top;
+        LinearLayout choose = bar();
+        choose.setVisibility(View.GONE);
+        choose.addView(icon("‹", "Stop selecting", v -> endSelection()));
+        TextView heading = label("Select items", 19);
+        heading.setTypeface(Typeface.DEFAULT_BOLD);
+        choose.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+        exportPill = pill("Export", false, this::exportSelection);
+        exportPill.setContentDescription("Export as EPUB");
+        choose.addView(exportPill);
+        deletePill = pill("Delete", true, this::applySelection);
+        choose.addView(deletePill);
+        selectBar = choose;
         LinearLayout field = bar();
+        linkField = field;
         field.setBackground(outline(false)); field.setPadding(dp(16), dp(3), dp(3), dp(3));
         ((LinearLayout.LayoutParams)field.getLayoutParams()).setMargins(0, dp(10), 0, dp(4));
         EditText url = new EditText(this);
@@ -616,6 +637,14 @@ public class MainActivity extends Activity {
             undo.setPadding(0, dp(6), 0, dp(6));
             undo.addView(label("Deleted " + trashed.size() + (trashed.size() == 1 ? " item" : " items"), 16), new LinearLayout.LayoutParams(0, -2, 1));
             undo.addView(pill("Undo", true, () -> undoDelete(undo)));
+            List<File> batch = trashed;
+            undoTimer = () -> {
+                if (trashed != batch) return;
+                screen.removeView(undo);
+                endUndo();
+                if (checkShared) { checkShared = false; saveShared(); }
+            };
+            ui.postDelayed(undoTimer, 5000);
         }
         fillLibrary();
         if (checkShared) { checkShared = false; saveShared(); }
@@ -651,7 +680,7 @@ public class MainActivity extends Activity {
             empty.setTextColor(muted()); empty.setPadding(0, dp(8), 0, dp(8));
             libraryEntries.addView(empty);
         }
-        libraryRows = new LibraryRows(shown, query, unread, null);
+        libraryRows = new LibraryRows(shown, query, unread, selecting ? deletePill : null);
         libraryScroll.setAdapter(libraryRows);
         if (!query.isEmpty() && !rest.isEmpty()) searchText(run, query, rest, empty,
             more -> title.setText(("Matches · " + (shown.size() + more) + " of " + files.length).toUpperCase(java.util.Locale.ROOT)));
@@ -806,7 +835,7 @@ public class MainActivity extends Activity {
             } else {
                 box = null;
                 row.setOnClickListener(v -> openSaved(file, query));
-                row.setOnLongClickListener(v -> { showSelection(file); return true; });
+                row.setOnLongClickListener(v -> { startSelection(file); return true; });
             }
             LinearLayout text = new LinearLayout(MainActivity.this);
             text.setOrientation(VERTICAL);
@@ -869,36 +898,26 @@ public class MainActivity extends Activity {
     }
 
     /** first is a row you long-pressed, which starts out selected. */
-    private void showSelection(File first) {
-        if ("library".equals(mode)) rememberLibraryScroll();
-        layout("delete"); document = null; currentFile = null;
+    private void startSelection(File first) {
+        selecting = true;
         selected.clear();
         if (first != null) selected.add(first);
-        LinearLayout top = bar();
-        top.addView(icon("‹", "Back to library", v -> showLibrary()));
-        TextView heading = label("Select items", 19);
-        heading.setTypeface(Typeface.DEFAULT_BOLD);
-        top.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
-        exportPill = pill("Export", false, this::exportSelection);
-        exportPill.setContentDescription("Export as EPUB");
-        top.addView(exportPill);
-        TextView action = pill("Delete", true, this::applySelection);
-        top.addView(action);
-        divider(screen);
-        LinearLayout entries = new LinearLayout(this);
-        entries.setOrientation(LinearLayout.VERTICAL);
-        ListView list = articleList(entries);
-        File[] files = newestFirst(library());
-        if (files.length > 0) section(entries, "Saved · " + files.length);
-        List<File> choices = Arrays.asList(files);
-        list.setAdapter(new LibraryRows(choices, "", false, action));
-        if (first != null) list.setSelectionFromTop(choices.indexOf(first) + 1, 0);
-        if (files.length == 0) {
-            TextView empty = label("Nothing saved yet.", 17);
-            empty.setTextColor(muted()); empty.setPadding(0, dp(16), 0, dp(8));
-            entries.addView(empty);
-        }
-        updateSelection(action);
+        offerHidden = copiedOffer.getVisibility() == View.VISIBLE;
+        for (View bar : new View[]{libraryBar, linkField, copiedOffer}) bar.setVisibility(View.GONE);
+        selectBar.setVisibility(View.VISIBLE);
+        updateSelection(deletePill);
+        fillLibrary();
+    }
+
+    private void endSelection() {
+        selecting = false;
+        selected.clear();
+        selectBar.setVisibility(View.GONE);
+        libraryBar.setVisibility(View.VISIBLE);
+        linkField.setVisibility(View.VISIBLE);
+        if (offerHidden) copiedOffer.setVisibility(View.VISIBLE);
+        fillLibrary();
+        if (checkShared) { checkShared = false; saveShared(); }
     }
 
     private void updateSelection(TextView action) {
@@ -942,7 +961,20 @@ public class MainActivity extends Activity {
     /** Deleting asks nothing, since the library shows Undo afterwards. */
     private void applySelection() {
         if (busy || selected.isEmpty()) return;
+        anchorPast(selected);
         deleteSelection(new ArrayList<>(selected));
+    }
+
+    /** Anchors the list on the first row on screen that stays, or the nearest one above, so the library keeps your place after going is deleted. */
+    private void anchorPast(Set<File> going) {
+        rememberLibraryScroll();
+        if (libraryAnchor == null) return;
+        List<File> files = libraryRows.files;
+        int at = files.indexOf(new File(library(), libraryAnchor));
+        libraryAnchor = null;
+        if (at < 0) return;
+        for (int i = at; i < files.size(); i++) if (!going.contains(files.get(i))) { libraryAnchor = files.get(i).getName(); return; }
+        for (int i = at - 1; i >= 0; i--) if (!going.contains(files.get(i))) { libraryAnchor = files.get(i).getName(); return; }
     }
 
     private void deleteSelection(List<File> targets) {
@@ -958,6 +990,7 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 // Back while the items move still lands in the library, which then offers Undo for them.
                 if (isDestroyed() || token != generation && !"library".equals(mode)) return;
+                endUndo();
                 trashed = moved;
                 showLibrary();
                 if (missed > 0) error("Couldn't delete " + missed + " of " + targets.size() + " items.");
@@ -1068,15 +1101,16 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** The newest saved copy of a post or Article, matched by the source link in each library row's summary. */
+    /**
+     * The newest saved copy of a post or Article, matched by the source link in each library row's summary, or the
+     * article that stands in for a post.
+     */
     private File findSaved(String key) { return findSaved(key, false); }
 
     private File findSaved(String key, boolean includeShortLink) {
         for (File file : newestFirst(library())) {
             try {
-                JSONObject summary = savedSummary(file);
-                if (key.equals(ReaderDocument.postKey(summary.optString("source")))
-                        || includeShortLink && key.equals(ReaderDocument.postKey(summary.optString("linkedFrom")))) return file;
+                if (ReaderDocument.keys(savedSummary(file), includeShortLink).contains(key)) return file;
             } catch (Exception ignored) { }
         }
         return null;
@@ -1090,15 +1124,11 @@ public class MainActivity extends Activity {
         return keys;
     }
 
-    /** Posts can link to a saved article through its original t.co address. */
+    /** Posts can link to a saved article through its original t.co address, and find the article that stands in for them. */
     private Set<String> storedKeys() {
         Set<String> keys = new HashSet<>();
         for (File file : newestFirst(library())) {
-            try {
-                JSONObject summary = savedSummary(file);
-                keys.add(ReaderDocument.postKey(summary.optString("source")));
-                if (summary.has("linkedFrom")) keys.add(ReaderDocument.postKey(summary.optString("linkedFrom")));
-            } catch (Exception ignored) { }
+            try { keys.addAll(ReaderDocument.keys(savedSummary(file), true)); } catch (Exception ignored) { }
         }
         return keys;
     }
@@ -1316,6 +1346,12 @@ public class MainActivity extends Activity {
         boolean light = !dark;
         File staging = staging();
         captures.execute(() -> {
+            if (replaces != null) {
+                try {
+                    JSONArray posts = readSavedDocument(replaces).optJSONArray("fromPosts");
+                    if (posts != null) doc.put("fromPosts", posts);
+                } catch (Exception ignored) { }
+            }
             File file = new File(library(), UUID.randomUUID() + ".json");
             // Marked before the text is stored, so a reader that opens the text as soon as it appears waits for the images.
             boolean images = ReaderDocument.imageCount(doc) > 0;
@@ -1413,8 +1449,8 @@ public class MainActivity extends Activity {
     /** Saves the links shared with "Xave later", the way bookmarks import, when you open Xave on the library. */
     private void saveShared() {
         // Restoring a reader opens it from the library screen, so the check waits until you're back there. Saving leaves
-        // the library, which would end Undo, so it also waits while Undo shows.
-        if (!"library".equals(mode) || busy || trashed != null && !trashed.isEmpty()) { checkShared = true; return; }
+        // the library, which would end Undo or a selection, so it also waits while either shows.
+        if (!"library".equals(mode) || busy || selecting || trashed != null && !trashed.isEmpty()) { checkShared = true; return; }
         ShareQueue queue = new ShareQueue(getFilesDir());
         int token = generation;
         queueing.execute(() -> {
@@ -1433,7 +1469,9 @@ public class MainActivity extends Activity {
                 String key = ReaderDocument.postKey(link);
                 if (stored.contains(key)) {
                     // The background can store a post and stop before the pages it links to, which then save here.
-                    List<JSONObject> resumed = unsavedLinks(key, link, planned);
+                    String storedAs;
+                    try { storedAs = queue.storedAs(link); } catch (Exception e) { storedAs = null; }
+                    List<JSONObject> resumed = unsavedLinks(key, link, planned, storedAs);
                     if (resumed.isEmpty()) done.add(link); else items.addAll(resumed);
                     continue;
                 }
@@ -1448,7 +1486,7 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (items.isEmpty() || isFinishing()) return;
                 // You left the library while the queue was read, so it starts the next time you're back there.
-                if (token != generation || !"library".equals(mode) || busy) { checkShared = true; return; }
+                if (token != generation || !"library".equals(mode) || busy || selecting || trashed != null && !trashed.isEmpty()) { checkShared = true; return; }
                 importKnown = known;
                 importStored = stored;
                 runImport(items, null, null, null);
@@ -1456,19 +1494,29 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** Keep planned links separate from stored keys so the importer still captures each missing page. */
-    private List<JSONObject> unsavedLinks(String key, String link, Set<String> planned) {
-        File file = findSaved(key, true);
+    /**
+     * Keep planned links separate from stored keys so the importer still captures each missing page. A post that saving
+     * the link stored, as storedAs, gives way to an article among them, at once when the library has them all.
+     */
+    private List<JSONObject> unsavedLinks(String key, String link, Set<String> planned, String storedAs) {
+        File ours = storedAs == null ? null : new File(library(), storedAs);
+        File file = ours != null && ours.isFile() ? ours : findSaved(key, true);
         JSONObject post;
         try { post = file == null ? null : readSavedDocument(file); } catch (Exception e) { post = null; }
         if (post == null) return new ArrayList<>();
+        boolean replaceable = file.equals(ours);
         String author = post.optString("title").replaceFirst("^@(\\S+).*", "$1");
-        List<JSONObject> items = linkedItems(post, author, planned);
-        if (items.isEmpty()) return items;
+        List<JSONObject> items = linkedItems(post, author, planned, replaceable ? post.optString("source") : null);
+        if (items.isEmpty()) {
+            if (replaceable) dropReplaced(file);
+            return items;
+        }
         try {
+            JSONObject stored = new JSONObject().put("url", link).put("author", author).put("text", ReaderDocument.shortLink(link))
+                .put("shared", true).put("stored", true);
+            if (replaceable) stored.put("file", file.getName()).put("found", ReaderDocument.linkedPages(post).size() > items.size());
             for (JSONObject item : items) planned.add(ReaderDocument.postKey(item.optString("url")));
-            items.add(0, new JSONObject().put("url", link).put("author", author).put("text", ReaderDocument.shortLink(link))
-                .put("shared", true).put("stored", true));
+            items.add(0, stored);
         } catch (Exception e) { return new ArrayList<>(); }
         return items;
     }
@@ -1637,7 +1685,7 @@ public class MainActivity extends Activity {
 
     /**
      * Saves each chosen bookmark in turn, the way a link saves on load, scrolling a thread to load its posts. After a post
-     * saves, the pages it links to load in turn, and those that are Substack or blog posts save too.
+     * saves, the pages it links to load in turn, and those that are Substack or blog posts save in its place.
      */
     private void startImport() {
         List<JSONObject> queue = new ArrayList<>();
@@ -1649,7 +1697,8 @@ public class MainActivity extends Activity {
 
     /**
      * Saves a post that links off X, then opens each link in turn, as an import does, and saves the Substack and blog
-     * posts among them. The first of those opens at the end, or the post when none saved.
+     * posts among them. The first article among them opens at the end in place of the post, or the post when none is
+     * one.
      */
     private void followLinks(JSONObject post, Map<String, String> cookies, String userAgent, int token) {
         status.setText("Saving…");
@@ -1658,23 +1707,69 @@ public class MainActivity extends Activity {
             Set<String> known = savedKeys();
             runOnUiThread(() -> {
                 importKnown = known;
-                List<JSONObject> links = linkedItems(post, post.optString("title").replaceFirst("^@(\\S+).*", "$1"), importKnown);
-                // Once you leave, or when the library has every link, the post saves on its own, as any capture does.
-                if (token != generation || isFinishing() || links.isEmpty()) save(post, cookies, userAgent, null, token);
-                else runImport(links, post, cookies, userAgent);
+                // Once you leave, the post saves on its own, as any capture does.
+                if (token != generation || isFinishing()) { save(post, cookies, userAgent, null, token); return; }
+                String author = post.optString("title").replaceFirst("^@(\\S+).*", "$1");
+                runImport(linkedItems(post, author, importKnown, post.optString("source")), post, cookies, userAgent);
             });
         });
     }
 
-    /** The import items for a saved post's links that known doesn't have, each marked "linked". */
-    private static List<JSONObject> linkedItems(JSONObject doc, String author, Set<String> known) {
+    /**
+     * The import items for a saved post's links that known doesn't have, each marked "linked". With fromPost, the link of
+     * a post this capture saved, the articles among them stand in for it: those the library has now, and each one saved.
+     */
+    private List<JSONObject> linkedItems(JSONObject doc, String author, Set<String> known, String fromPost) {
         List<JSONObject> items = new ArrayList<>();
+        List<String> found = new ArrayList<>();
         for (Map.Entry<String, String> link : ReaderDocument.linkedPages(doc).entrySet()) {
-            if (known.contains(ReaderDocument.postKey(link.getKey()))) continue;
-            try { items.add(new JSONObject().put("url", link.getKey()).put("author", author).put("text", link.getValue()).put("linked", true)); }
-            catch (Exception ignored) { }
+            String key = ReaderDocument.postKey(link.getKey());
+            if (known.contains(key)) { found.add(key); continue; }
+            try {
+                JSONObject item = new JSONObject().put("url", link.getKey()).put("author", author).put("text", link.getValue()).put("linked", true);
+                if (fromPost != null) item.put("post", fromPost);
+                items.add(item);
+            } catch (Exception ignored) { }
         }
+        if (fromPost != null) standIn(found, fromPost);
         return items;
+    }
+
+    /** Has the articles saved under these keys stand in for post, so a link to the post finds them. */
+    private void standIn(List<String> keys, String post) {
+        if (keys.isEmpty()) return;
+        // On captures, after the saves of those articles, and since io stops when this screen closes.
+        captures.execute(() -> {
+            for (String key : keys) {
+                File article = findSaved(key, true);
+                if (article == null) continue;
+                synchronized (deleting) {
+                    try {
+                        if (ReaderDocument.article(savedSummary(article).optString("source"))) DocumentFiles.addFromPost(article, post);
+                    } catch (Exception ignored) { }
+                }
+            }
+        });
+    }
+
+    /**
+     * Deletes a post this capture saved, as deleting it from the library would, once an article in the library stands in
+     * for it. Runs on captures, after the saves of the post's links.
+     */
+    private void dropReplaced(File post) {
+        Context app = getApplicationContext();
+        captures.execute(() -> {
+            boolean dropped;
+            synchronized (deleting) {
+                try { dropped = DocumentFiles.dropReplaced(post); } catch (Exception e) { dropped = false; }
+            }
+            if (!dropped) return;
+            readingPreferences(app).edit().remove("position:" + post.getName()).remove("updated:" + post.getName()).apply();
+            ui.post(() -> {
+                MainActivity now = onScreen.get();
+                if (now != null && "library".equals(now.mode) && !now.isDestroyed()) now.fillLibrary();
+            });
+        });
     }
 
     /** Runs queue, bookmarks or a post's links. With post, saves it first and opens what saved at the end. */
@@ -1810,10 +1905,8 @@ public class MainActivity extends Activity {
                 } else {
                     importStored.add(key);
                     importKnown.add(key);
-                    if (bookmark.optBoolean("linked")) {
-                        importedLinked++;
-                        if (importArticle == null) importArticle = saved;
-                    } else imported++;
+                    if (bookmark.optBoolean("linked")) importedLinked++;
+                    else imported++;
                 }
                 if (importEnding) {
                     if (importWriting == 0) finishImport();
@@ -1894,29 +1987,53 @@ public class MainActivity extends Activity {
                     // A shared link to a post already stored, such as a t.co link, leaves the queue. One whose post is still
                     // saving stays, in case that save never finishes.
                     if (bookmark.optBoolean("shared") && importStored.contains(key)) unqueue(Collections.singletonList(bookmark.optString("url")));
+                    if (linked && bookmark.has("post") && ReaderDocument.article(source)) {
+                        try { bookmark.put("article", key); } catch (Exception ignored) { }
+                        standIn(Collections.singletonList(key), bookmark.optString("post"));
+                    }
                     importAt++; importNext(); return;
                 }
                 importKnown.add(key);
                 if (linked) {
-                    try { doc.put("linkedFrom", bookmark.optString("url")); } catch (org.json.JSONException ignored) { }
+                    try {
+                        doc.put("linkedFrom", bookmark.optString("url"));
+                        if (bookmark.has("post") && ReaderDocument.article(source)) ReaderDocument.addFromPost(doc, bookmark.optString("post"));
+                    } catch (org.json.JSONException ignored) { }
                 }
-                // The pages a post links to load right after it, and those that are Substack or blog posts save too.
+                // The pages a post links to load right after it, and those that are Substack or blog posts save in its place.
                 String author = bookmark.optString("author");
                 if (author.isEmpty()) author = doc.optString("title").replaceFirst("^@(\\S+).*", "$1");
-                List<JSONObject> pages = linked ? new ArrayList<>() : linkedItems(doc, author, importKnown);
+                List<JSONObject> pages = linked ? new ArrayList<>() : linkedItems(doc, author, importKnown, source);
+                boolean links = !linked && !ReaderDocument.linkedPages(doc).isEmpty();
+                if (links) {
+                    try { bookmark.put("found", ReaderDocument.linkedPages(doc).size() > pages.size()); } catch (Exception ignored) { }
+                }
                 boolean shared = bookmark.optBoolean("shared");
                 importWriting++;
                 int run = importRun;
                 save(doc, CapturePage.imageCookies(doc.optJSONArray("blocks"), source), userAgent, null, generation, stored -> {
+                    if (stored != null && links) {
+                        try { bookmark.put("file", stored.getName()); } catch (Exception ignored) { }
+                    }
                     if (stored != null && shared) {
                         if (pages.isEmpty()) unqueue(Collections.singletonList(bookmark.optString("url")));
-                        else try { bookmark.put("stored", true); } catch (Exception ignored) { }
+                        else {
+                            try { bookmark.put("stored", true); } catch (Exception ignored) { }
+                            ShareQueue queue = new ShareQueue(getFilesDir());
+                            String link = bookmark.optString("url");
+                            queueing.execute(() -> { try { queue.stored(link, stored); } catch (Exception ignored) { } });
+                        }
                     }
                     if (stored != null) importStored.add(key);
                     if (run != importRun) return;
                     importWriting--;
-                    if (stored != null && linked) { importedLinked++; if (importArticle == null) importArticle = stored; }
-                    else if (stored != null) imported++;
+                    if (stored != null && linked) {
+                        importedLinked++;
+                        if (ReaderDocument.article(source)) {
+                            try { bookmark.put("article", key); } catch (Exception ignored) { }
+                            if (importArticle == null) importArticle = stored;
+                        }
+                    } else if (stored != null) imported++;
                     else {
                         try { bookmark.put("retry", true); } catch (Exception ignored) { }
                         addFailure(bookmark, linked ? "Couldn't save the linked post. Check available storage." : "Couldn't save this post. Check available storage.");
@@ -1949,35 +2066,48 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** Ends a post's links by opening the first linked post that saved, or the post, once its images are stored. */
+    /**
+     * Ends a post's links by opening the first article among them in place of the post, which then leaves the library, or
+     * the post when none is one, once its images are stored.
+     */
     private void land() {
         importLanding = true;
         ui.removeCallbacks(poll);
         // A capture still running on the page would otherwise save and open the next link once it returns.
         importLoads++;
         if (browser != null) browser.stopLoading();
-        File target = importArticle != null ? importArticle : importPost;
-        if (target == null) { showLibrary(); error("Couldn't save this capture. Check available storage."); return; }
-        JSONObject post = target == importArticle ? following : null;
-        String failure = importPost == null ? "Couldn't save this post. Check available storage."
-            : importFailed.isEmpty() ? "" : importFailed.get(0).optString("reason");
+        List<String> articles = new ArrayList<>();
+        for (JSONObject item : importing) if (item.has("article")) articles.add(item.optString("article"));
+        Map<String, String> links = ReaderDocument.linkedPages(following);
+        // Links the library already had weren't opened.
+        if (links.size() > importing.size()) for (String link : links.keySet()) articles.add(ReaderDocument.postKey(link));
+        File article = importArticle, postFile = importPost;
+        if (article == null && articles.isEmpty() && postFile == null) { showLibrary(); error("Couldn't save this capture. Check available storage."); return; }
+        String failure = importFailed.isEmpty() ? "" : importFailed.get(0).optString("reason");
         status.setText("Opening…");
         tip.setText("");
         int token = generation;
         boolean light = !dark;
-        File postFile = importPost;
         // Every save's text is stored by now, so the reader opens while their images still download, after waiting up to
         // READER_WAIT_MS for them as a single save does.
         io.execute(() -> {
+            File found = article;
+            for (int i = 0; found == null && i < articles.size(); i++) {
+                File saved = findSaved(articles.get(i), true);
+                try { if (saved != null && ReaderDocument.article(savedSummary(saved).optString("source"))) found = saved; } catch (Exception ignored) { }
+            }
+            File target = found != null ? found : postFile;
+            if (target == null) {
+                runOnUiThread(() -> { if (token == generation && !isFinishing()) { showLibrary(); error("Couldn't save this capture. Check available storage."); } });
+                return;
+            }
+            if (postFile != null && target != postFile) dropReplaced(postFile);
             long until = SystemClock.uptimeMillis() + READER_WAIT_MS;
-            while ((savingImages.contains(target.getName()) || postFile != null && savingImages.contains(postFile.getName()))
-                    && SystemClock.uptimeMillis() < until) {
+            while (savingImages.contains(target.getName()) && SystemClock.uptimeMillis() < until) {
                 try { Thread.sleep(100); } catch (InterruptedException e) { break; }
             }
-            // On the article, the bar names it, so a note names the post, with its count of images that didn't download
-            // once they're done. A toast shows two lines, so a page that didn't save takes its place.
-            String note = !failure.isEmpty() || post == null ? failure
-                : savingImages.contains(postFile.getName()) ? ReaderDocument.whatSaved(post) : ReaderDocument.savedMessage(post);
+            // A toast shows two lines, so it names the first page that didn't save.
+            String note = failure;
             boolean pending = savingImages.contains(target.getName());
             JSONObject doc;
             try { doc = readSavedDocument(target); } catch (Exception e) { doc = null; }
@@ -2032,6 +2162,24 @@ public class MainActivity extends Activity {
         unqueue(done);
     }
 
+    /**
+     * Has each post this import saved give way to an article among its links once they've been tried, or now when they
+     * won't be. Returns how many do.
+     */
+    private int dropReplacedPosts() {
+        int replaced = 0;
+        for (int i = 0; i < importing.size();) {
+            JSONObject post = importing.get(i++);
+            boolean article = post.optBoolean("found");
+            while (i < importing.size() && importing.get(i).optBoolean("linked")) article |= importing.get(i++).has("article");
+            // A shared link stopped before its post's links stays queued, and its post waits for them.
+            if (!post.has("file") || !article || i > importAt && importShared && !importDiscard) continue;
+            dropReplaced(new File(library(), post.optString("file")));
+            replaced++;
+        }
+        return replaced;
+    }
+
     private void unqueue(List<String> links) {
         ShareQueue queue = new ShareQueue(getFilesDir());
         // Static, so it outlives this screen, since a save's callback can arrive after it closed.
@@ -2056,18 +2204,20 @@ public class MainActivity extends Activity {
         }
         if (following != null) { land(); return; }
         int tried = bookmarks(importAt), total = bookmarks(importing.size()), saved = imported, articles = importedLinked;
+        int posts = saved - dropReplacedPosts();
         if (importShared) forgetShared();
         List<JSONObject> failed = new ArrayList<>(importFailed);
         String stopped = importAt < importing.size() ? "Stopped after " + tried + " of " + total + ". "
             + (importShared && !importDiscard ? "The rest save next time you open Xave. " : "") : "";
-        String alsoSaved = articles == 0 ? "" : articles + (articles == 1 ? " linked article" : " linked articles");
+        String alsoSaved = articles == 0 ? "" : "as " + (posts > 0 ? posts + (posts == 1 ? " post and " : " posts and ") : "")
+            + articles + (articles == 1 ? " linked article" : " linked articles");
         boolean retrying = false;
         for (JSONObject item : failed) retrying |= importShared && !importDiscard && !item.optBoolean("linked") && item.optBoolean("retry");
         String noun = importShared ? " shared link" : " bookmark";
         if (failed.isEmpty()) {
             showLibrary();
             Toast.makeText(this, "Saved " + saved + (stopped.isEmpty() ? "" : " of " + total) + noun + (saved == 1 && stopped.isEmpty() ? "" : "s")
-                + (alsoSaved.isEmpty() ? "" : "\nand " + alsoSaved), Toast.LENGTH_LONG).show();
+                + (alsoSaved.isEmpty() ? "" : "\n" + alsoSaved), Toast.LENGTH_LONG).show();
             return;
         }
         layout("imported"); document = null; currentFile = null;
@@ -2081,7 +2231,7 @@ public class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         LinearLayout entries = new LinearLayout(this); entries.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(entries); screen.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        String notes = (stopped + (alsoSaved.isEmpty() ? "" : "Also saved " + alsoSaved + ". ")
+        String notes = (stopped + (alsoSaved.isEmpty() ? "" : "Saved " + alsoSaved + ". ")
             + (retrying ? "Links that didn't load save next time you open Xave." : "")).trim();
         if (!notes.isEmpty()) {
             TextView note = label(notes, 15); note.setTextColor(muted()); note.setPadding(0, dp(12), 0, 0);
@@ -3152,6 +3302,7 @@ public class MainActivity extends Activity {
 
     /** Offers to save an X or Substack link you copied since Xave last looked, once per copy. */
     private void offerCopiedLink() {
+        if (selecting) return;
         ClipboardManager clipboard = (ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
         ClipDescription about = clipboard == null ? null : clipboard.getPrimaryClipDescription();
         if (about == null) return;
@@ -3203,6 +3354,7 @@ public class MainActivity extends Activity {
         else if ("import".equals(mode)) stopImport();
         else if ("bookmarks".equals(mode) && choices.getVisibility() == View.VISIBLE) showBookmarkPage();
         else if ("bookmarks".equals(mode) && browser != null && browser.canGoBack() && !bookmarksPage(browser.getUrl())) browser.goBack();
+        else if ("library".equals(mode) && selecting) endSelection();
         else if ("library".equals(mode) && search.getVisibility() == View.VISIBLE) { search.setText(""); search.setVisibility(View.GONE); }
         else if (!"library".equals(mode)) showLibrary();
         else super.onBackPressed();
@@ -3213,6 +3365,7 @@ public class MainActivity extends Activity {
         generation++;
         searchRun++;
         ui.removeCallbacks(poll);
+        ui.removeCallbacks(undoTimer);
         if (imageViewer != null) imageViewer.dismiss();
         if (browser != null) browser.destroy();
         destroySource();

@@ -75,6 +75,46 @@ final class DocumentFiles {
         return renamed;
     }
 
+    /** A saved item's library row, rebuilt from the item when its summary is missing or older than the source link. */
+    static JSONObject summary(File article) throws Exception {
+        File meta = new File(article + ".meta");
+        JSONObject summary = meta.isFile() ? new JSONObject(read(meta)) : null;
+        return summary != null && summary.has("source") ? summary : ReaderDocument.summary(new JSONObject(read(article)));
+    }
+
+    /** Has a saved article stand in for post, so a link to the post finds it. The caller holds changing. */
+    static void addFromPost(File article, String post) throws Exception {
+        if (!article.isFile()) return;
+        JSONObject doc = new JSONObject(read(article));
+        if (!ReaderDocument.addFromPost(doc, post)) return;
+        long saved = article.lastModified();
+        writeAtomic(article, doc.toString());
+        writeSummary(article, doc);
+        // The library lists items by this date, and the article wasn't saved again.
+        article.setLastModified(saved);
+    }
+
+    /**
+     * Deletes post, which this capture saved, once another item in its library is an article it links to. Returns
+     * whether it did. The caller holds changing and clears the post's reading position.
+     */
+    static boolean dropReplaced(File post) throws Exception {
+        if (!post.isFile()) return false;
+        List<JSONObject> library = new ArrayList<>();
+        File[] files = post.getParentFile().listFiles((dir, name) -> name.endsWith(".json"));
+        for (File file : files == null ? new File[0] : files) {
+            if (file.equals(post)) continue;
+            try { library.add(summary(file)); } catch (Exception ignored) { }
+        }
+        if (!ReaderDocument.replacedByArticles(new JSONObject(read(post)), library)) return false;
+        delete(post);
+        return true;
+    }
+
+    private static String read(File file) throws Exception {
+        return new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+    }
+
     static void delete(File article) throws Exception {
         Files.deleteIfExists(article.toPath());
         Files.deleteIfExists(new File(article + ".meta").toPath());
