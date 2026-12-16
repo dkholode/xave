@@ -2649,9 +2649,14 @@ public class MainActivity extends Activity {
         if (fades && readerHint.isEmpty()) note.postDelayed(() -> { if (note == readerNote) note.setText(""); }, 3000);
     }
 
+    /** Whether the reader shows file, or Back in it returns there. */
     static boolean hasOpenReader(File file) {
         MainActivity screen = onScreen.get();
-        return screen != null && screen.reading(file);
+        if (screen == null) return false;
+        if (screen.reading(file)) return true;
+        if (screen.isDestroyed() || !"reader".equals(screen.mode)) return false;
+        for (Bundle visit : new ArrayList<>(screen.trail)) if (file.getName().equals(visit.getString("file"))) return true;
+        return false;
     }
 
     private boolean reading(File file) {

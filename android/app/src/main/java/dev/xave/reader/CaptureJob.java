@@ -392,7 +392,10 @@ public final class CaptureJob extends JobService {
                     if (!item.linked && refreshing != null) {
                         if (!refreshing.equals(stored.get(key))) { giveUp(); return; }
                     } else if (stored.containsKey(key)) {
-                        if (item.linked) standIn(Collections.singletonList(stored.get(key)));
+                        if (item.linked) {
+                            standIn(Collections.singletonList(stored.get(key)));
+                            stored.put(ReaderDocument.postKey(item.url), stored.get(key));
+                        }
                         at++; load(); return;
                     }
                     if (item.linked) {
@@ -441,6 +444,8 @@ public final class CaptureJob extends JobService {
                     if (stopped) return;
                     if (!saved) { forNow(); return; }
                     stored.put(key, file);
+                    // Another post's link to the same page then finds this article without loading it again.
+                    if (item.linked) stored.put(ReaderDocument.postKey(item.url), file);
                     if (!item.linked) {
                         if (replaceable) {
                             post = file;

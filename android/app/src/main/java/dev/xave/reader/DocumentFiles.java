@@ -86,7 +86,11 @@ final class DocumentFiles {
     static void addFromPost(File article, String post) throws Exception {
         if (!article.isFile()) return;
         JSONObject doc = new JSONObject(read(article));
-        if (!ReaderDocument.addFromPost(doc, post)) return;
+        if (!ReaderDocument.addFromPost(doc, post)) {
+            // Xave can stop between the two writes below, so the row may still need the post the article already holds.
+            if (!ReaderDocument.keys(summary(article), false).contains(ReaderDocument.postKey(post))) writeSummary(article, doc);
+            return;
+        }
         long saved = article.lastModified();
         writeAtomic(article, doc.toString());
         writeSummary(article, doc);

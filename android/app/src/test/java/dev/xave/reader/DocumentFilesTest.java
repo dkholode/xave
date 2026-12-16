@@ -136,6 +136,18 @@ public final class DocumentFilesTest {
         assertTrue(ReaderDocument.keys(DocumentFiles.summary(article), false).contains("status:1"));
     }
 
+    @Test public void standingInAgainRepairsARowThatMissedThePost() throws Exception {
+        JSONObject essay = new JSONObject().put("title", "Essay").put("source", "https://example.org/essay").put("blocks", new JSONArray());
+        File article = new File(library, "essay.json");
+        DocumentFiles.writeSummary(article, essay);
+        DocumentFiles.writeAtomic(article, new JSONObject(essay.toString())
+            .put("fromPosts", new JSONArray().put("https://x.com/alice/status/1")).toString());
+        assertFalse(ReaderDocument.keys(DocumentFiles.summary(article), false).contains("status:1"));
+
+        DocumentFiles.addFromPost(article, "https://x.com/alice/status/1");
+        assertTrue(ReaderDocument.keys(DocumentFiles.summary(article), false).contains("status:1"));
+    }
+
     @Test public void undoLeavesAnArticleSavedUnderTheSameNameSince() throws Exception {
         File article = new File(library, "same.json");
         DocumentFiles.writeAtomic(article, doc.toString());
