@@ -390,7 +390,7 @@ public final class CaptureJob extends JobService {
                         : Objects.equals(key, ReaderDocument.postKey(item.url)))) {
                     // Two links can lead to one post, such as a shared t.co link and the post's own.
                     if (!item.linked && refreshing != null) {
-                        if (!refreshing.equals(stored.get(key))) { giveUp(); return; }
+                        if (!refreshing.equals(sources.get(key))) { giveUp(); return; }
                     } else if (stored.containsKey(key)) {
                         if (item.linked) {
                             standIn(Collections.singletonList(stored.get(key)));
