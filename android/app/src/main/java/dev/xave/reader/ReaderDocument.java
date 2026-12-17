@@ -177,12 +177,13 @@ final class ReaderDocument {
     }
 
     /**
-     * Whether a post gives way to the articles it links to once its links have been tried: it does when an item in the
-     * library, summarized in library, stands in for it. Only Xave records that, and only on an article, never a PDF.
+     * Whether a post gives way to the articles it links to once its links have been tried: it does when one of linked,
+     * the summaries of the items its links led to, stands in for it. Only Xave records that, and only on an article,
+     * never a PDF.
      */
-    static boolean replacedByArticles(JSONObject post, List<JSONObject> library) {
+    static boolean replacedByArticles(JSONObject post, List<JSONObject> linked) {
         String key = postKey(post.optString("source"));
-        for (JSONObject summary : library) {
+        for (JSONObject summary : linked) {
             JSONArray posts = summary.optJSONArray("fromPosts");
             for (int i = 0; key != null && posts != null && i < posts.length(); i++) if (key.equals(postKey(posts.optString(i)))) return true;
         }

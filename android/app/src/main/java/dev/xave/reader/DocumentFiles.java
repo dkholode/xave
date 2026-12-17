@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import org.json.JSONObject;
@@ -99,18 +100,17 @@ final class DocumentFiles {
     }
 
     /**
-     * Deletes post, which this capture saved, once another item in its library is an article it links to. Returns
-     * whether it did. The caller holds changing and clears the post's reading position.
+     * Deletes post, which this capture saved, once one of linked, the saved items its links led to, stands in for it.
+     * Returns whether it did. The caller holds changing and clears the post's reading position.
      */
-    static boolean dropReplaced(File post) throws Exception {
+    static boolean dropReplaced(File post, Collection<File> linked) throws Exception {
         if (!post.isFile()) return false;
-        List<JSONObject> library = new ArrayList<>();
-        File[] files = post.getParentFile().listFiles((dir, name) -> name.endsWith(".json"));
-        for (File file : files == null ? new File[0] : files) {
-            if (file.equals(post)) continue;
-            try { library.add(summary(file)); } catch (Exception ignored) { }
+        List<JSONObject> articles = new ArrayList<>();
+        for (File file : linked) {
+            if (file.equals(post) || !file.isFile()) continue;
+            try { articles.add(summary(file)); } catch (Exception ignored) { }
         }
-        if (!ReaderDocument.replacedByArticles(new JSONObject(read(post)), library)) return false;
+        if (!ReaderDocument.replacedByArticles(new JSONObject(read(post)), articles)) return false;
         delete(post);
         return true;
     }

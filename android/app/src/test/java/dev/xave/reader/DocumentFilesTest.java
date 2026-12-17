@@ -9,6 +9,7 @@ import static org.junit.Assert.fail;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.Collections;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Before;
@@ -124,16 +125,35 @@ public final class DocumentFilesTest {
         DocumentFiles.writeSummary(article, essay);
         assertTrue(article.setLastModified(1_000_000_000_000L));
 
-        assertFalse(DocumentFiles.dropReplaced(post));
+        assertFalse(DocumentFiles.dropReplaced(post, Collections.singletonList(article)));
         assertTrue(post.isFile());
 
         DocumentFiles.addFromPost(article, "https://x.com/alice/status/1");
         assertEquals("Standing in moved the article in the library", 1_000_000_000_000L, article.lastModified());
-        assertTrue(DocumentFiles.dropReplaced(post));
+        assertTrue(DocumentFiles.dropReplaced(post, Collections.singletonList(article)));
         assertFalse(post.exists());
         assertFalse(new File(post + ".meta").exists());
         assertFalse(DocumentFiles.images(post).exists());
         assertTrue(ReaderDocument.keys(DocumentFiles.summary(article), false).contains("status:1"));
+    }
+
+    @Test public void aPostStaysWhenTheArticleStandingInForItIsntOneItsLinksLedTo() throws Exception {
+        JSONObject thread = new JSONObject().put("title", "@alice · 1 post").put("source", "https://x.com/alice/status/1").put("blocks", new JSONArray());
+        File post = new File(library, "post.json");
+        DocumentFiles.writeAtomic(post, thread.toString());
+        DocumentFiles.writeSummary(post, thread);
+        JSONObject earlier = new JSONObject().put("title", "Essay").put("source", "https://example.org/essay").put("blocks", new JSONArray())
+            .put("fromPosts", new JSONArray().put("https://x.com/alice/status/1"));
+        File article = new File(library, "essay.json");
+        DocumentFiles.writeAtomic(article, earlier.toString());
+        DocumentFiles.writeSummary(article, earlier);
+        JSONObject repo = new JSONObject().put("title", "repo").put("source", "https://github.com/owner/repo").put("blocks", new JSONArray());
+        File linked = new File(library, "repo.json");
+        DocumentFiles.writeAtomic(linked, repo.toString());
+        DocumentFiles.writeSummary(linked, repo);
+
+        assertFalse(DocumentFiles.dropReplaced(post, Collections.singletonList(linked)));
+        assertTrue(post.isFile());
     }
 
     @Test public void standingInAgainRepairsARowThatMissedThePost() throws Exception {

@@ -65,11 +65,13 @@ import java.text.DateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -1515,7 +1517,7 @@ public class MainActivity extends Activity {
         List<JSONObject> items = linkedItems(post, author, known, replaceable ? post.optString("source") : null);
         if (items.isEmpty()) {
             if (!replaceable) return items;
-            dropReplaced(file, link);
+            dropReplaced(file, link, Collections.emptyList());
             return null;
         }
         try {
@@ -1762,18 +1764,27 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Deletes a post this capture saved, as deleting it from the library would, once an article in the library stands in
+     * Deletes a post this capture saved, as deleting it from the library would, once an article its links led to stands in
      * for it. Runs on captures, after the saves of the post's links. link is the shared link that saved the post, which
-     * leaves the queue once that's decided.
+     * leaves the queue once that's decided. resolved holds the keys of pages its links reached through a redirect.
      */
-    private void dropReplaced(File post, String link) {
+    private void dropReplaced(File post, String link, Collection<String> resolved) {
         Context app = getApplicationContext();
         ShareQueue queue = link == null ? null : new ShareQueue(getFilesDir());
         captures.execute(() -> {
             boolean dropped;
             synchronized (deleting) {
                 // A reader showing the post serves its images from disk, so the post stays.
-                try { dropped = !hasOpenReader(post) && DocumentFiles.dropReplaced(post); } catch (Exception e) { dropped = false; }
+                try {
+                    Set<String> keys = new LinkedHashSet<>(resolved);
+                    for (String page : ReaderDocument.linkedPages(readSavedDocument(post)).keySet()) keys.add(ReaderDocument.postKey(page));
+                    List<File> linked = new ArrayList<>();
+                    for (String key : keys) {
+                        File found = key == null ? null : findSaved(key, true);
+                        if (found != null) linked.add(found);
+                    }
+                    dropped = !hasOpenReader(post) && DocumentFiles.dropReplaced(post, linked);
+                } catch (Exception e) { dropped = false; }
             }
             // Only now, so Xave closing before this point leaves the link queued to finish next time.
             if (queue != null) try { queue.remove(Collections.singletonList(link)); } catch (Exception ignored) { }
@@ -2130,7 +2141,7 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> { if (token == generation && !isFinishing()) { showLibrary(); error("Couldn't save this capture. Check available storage."); } });
                 return;
             }
-            if (postFile != null && target != postFile) dropReplaced(postFile, null);
+            if (postFile != null && target != postFile) dropReplaced(postFile, null, articles);
             long until = SystemClock.uptimeMillis() + READER_WAIT_MS;
             while (savingImages.contains(target.getName()) && SystemClock.uptimeMillis() < until) {
                 try { Thread.sleep(100); } catch (InterruptedException e) { break; }
@@ -2202,10 +2213,15 @@ public class MainActivity extends Activity {
         for (int i = 0; i < importing.size();) {
             JSONObject post = importing.get(i++);
             boolean article = post.optBoolean("found");
-            while (i < importing.size() && importing.get(i).optBoolean("linked")) article |= importing.get(i++).has("article");
+            List<String> resolved = new ArrayList<>();
+            for (; i < importing.size() && importing.get(i).optBoolean("linked"); i++) {
+                JSONObject item = importing.get(i);
+                article |= item.has("article");
+                if (item.has("article")) resolved.add(item.optString("article"));
+            }
             // A shared link stopped before its post's links stays queued, and its post waits for them.
             if (!post.has("file") || i > importAt && importShared && !importDiscard) continue;
-            dropReplaced(new File(library(), post.optString("file")), post.optBoolean("shared") ? post.optString("url") : null);
+            dropReplaced(new File(library(), post.optString("file")), post.optBoolean("shared") ? post.optString("url") : null, resolved);
             if (article) replaced++;
         }
         return replaced;

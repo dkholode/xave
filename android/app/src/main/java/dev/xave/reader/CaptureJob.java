@@ -129,6 +129,8 @@ public final class CaptureJob extends JobService {
         // its link, which those articles keep. Null while refreshing or when the post was in the library before.
         private File post;
         private String postUrl;
+        // The saved items this run's links led to, the only ones that can stand in for its post.
+        private final List<File> linked = new ArrayList<>();
         private List<Item> items;
         private int at;
         // Set when the shared link or a page it links to didn't load, so the link stays queued for a later run.
@@ -249,6 +251,7 @@ public final class CaptureJob extends JobService {
             items = null;
             post = null;
             postUrl = null;
+            linked.clear();
             String storedAs;
             try { storedAs = refreshing != null ? null : queue.storedAs(shared); } catch (Exception e) { storedAs = null; }
             File queued = storedAs == null ? null : new File(library(CaptureJob.this), storedAs);
@@ -313,13 +316,14 @@ public final class CaptureJob extends JobService {
         private void linkDone() {
             File replaced = refreshing == null && !unloaded ? post : null;
             if (replaced == null) { finishLink(); return; }
+            List<File> articles = new ArrayList<>(linked);
             CapturePage.saves.execute(() -> {
                 boolean dropped = false;
                 synchronized (DocumentFiles.changing) {
                     synchronized (publishing) {
                         if (stopped || onScreen) return;
                         // A stopped reader still serves its images from disk, so the post it shows stays.
-                        try { if (!MainActivity.hasOpenReader(replaced)) dropped = DocumentFiles.dropReplaced(replaced); } catch (Exception ignored) { }
+                        try { if (!MainActivity.hasOpenReader(replaced)) dropped = DocumentFiles.dropReplaced(replaced, articles); } catch (Exception ignored) { }
                     }
                 }
                 if (dropped) MainActivity.readingPreferences(CaptureJob.this).edit().remove("position:" + replaced.getName())
@@ -393,6 +397,7 @@ public final class CaptureJob extends JobService {
                         if (!refreshing.equals(sources.get(key))) { giveUp(); return; }
                     } else if (stored.containsKey(key)) {
                         if (item.linked) {
+                            linked.add(stored.get(key));
                             standIn(Collections.singletonList(stored.get(key)));
                             stored.put(ReaderDocument.postKey(item.url), stored.get(key));
                         }
@@ -445,7 +450,10 @@ public final class CaptureJob extends JobService {
                     if (!saved) { forNow(); return; }
                     stored.put(key, file);
                     // Another post's link to the same page then finds this article without loading it again.
-                    if (item.linked) stored.put(ReaderDocument.postKey(item.url), file);
+                    if (item.linked) {
+                        stored.put(ReaderDocument.postKey(item.url), file);
+                        linked.add(file);
+                    }
                     if (!item.linked) {
                         if (replaceable) {
                             post = file;
@@ -525,6 +533,7 @@ public final class CaptureJob extends JobService {
                 File file = stored.get(ReaderDocument.postKey(link));
                 if (file == null) linked.add(new Item(link, true)); else saved.add(file);
             }
+            this.linked.addAll(saved);
             standIn(saved);
             return linked;
         }
