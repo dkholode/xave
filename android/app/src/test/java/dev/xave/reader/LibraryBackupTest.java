@@ -103,6 +103,124 @@ public final class LibraryBackupTest {
         assertArrayEquals(new byte[]{6}, Files.readAllBytes(new File(restoredImages, "1.mp4").toPath()));
     }
 
+    @Test public void aBackupRestoresHighlightsIntoAnEmptyLibrary() throws Exception {
+        File library = folder.newFolder("source", "library");
+        DocumentFiles.writeAtomic(new File(library, A + ".json"), doc("Article").toString());
+        File notes = Highlights.dir(library.getParentFile());
+        String group = Highlights.add(notes, doc("Article"), A + ".json", new JSONObject().put("quote", "Body").put("at", 0));
+        ByteArrayOutputStream backup = new ByteArrayOutputStream();
+        LibraryBackup.write(library.getParentFile(), backup);
+
+        String id = new JSONObject(text(new File(notes, group))).getJSONArray("highlights").getJSONObject(0).getString("id");
+        File restored = folder.newFolder("restored");
+        LibraryBackup.read(asInput(backup), restored);
+        JSONObject highlight = new JSONObject(text(new File(Highlights.dir(restored), group))).getJSONArray("highlights").getJSONObject(0);
+        assertEquals(id, highlight.getString("id"));
+        assertEquals("Body", highlight.getString("quote"));
+    }
+
+    @Test public void restoringHighlightsOntoAnArticleYouHighlightedAddsOnlyTheOnesYouLack() throws Exception {
+        File library = folder.newFolder("source", "library");
+        File notes = Highlights.dir(library.getParentFile());
+        String group = Highlights.add(notes, doc("Article"), A + ".json", new JSONObject().put("quote", "First").put("at", 0));
+        Highlights.add(notes, doc("Article"), A + ".json", new JSONObject().put("quote", "Second").put("at", 10));
+        JSONArray backedUp = new JSONObject(text(new File(notes, group))).getJSONArray("highlights");
+        ByteArrayOutputStream backup = new ByteArrayOutputStream();
+        LibraryBackup.write(library.getParentFile(), backup);
+
+        File device = folder.newFolder("device");
+        File mine = new File(Highlights.dir(device), C + ".json");
+        mine.getParentFile().mkdirs();
+        JSONObject first = new JSONObject(backedUp.getJSONObject(0).toString()).put("note", "Mine");
+        DocumentFiles.writeAtomic(mine, new JSONObject().put("source", doc("Article").getString("source"))
+            .put("highlights", new JSONArray().put(first)).toString());
+        LibraryBackup.read(asInput(backup), device);
+        LibraryBackup.read(asInput(backup), device);
+
+        assertEquals(java.util.Arrays.asList(C + ".json"), java.util.Arrays.asList(Highlights.dir(device).list()));
+        JSONArray merged = new JSONObject(text(mine)).getJSONArray("highlights");
+        Map<String, String> byId = new HashMap<>();
+        for (int i = 0; i < merged.length(); i++) byId.put(merged.getJSONObject(i).getString("id"), merged.getJSONObject(i).optString("note"));
+        Map<String, String> expected = new HashMap<>();
+        expected.put(backedUp.getJSONObject(0).getString("id"), "Mine");
+        expected.put(backedUp.getJSONObject(1).getString("id"), "");
+        assertEquals(expected, byId);
+    }
+
+    private static JSONObject figure(String caption) throws Exception {
+        return new JSONObject().put("kind", "figure").put("file", "2.png").put("quote", caption).put("at", 0);
+    }
+
+    private static JSONObject captioned(File notes, String group, String caption) throws Exception {
+        JSONArray highlights = new JSONObject(text(new File(notes, group))).getJSONArray("highlights");
+        for (int i = 0; i < highlights.length(); i++) {
+            if (caption.equals(highlights.getJSONObject(i).optString("quote"))) return highlights.getJSONObject(i);
+        }
+        return null;
+    }
+
+    @Test public void aBackupRestoresAFigureAndItsImageIntoAnEmptyLibrary() throws Exception {
+        File source = folder.newFolder("source");
+        File image = folder.newFile("2.png");
+        Files.write(image.toPath(), new byte[]{7, 8});
+        String group = Highlights.addFigure(Highlights.dir(source), doc("Article"), A + ".json", figure("Chart"), image);
+        ByteArrayOutputStream backup = new ByteArrayOutputStream();
+        LibraryBackup.write(source, backup);
+
+        File restored = folder.newFolder("restored");
+        LibraryBackup.read(asInput(backup), restored);
+        File notes = Highlights.dir(restored);
+        File copy = Highlights.image(notes, group, captioned(notes, group, "Chart"));
+        assertArrayEquals(new byte[]{7, 8}, Files.readAllBytes(copy.toPath()));
+    }
+
+    @Test public void aFigureRestoredOntoTheSameArticleUnderAnotherFileJoinsThatFilesImages() throws Exception {
+        File source = folder.newFolder("source");
+        File image = folder.newFile("2.png");
+        Files.write(image.toPath(), new byte[]{7, 8});
+        Highlights.addFigure(Highlights.dir(source), doc("Article"), A + ".json", figure("Theirs"), image);
+        ByteArrayOutputStream backup = new ByteArrayOutputStream();
+        LibraryBackup.write(source, backup);
+
+        File device = folder.newFolder("device");
+        File notes = Highlights.dir(device);
+        File mine = new File(notes, C + ".json");
+        notes.mkdirs();
+        File myImage = new File(Highlights.figures(notes, mine.getName()), "0.png");
+        myImage.getParentFile().mkdirs();
+        Files.write(myImage.toPath(), new byte[]{1});
+        DocumentFiles.writeAtomic(mine, new JSONObject().put("source", doc("Article").getString("source")).put("highlights",
+            new JSONArray().put(figure("Mine").put("id", "mine").put("image", "0.png"))).toString());
+        LibraryBackup.read(asInput(backup), device);
+
+        assertEquals(java.util.Arrays.asList(C, C + ".json"), sorted(notes.list()));
+        File theirs = Highlights.image(notes, mine.getName(), captioned(notes, mine.getName(), "Theirs"));
+        assertArrayEquals(new byte[]{7, 8}, Files.readAllBytes(theirs.toPath()));
+        assertArrayEquals(new byte[]{1}, Files.readAllBytes(myImage.toPath()));
+    }
+
+    @Test public void aFigureWhoseImageTheBackupLacksIsNotRestored() throws Exception {
+        JSONArray highlights = new JSONArray()
+            .put(figure("Chart").put("id", "figure").put("image", "0.png"))
+            .put(new JSONObject().put("id", "text").put("quote", "Body").put("at", 0));
+        ByteArrayOutputStream backup = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(backup)) {
+            entry(zip, "notes/" + A + ".json", new JSONObject().put("source", "https://x.com/bob/status/9").put("highlights", highlights).toString());
+            entry(zip, LibraryBackup.COMPLETE, new byte[0]);
+        }
+        File root = folder.newFolder("restored");
+        LibraryBackup.read(asInput(backup), root);
+        JSONArray restored = new JSONObject(text(new File(Highlights.dir(root), A + ".json"))).getJSONArray("highlights");
+        assertEquals(1, restored.length());
+        assertEquals("text", restored.getJSONObject(0).getString("id"));
+    }
+
+    private static List<String> sorted(String[] names) {
+        List<String> list = new ArrayList<>(java.util.Arrays.asList(names));
+        java.util.Collections.sort(list);
+        return list;
+    }
+
     @Test public void restoringKeepsArticlesYouAlreadyHave() throws Exception {
         File restoredLibrary = folder.newFolder("restored", "library");
         File mine = new File(restoredLibrary, A + ".json");

@@ -42,6 +42,10 @@ public final class ReaderDocumentTest {
         TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
     }
 
+    private static String marked(JSONObject doc, int start, int end) {
+        return ReaderDocument.html(doc, false, false, name -> null, Collections.singletonList(new int[] {start, end}), Collections.emptySet());
+    }
+
     private static JSONObject text(String text) throws Exception { return new JSONObject().put("kind", "text").put("text", text); }
     private static JSONObject link(String text, String url) throws Exception { return new JSONObject().put("kind", "link").put("text", text).put("url", url); }
 
@@ -148,6 +152,53 @@ public final class ReaderDocumentTest {
             .put(text("After"));
         String html = ReaderDocument.html(new JSONObject().put("blocks", blocks), false, name -> null);
         assertTrue(html.contains("<ul><li>One</li><li>Two<ol><li value=\"1\">Two point one</li></ol></li></ul><p>After</p>"));
+    }
+
+    @Test public void aHighlightAcrossABoldRunMarksInsideTheStrongTag() throws Exception {
+        JSONObject doc = new JSONObject().put("blocks", new JSONArray().put(new JSONObject("{kind:'text',runs:[{text:'Read '},{text:'this important',bold:true},{text:' now.'}]}")));
+        String html = marked(doc, 2, 9);
+        assertTrue(html, html.contains("<p>Re<mark>ad </mark><strong><mark>this</mark> important</strong> now.</p>"));
+    }
+
+    @Test public void aHighlightSkipsTheLeadingSpaceThePassageTextTrims() throws Exception {
+        JSONObject doc = new JSONObject().put("blocks", new JSONArray().put(new JSONObject("{kind:'text',runs:[{text:'\\n  Hello '},{text:'world',italic:true}]}")));
+        String html = marked(doc, 6, 11);
+        assertTrue(html, html.contains("Hello <em><mark>world</mark></em>"));
+    }
+
+    @Test public void highlightedTextIsEscapedWhole() throws Exception {
+        String html = marked(new JSONObject().put("blocks", new JSONArray().put(text("Use A & B daily."))), 4, 9);
+        assertTrue(html, html.contains("<p>Use <mark>A &amp; B</mark> daily.</p>"));
+    }
+
+    @Test public void aHighlightAcrossParagraphsMarksTheEndOfOneAndTheStartOfTheNext() throws Exception {
+        String html = marked(new JSONObject().put("blocks", new JSONArray().put(text("First one.")).put(text("Second one."))), 6, 18);
+        assertTrue(html, html.contains("<p>First <mark>one.</mark></p><p><mark>Second</mark> one.</p>"));
+    }
+
+    @Test public void highlightsReachCodeAndQuotedPosts() throws Exception {
+        JSONObject code = new JSONObject().put("blocks", new JSONArray().put(new JSONObject().put("kind", "code").put("text", "  run();\n  stop();")));
+        String html = marked(code, 9, 15);
+        assertTrue(html, html.contains("<pre>  run();\n  <mark>stop()</mark>;</pre>"));
+        JSONObject quoted = new JSONObject().put("quotes", new JSONArray().put(new JSONObject().put("author", "other").put("text", "Cats & dogs")))
+            .put("blocks", new JSONArray().put(text("Intro.")).put(text("[Quoted post — see original]").put("quote", 0)));
+        html = marked(quoted, 15, 19);
+        assertTrue(html, html.contains("<blockquote>@other\n<mark>Cats</mark> &amp; dogs"));
+    }
+
+    @Test public void onlyHighlightedFiguresAreMarked() throws Exception {
+        JSONObject doc = new JSONObject().put("blocks", new JSONArray()
+            .put(new JSONObject().put("kind", "image").put("file", "1.jpg")).put(new JSONObject().put("kind", "image").put("file", "2.jpg")));
+        String html = ReaderDocument.html(doc, false, false, name -> new ReaderDocument.Picture("images/" + name, 0, 0, 1),
+            Collections.emptyList(), Collections.singleton("1.jpg"));
+        assertTrue(html, html.contains("<figure class='marked'><a href=\"images/1.jpg\">"));
+        assertTrue(html, html.contains("<figure><a href=\"images/2.jpg\">"));
+    }
+
+    @Test public void aHighlightInAThreadLandsInTheRightPost() throws Exception {
+        String html = marked(thread(), 56, 63);
+        assertTrue(html, html.contains("<p>1. <mark>Caching</mark> the dependency step.</p>"));
+        assertEquals(html, html.indexOf("<mark>"), html.lastIndexOf("<mark>"));
     }
 
     @Test public void saveConfirmationNamesThePostCountAndAuthorOrTheArticle() throws Exception {

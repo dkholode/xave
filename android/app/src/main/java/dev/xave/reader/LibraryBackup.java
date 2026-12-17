@@ -32,9 +32,12 @@ final class LibraryBackup {
     private static final Pattern ARTICLE = Pattern.compile("library/([0-9a-f-]{36})\\.json");
     private static final Pattern POSITION = Pattern.compile("position/([0-9a-f-]{36})\\.json");
     private static final Pattern IMAGE = Pattern.compile("images/([0-9a-f-]{36})/(\\d{1,3}\\.(png|jpg|gif|webp|mp4))");
+    private static final Pattern NOTES = Pattern.compile("notes/([0-9a-f-]{36})\\.json");
+    private static final Pattern FIGURE = Pattern.compile("notes/([0-9a-f-]{36})/(\\d{1,3}\\.(png|jpg|gif|webp))");
 
     /**
-     * Writes each article read() would accept, with its images. Summaries are left out because read() rebuilds them.
+     * Writes each article read() would accept, with its images, then the highlights with their figure images. Summaries are left out because read()
+     * rebuilds them.
      * Throws when the library exceeds read()'s limits, so a backup that reports success can always be restored.
      */
     static int write(File root, OutputStream out) throws Exception {
@@ -74,12 +77,38 @@ final class LibraryBackup {
             }
             written++;
         }
+        // Held so a highlight removed meanwhile can't leave the backup naming an image it lacks.
+        synchronized (Highlights.class) {
+            File[] notes = Highlights.dir(root).listFiles();
+            if (notes != null) for (File note : notes) {
+                if (!note.isFile() || !NOTES.matcher("notes/" + note.getName()).matches()) continue;
+                byte[] bytes = Files.readAllBytes(note.toPath());
+                if (bytes.length > ARTICLE_BYTES) throw new Exception("An article's highlights are too large to back up");
+                if (parse(new String(bytes, StandardCharsets.UTF_8)) == null) continue;
+                total = count(total, bytes.length, TOTAL_BYTES);
+                entries = count(entries);
+                put(zip, "notes/" + note.getName(), bytes, 0);
+                File figures = Highlights.figures(Highlights.dir(root), note.getName());
+                File[] files = figures.listFiles();
+                if (files != null) for (File image : files) {
+                    if (!image.isFile() || !ReaderDocument.imageFile(image.getName())) continue;
+                    entries = count(entries);
+                    byte[] picture = Files.readAllBytes(image.toPath());
+                    if (picture.length > ImageDownloads.MAX_IMAGE_BYTES) throw new Exception("An image is too large to back up");
+                    total = count(total, picture.length, TOTAL_BYTES);
+                    put(zip, "notes/" + figures.getName() + "/" + image.getName(), picture, 0);
+                }
+            }
+        }
         put(zip, COMPLETE, new byte[0], 0);
         zip.finish();
         return written;
     }
 
-    /** Imports articles the library lacks, with their images. Returns the number of articles imported. */
+    /**
+     * Imports articles the library lacks, with their images, and highlights it lacks. Returns the number of articles
+     * imported.
+     */
     static int read(InputStream in, File root) throws Exception {
         return read(in, root, TOTAL_BYTES);
     }
@@ -103,6 +132,7 @@ final class LibraryBackup {
             // The library shows each article's file time as its save date and sorts by it, so the backup's time is put back.
             Map<String, Long> articles = new LinkedHashMap<>();
             Map<String, Float> incoming = new LinkedHashMap<>();
+            List<String> notes = new ArrayList<>();
             long total = 0;
             int entries = 0;
             boolean complete = false;
@@ -112,11 +142,31 @@ final class LibraryBackup {
                 Matcher article = ARTICLE.matcher(entry.getName());
                 Matcher image = IMAGE.matcher(entry.getName());
                 Matcher position = POSITION.matcher(entry.getName());
+                Matcher note = NOTES.matcher(entry.getName());
+                Matcher figure = FIGURE.matcher(entry.getName());
                 if (position.matches()) {
                     byte[] bytes = ImageDownloads.readLimited(zip, 32, Long.MAX_VALUE);
                     total = count(total, bytes.length, maxBytes);
                     float value = Float.parseFloat(new String(bytes, StandardCharsets.UTF_8));
                     if (value > 0 && value <= 1) incoming.put(position.group(1), value);
+                    continue;
+                }
+                if (note.matches()) {
+                    byte[] bytes = ImageDownloads.readLimited(zip, ARTICLE_BYTES, Long.MAX_VALUE);
+                    total = count(total, bytes.length, maxBytes);
+                    if (parse(new String(bytes, StandardCharsets.UTF_8)) == null) continue;
+                    File file = new File(new File(stage, "notes"), note.group(1) + ".json");
+                    file.getParentFile().mkdirs();
+                    Files.write(file.toPath(), bytes);
+                    notes.add(file.getName());
+                    continue;
+                }
+                if (figure.matches()) {
+                    byte[] bytes = ImageDownloads.readLimited(zip, ImageDownloads.MAX_IMAGE_BYTES, Long.MAX_VALUE);
+                    total = count(total, bytes.length, maxBytes);
+                    File file = new File(new File(new File(stage, "notes"), figure.group(1)), figure.group(2));
+                    file.getParentFile().mkdirs();
+                    Files.write(file.toPath(), bytes);
                     continue;
                 }
                 if (!article.matches() && !image.matches()) {
@@ -159,6 +209,8 @@ final class LibraryBackup {
                     }
                     DocumentFiles.writeSummary(file, parse(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8)));
                 }
+                // Highlights merge by id rather than move in, so one made on either device survives, and a retry adds none twice.
+                Highlights.merge(Highlights.dir(root), new File(stage, "notes"), notes);
             } catch (Exception e) {
                 // A failed restore adds nothing, so whatever this one already moved in comes back out.
                 for (File file : added) {
