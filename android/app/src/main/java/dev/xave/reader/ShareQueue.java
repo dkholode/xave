@@ -13,7 +13,7 @@ import org.json.JSONObject;
 
 /**
  * Links shared with "Xave later", one per line, kept until they save. A line ends with a tab and a count once saving it
- * in the background has failed.
+ * in the background has failed, and then with a tab and a file name once its post is stored and its linked pages wait.
  */
 final class ShareQueue {
     /** Failed background tries after which a link waits for Xave to open, which shows why it didn't save. */
@@ -32,13 +32,13 @@ final class ShareQueue {
      */
     boolean add(String link) throws Exception {
         synchronized (lock) {
-            Map<String, Integer> waiting = read();
-            for (Map.Entry<String, Integer> queued : waiting.entrySet()) {
+            Map<String, Entry> waiting = read();
+            for (Map.Entry<String, Entry> queued : waiting.entrySet()) {
                 if (!Objects.equals(ReaderDocument.postKey(queued.getKey()), ReaderDocument.postKey(link))) continue;
-                if (queued.setValue(0) != 0) write(waiting);
+                if (queued.getValue().tries != 0) { queued.getValue().tries = 0; write(waiting); }
                 return false;
             }
-            waiting.put(link, 0);
+            waiting.put(link, new Entry(0, null));
             write(waiting);
             return true;
         }
@@ -65,7 +65,7 @@ final class ShareQueue {
     List<String> retryable() throws Exception {
         synchronized (lock) {
             List<String> links = new ArrayList<>();
-            for (Map.Entry<String, Integer> queued : read().entrySet()) if (queued.getValue() < TRIES) links.add(queued.getKey());
+            for (Map.Entry<String, Entry> queued : read().entrySet()) if (queued.getValue().tries < TRIES) links.add(queued.getKey());
             return links;
         }
     }
@@ -73,46 +73,71 @@ final class ShareQueue {
     /** Counts a background try that failed for now, such as a page that didn't load. */
     void failed(String link) throws Exception {
         synchronized (lock) {
-            Map<String, Integer> waiting = read();
-            if (waiting.containsKey(link)) { waiting.put(link, waiting.get(link) + 1); write(waiting); }
+            Map<String, Entry> waiting = read();
+            if (waiting.containsKey(link)) { waiting.get(link).tries++; write(waiting); }
         }
     }
 
     /** Leaves link for Xave to save when it opens, since trying again in the background wouldn't save it. */
     void giveUp(String link) throws Exception {
         synchronized (lock) {
-            Map<String, Integer> waiting = read();
-            if (waiting.containsKey(link)) { waiting.put(link, TRIES); write(waiting); }
+            Map<String, Entry> waiting = read();
+            if (waiting.containsKey(link)) { waiting.get(link).tries = TRIES; write(waiting); }
+        }
+    }
+
+    /** Notes that link's post is stored as file while its linked pages wait, so it can give way to them once they're tried. */
+    void stored(String link, File file) throws Exception {
+        synchronized (lock) {
+            Map<String, Entry> waiting = read();
+            if (waiting.containsKey(link)) { waiting.get(link).post = file.getName(); write(waiting); }
+        }
+    }
+
+    /** The name of the file a queued link's post was stored as by saving it from the queue, or null. */
+    String storedAs(String link) throws Exception {
+        synchronized (lock) {
+            Entry queued = read().get(link);
+            return queued == null ? null : queued.post;
         }
     }
 
     void remove(Collection<String> done) throws Exception {
         synchronized (lock) {
-            Map<String, Integer> waiting = read();
+            Map<String, Entry> waiting = read();
             if (waiting.keySet().removeAll(done)) write(waiting);
         }
     }
 
-    /** Each link, in the order shared, with its failed background tries. */
-    private Map<String, Integer> read() throws Exception {
-        Map<String, Integer> waiting = new LinkedHashMap<>();
+    private static final class Entry {
+        int tries;
+        String post;
+        Entry(int tries, String post) { this.tries = tries; this.post = post; }
+    }
+
+    /** Each link, in the order shared, with its failed background tries and its stored post. */
+    private Map<String, Entry> read() throws Exception {
+        Map<String, Entry> waiting = new LinkedHashMap<>();
         if (!file.isFile()) return waiting;
         for (String line : new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8).split("\n")) {
-            String[] parts = line.split("\t", 2);
+            String[] parts = line.split("\t", 3);
             String link = parts[0].trim();
             if (link.isEmpty() || waiting.containsKey(link)) continue;
             int tries;
             try { tries = parts.length > 1 ? Integer.parseInt(parts[1].trim()) : 0; } catch (NumberFormatException e) { tries = 0; }
-            waiting.put(link, tries);
+            String post = parts.length > 2 ? parts[2].trim() : "";
+            waiting.put(link, new Entry(tries, post.isEmpty() ? null : post));
         }
         return waiting;
     }
 
-    private void write(Map<String, Integer> waiting) throws Exception {
+    private void write(Map<String, Entry> waiting) throws Exception {
         StringBuilder text = new StringBuilder();
-        for (Map.Entry<String, Integer> queued : waiting.entrySet()) {
+        for (Map.Entry<String, Entry> queued : waiting.entrySet()) {
+            Entry entry = queued.getValue();
             text.append(queued.getKey());
-            if (queued.getValue() > 0) text.append('\t').append(queued.getValue());
+            if (entry.tries > 0 || entry.post != null) text.append('\t').append(entry.tries);
+            if (entry.post != null) text.append('\t').append(entry.post);
             text.append('\n');
         }
         DocumentFiles.writeAtomic(file, text.toString());

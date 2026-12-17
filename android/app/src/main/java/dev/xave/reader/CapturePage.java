@@ -25,6 +25,7 @@ final class CapturePage {
             JSONObject doc = new JSONObject((String) new JSONTokener(encoded).nextValue());
             if (doc.has("error")) return failure(doc.getString("error"));
             doc.remove("linkedFrom");
+            doc.remove("fromPosts");
             doc.put("title", ReaderDocument.savedTitle(doc));
             doc.put("schemaVersion", 2);
             doc.put("savedAt", DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(new Date()));

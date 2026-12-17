@@ -78,6 +78,24 @@ public final class ShareQueueTest {
         assertEquals(Collections.singletonList("https://x.com/alice/status/1"), queue.retryable());
     }
 
+    @Test public void aLinkKeepsThePostItStoredAcrossFailedTriesAndRestartsUntilItLeaves() throws Exception {
+        ShareQueue queue = new ShareQueue(folder.getRoot());
+        queue.add("https://x.com/alice/status/1");
+        queue.add("https://x.com/bob/status/2");
+        queue.stored("https://x.com/alice/status/1", new java.io.File("post.json"));
+        queue.failed("https://x.com/alice/status/1");
+        queue.failed("https://x.com/alice/status/1");
+        ShareQueue reopened = new ShareQueue(folder.getRoot());
+        assertEquals("post.json", reopened.storedAs("https://x.com/alice/status/1"));
+        assertEquals(null, reopened.storedAs("https://x.com/bob/status/2"));
+        reopened.failed("https://x.com/alice/status/1");
+        assertEquals(Collections.singletonList("https://x.com/bob/status/2"), reopened.retryable());
+        reopened.remove(Collections.singletonList("https://x.com/alice/status/1"));
+        assertFalse(reopened.add("https://x.com/bob/status/2"));
+        assertTrue(reopened.add("https://x.com/alice/status/1"));
+        assertEquals(null, reopened.storedAs("https://x.com/alice/status/1"));
+    }
+
     @Test public void nothingSharedMeansAnEmptyQueue() throws Exception {
         assertEquals(Collections.emptyList(), new ShareQueue(folder.getRoot()).links());
     }

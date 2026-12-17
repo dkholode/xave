@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import org.json.JSONObject;
@@ -73,6 +74,49 @@ final class DocumentFiles {
             }
         }
         return renamed;
+    }
+
+    /** A saved item's library row, rebuilt from the item when its summary is missing or older than the source link. */
+    static JSONObject summary(File article) throws Exception {
+        File meta = new File(article + ".meta");
+        JSONObject summary = meta.isFile() ? new JSONObject(read(meta)) : null;
+        return summary != null && summary.has("source") ? summary : ReaderDocument.summary(new JSONObject(read(article)));
+    }
+
+    /** Has a saved article stand in for post, so a link to the post finds it. The caller holds changing. */
+    static void addFromPost(File article, String post) throws Exception {
+        if (!article.isFile()) return;
+        JSONObject doc = new JSONObject(read(article));
+        if (!ReaderDocument.addFromPost(doc, post)) {
+            // Xave can stop between the two writes below, so the row may still need the post the article already holds.
+            if (!ReaderDocument.keys(summary(article), false).contains(ReaderDocument.postKey(post))) writeSummary(article, doc);
+            return;
+        }
+        long saved = article.lastModified();
+        writeAtomic(article, doc.toString());
+        writeSummary(article, doc);
+        // The library lists items by this date, and the article wasn't saved again.
+        article.setLastModified(saved);
+    }
+
+    /**
+     * Deletes post, which this capture saved, once one of linked, the saved items its links led to, stands in for it.
+     * Returns whether it did. The caller holds changing and clears the post's reading position.
+     */
+    static boolean dropReplaced(File post, Collection<File> linked) throws Exception {
+        if (!post.isFile()) return false;
+        List<JSONObject> articles = new ArrayList<>();
+        for (File file : linked) {
+            if (file.equals(post) || !file.isFile()) continue;
+            try { articles.add(summary(file)); } catch (Exception ignored) { }
+        }
+        if (!ReaderDocument.replacedByArticles(new JSONObject(read(post)), articles)) return false;
+        delete(post);
+        return true;
+    }
+
+    private static String read(File file) throws Exception {
+        return new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
     }
 
     static void delete(File article) throws Exception {

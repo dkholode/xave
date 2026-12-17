@@ -38,8 +38,9 @@ import org.json.JSONObject;
 
 /**
  * Saves links shared with "Xave later" while Xave is closed, as the library does when it opens: each loads in a page no
- * one sees and saves once capture.js finds it ready, and the Substack and blog posts an X post links to follow it. It
- * runs only with a network and never while Xave is on screen. A link it can't save waits for the library, which lists why.
+ * one sees and saves once capture.js finds it ready, and the Substack and blog posts an X post links to follow it and take
+ * its place. It runs only with a network and never while Xave is on screen. A link it can't save waits for the library,
+ * which lists why.
  */
 public final class CaptureJob extends JobService {
     private static final int ID = 1;
@@ -118,10 +119,18 @@ public final class CaptureJob extends JobService {
         private String collector;
         private ShareQueue queue;
         private Map<String, File> stored;
+        // Each saved item by its own source only, so a refresh never lands on an article that stands in for a post.
+        private Map<String, File> sources;
         // Links this run has tried, so one that failed for now waits for the next run.
         private final Set<String> tried = new HashSet<>();
         private String shared;
         private File refreshing;
+        // The post this run's link stored, which gives way to an article among its linked pages once they're tried, and
+        // its link, which those articles keep. Null while refreshing or when the post was in the library before.
+        private File post;
+        private String postUrl;
+        // The saved items this run's links led to, the only ones that can stand in for its post.
+        private final List<File> linked = new ArrayList<>();
         private List<Item> items;
         private int at;
         // Set when the shared link or a page it links to didn't load, so the link stays queued for a later run.
@@ -152,10 +161,12 @@ public final class CaptureJob extends JobService {
             CapturePage.saves.execute(() -> {
                 // What a run stopped mid-download left behind. Saves run one at a time here, so none is using it.
                 clear(staging);
-                Map<String, File> keys = storedFiles(library);
+                Map<String, File> own = new HashMap<>();
+                Map<String, File> keys = storedFiles(library, own);
                 ui.post(() -> {
                     if (stopped) return;
                     stored = keys;
+                    sources = own;
                     nextLink();
                 });
             });
@@ -223,7 +234,7 @@ public final class CaptureJob extends JobService {
             refreshing = null;
             if (links.isEmpty()) {
                 for (String url : UpdateJob.urls(CaptureJob.this, "pending")) {
-                    File saved = stored.get(ReaderDocument.postKey(url));
+                    File saved = sources.get(ReaderDocument.postKey(url));
                     if (saved == null) { UpdateJob.checked(CaptureJob.this, url); continue; }
                     // A stopped reader still serves its images from disk. Leave this refresh pending until it closes.
                     if (tried.contains(url) || MainActivity.hasOpenReader(saved)) continue;
@@ -238,7 +249,15 @@ public final class CaptureJob extends JobService {
             unloaded = false;
             at = 0;
             items = null;
-            File saved = stored.get(ReaderDocument.postKey(shared));
+            post = null;
+            postUrl = null;
+            linked.clear();
+            String storedAs;
+            try { storedAs = refreshing != null ? null : queue.storedAs(shared); } catch (Exception e) { storedAs = null; }
+            File queued = storedAs == null ? null : new File(library(CaptureJob.this), storedAs);
+            // An article that stands in for the post answers to its link too, so the post this link stored comes first.
+            boolean ours = queued != null && queued.isFile();
+            File saved = ours ? queued : stored.get(ReaderDocument.postKey(shared));
             if (saved == null || refreshing != null) {
                 items = new ArrayList<>(Collections.singletonList(new Item(shared, false)));
                 load();
@@ -248,10 +267,11 @@ public final class CaptureJob extends JobService {
             CapturePage.saves.execute(() -> {
                 JSONObject doc;
                 try { doc = new JSONObject(read(saved)); } catch (Exception e) { doc = null; }
-                JSONObject post = doc;
+                JSONObject found = doc;
                 ui.post(() -> {
                     if (stopped) return;
-                    items = post == null ? new ArrayList<>() : linkedItems(post);
+                    if (found != null && ours) { post = saved; postUrl = found.optString("source"); }
+                    items = found == null ? new ArrayList<>() : linkedItems(found);
                     load();
                 });
             });
@@ -289,8 +309,30 @@ public final class CaptureJob extends JobService {
             ui.postDelayed(poll, 1000);
         }
 
-        /** The shared link leaves the queue once it and the pages it links to are done, or stays for a later run if one didn't load. */
+        /**
+         * The shared link leaves the queue once it and the pages it links to are done, or stays for a later run if one didn't
+         * load. Once they're all tried, the post it stored gives way to an article among them.
+         */
         private void linkDone() {
+            File replaced = refreshing == null && !unloaded ? post : null;
+            if (replaced == null) { finishLink(); return; }
+            List<File> articles = new ArrayList<>(linked);
+            CapturePage.saves.execute(() -> {
+                boolean dropped = false;
+                synchronized (DocumentFiles.changing) {
+                    synchronized (publishing) {
+                        if (stopped || onScreen) return;
+                        // A stopped reader still serves its images from disk, so the post it shows stays.
+                        try { if (!MainActivity.hasOpenReader(replaced)) dropped = DocumentFiles.dropReplaced(replaced, articles); } catch (Exception ignored) { }
+                    }
+                }
+                if (dropped) MainActivity.readingPreferences(CaptureJob.this).edit().remove("position:" + replaced.getName())
+                    .remove("updated:" + replaced.getName()).apply();
+                ui.post(() -> { if (!stopped) finishLink(); });
+            });
+        }
+
+        private void finishLink() {
             try {
                 if (refreshing != null) UpdateJob.checked(CaptureJob.this, shared);
                 else if (unloaded) queue.failed(shared); else queue.remove(Collections.singletonList(shared));
@@ -352,10 +394,20 @@ public final class CaptureJob extends JobService {
                         : Objects.equals(key, ReaderDocument.postKey(item.url)))) {
                     // Two links can lead to one post, such as a shared t.co link and the post's own.
                     if (!item.linked && refreshing != null) {
-                        if (!refreshing.equals(stored.get(key))) { giveUp(); return; }
-                    } else if (stored.containsKey(key)) { at++; load(); return; }
+                        if (!refreshing.equals(sources.get(key))) { giveUp(); return; }
+                    } else if (stored.containsKey(key)) {
+                        if (item.linked) {
+                            linked.add(stored.get(key));
+                            standIn(Collections.singletonList(stored.get(key)));
+                            stored.put(ReaderDocument.postKey(item.url), stored.get(key));
+                        }
+                        at++; load(); return;
+                    }
                     if (item.linked) {
-                        try { doc.put("linkedFrom", item.url); } catch (org.json.JSONException ignored) { }
+                        try {
+                            doc.put("linkedFrom", item.url);
+                            if (post != null && ReaderDocument.article(doc.optString("source"))) ReaderDocument.addFromPost(doc, postUrl);
+                        } catch (org.json.JSONException ignored) { }
                     }
                     save(doc, CapturePage.imageCookies(doc.optJSONArray("blocks"), source), userAgent, key, item);
                     return;
@@ -387,14 +439,28 @@ public final class CaptureJob extends JobService {
             boolean update = refreshing != null && !item.linked;
             File file = update ? refreshing : new File(library(CaptureJob.this), UUID.randomUUID() + ".json");
             File staging = new File(staging(CaptureJob.this), UUID.randomUUID().toString());
+            boolean replaceable = !item.linked && !update && !ReaderDocument.linkedPages(doc).isEmpty();
             CapturePage.saves.execute(() -> {
                 if (stopped) return;
+                // Noted before the post is written, since the job can stop before the note below would run.
+                if (replaceable) try { queue.stored(shared, file); } catch (Exception ignored) { }
                 boolean saved = store(doc, cookies, userAgent, file, staging, update);
                 ui.post(() -> {
                     if (stopped) return;
                     if (!saved) { forNow(); return; }
                     stored.put(key, file);
-                    if (!item.linked) items.addAll(at + 1, linkedItems(doc));
+                    // Another post's link to the same page then finds this article without loading it again.
+                    if (item.linked) {
+                        stored.put(ReaderDocument.postKey(item.url), file);
+                        linked.add(file);
+                    }
+                    if (!item.linked) {
+                        if (replaceable) {
+                            post = file;
+                            postUrl = doc.optString("source");
+                        }
+                        items.addAll(at + 1, linkedItems(doc));
+                    }
                     at++;
                     load();
                 });
@@ -416,6 +482,7 @@ public final class CaptureJob extends JobService {
                     doc.put("change", change).put("previous", before.substring(Math.min(change, before.length()),
                         Math.min(before.length(), change + 500)));
                     if (old.has("linkedFrom")) doc.put("linkedFrom", old.getString("linkedFrom"));
+                    if (old.has("fromPosts")) doc.put("fromPosts", old.getJSONArray("fromPosts"));
                 }
                 List<String> downloaded = ImageDownloads.save(doc, cookies, userAgent, Collections.emptyMap(), staging, (finished, count) -> { });
                 if (update) {
@@ -458,13 +525,35 @@ public final class CaptureJob extends JobService {
             }
         }
 
-        /** The items for the pages a post links to that the library doesn't have. */
+        /** The items for the pages a post links to that the library doesn't have. Those it has stand in for this run's post. */
         private List<Item> linkedItems(JSONObject doc) {
             List<Item> linked = new ArrayList<>();
+            List<File> saved = new ArrayList<>();
             for (String link : ReaderDocument.linkedPages(doc).keySet()) {
-                if (!stored.containsKey(ReaderDocument.postKey(link))) linked.add(new Item(link, true));
+                File file = stored.get(ReaderDocument.postKey(link));
+                if (file == null) linked.add(new Item(link, true)); else saved.add(file);
             }
+            this.linked.addAll(saved);
+            standIn(saved);
             return linked;
+        }
+
+        /** Has articles in the library stand in for this run's post, unless Xave has come to the front, which does it then. */
+        private void standIn(List<File> articles) {
+            if (post == null || articles.isEmpty()) return;
+            String from = postUrl;
+            CapturePage.saves.execute(() -> {
+                synchronized (DocumentFiles.changing) {
+                    synchronized (publishing) {
+                        if (stopped || onScreen) return;
+                        for (File article : articles) {
+                            try {
+                                if (ReaderDocument.article(DocumentFiles.summary(article).optString("source"))) DocumentFiles.addFromPost(article, from);
+                            } catch (Exception ignored) { }
+                        }
+                    }
+                }
+            });
         }
 
         private boolean retryLeft() {
@@ -491,20 +580,24 @@ public final class CaptureJob extends JobService {
         }
     }
 
-    /** Each saved item's post key, with its file, read from the summaries the library keeps. */
-    private static Map<String, File> storedFiles(File library) {
+    /**
+     * The post keys each saved item answers to, with its file, read from the summaries the library keeps. sources gets each
+     * item by its own source link only.
+     */
+    private static Map<String, File> storedFiles(File library, Map<String, File> sources) {
         Map<String, File> keys = new HashMap<>();
         File[] files = library.listFiles((dir, name) -> name.endsWith(".json"));
         if (files == null) return keys;
         for (File file : files) {
             try {
-                File meta = new File(file + ".meta");
-                JSONObject summary = meta.isFile() ? new JSONObject(read(meta)) : null;
-                if (summary == null || !summary.has("source")) summary = ReaderDocument.summary(new JSONObject(read(file)));
-                String source = summary.optString("source");
-                keys.put(ReaderDocument.postKey(source), file);
+                JSONObject summary = DocumentFiles.summary(file);
+                for (String key : ReaderDocument.keys(summary, true)) keys.put(key, file);
+                String source = ReaderDocument.postKey(summary.optString("source"));
+                if (source != null) sources.put(source, file);
             } catch (Exception ignored) { }
         }
+        // A post still saved answers to its own link, ahead of an article that stands in for it.
+        keys.putAll(sources);
         return keys;
     }
 

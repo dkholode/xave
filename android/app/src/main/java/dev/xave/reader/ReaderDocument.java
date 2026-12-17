@@ -13,9 +13,12 @@ import java.time.format.DateTimeParseException;
 import java.time.format.FormatStyle;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -87,6 +90,19 @@ final class ReaderDocument {
         return title == null || title.trim().isEmpty() || title.trim().matches("(?i)(conversation|post|article|home|x|twitter)(\\s*[/|]\\s*(x|twitter))?");
     }
 
+    /**
+     * Whether a page saved from a post's link can stand in for the post: an article, not a PDF, or a repository,
+     * discussion or video that capture.js saves as a site page.
+     */
+    static boolean article(String source) {
+        URI uri;
+        try { uri = URI.create(source); } catch (IllegalArgumentException e) { return false; }
+        String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT).replaceFirst("^(www|old|m)\\.", "");
+        String path = uri.getPath() == null ? "" : uri.getPath().toLowerCase(Locale.ROOT);
+        return capturable(source) && !path.endsWith(".pdf") && !(host.equals("arxiv.org") && path.startsWith("/pdf/"))
+            && !host.matches("github\\.com|reddit\\.com|news\\.ycombinator\\.com|youtube\\.com");
+    }
+
     static boolean xHost(String host) {
         return host != null && host.matches("(?i)(.*\\.)?(x|twitter)\\.com");
     }
@@ -117,17 +133,61 @@ final class ReaderDocument {
         }
     }
 
-    /** Library row text: the first post of a thread, or the title of an X Article, plus the source link so a new link can find its saved copy. */
+    /**
+     * Library row text: the first post of a thread, or the title of an article and any read time its publisher states,
+     * plus the source link and the posts the article stands in for, so a new link can find its saved copy.
+     */
     static JSONObject summary(JSONObject document) throws JSONException {
         Matcher thread = THREAD_TITLE.matcher(document.optString("title"));
         if (thread.matches()) {
             return new JSONObject().put("title", firstPost(document)).put("detail", thread.group()).put("source", document.optString("source"));
         }
         String author = author(document.optString("source"));
-        JSONObject summary = new JSONObject().put("title", document.optString("title")).put("detail", author.isEmpty() ? "Article" : author + " · Article").put("source", document.optString("source"));
+        int minutes = document.optInt("readMinutes");
+        String detail = (author.isEmpty() ? "Article" : author + " · Article") + (minutes > 0 ? " · " + minutes + " min read" : "");
+        JSONObject summary = new JSONObject().put("title", document.optString("title")).put("detail", detail).put("source", document.optString("source"));
         String link = document.optString("linkedFrom");
         if (capturable(link) && "t.co".equalsIgnoreCase(URI.create(link).getHost())) summary.put("linkedFrom", link);
+        JSONArray posts = document.optJSONArray("fromPosts");
+        if (posts != null) summary.put("fromPosts", posts);
         return summary;
+    }
+
+    /**
+     * The post keys a library row answers to: its source and the posts its article stands in for, plus, with shortLink,
+     * the t.co link that opened it from a post.
+     */
+    static Set<String> keys(JSONObject summary, boolean shortLink) {
+        Set<String> keys = new LinkedHashSet<>();
+        keys.add(postKey(summary.optString("source")));
+        JSONArray posts = summary.optJSONArray("fromPosts");
+        for (int i = 0; posts != null && i < posts.length(); i++) keys.add(postKey(posts.optString(i)));
+        if (shortLink && summary.has("linkedFrom")) keys.add(postKey(summary.optString("linkedFrom")));
+        keys.remove(null);
+        return keys;
+    }
+
+    /** Has article stand in for post, so a link to the post finds it. Returns whether that changed article. */
+    static boolean addFromPost(JSONObject article, String post) throws JSONException {
+        JSONArray posts = article.optJSONArray("fromPosts");
+        if (posts == null) article.put("fromPosts", posts = new JSONArray());
+        for (int i = 0; i < posts.length(); i++) if (Objects.equals(postKey(posts.optString(i)), postKey(post))) return false;
+        posts.put(post);
+        return true;
+    }
+
+    /**
+     * Whether a post gives way to the articles it links to once its links have been tried: it does when one of linked,
+     * the summaries of the items its links led to, stands in for it. Only Xave records that, and only on an article,
+     * never a PDF.
+     */
+    static boolean replacedByArticles(JSONObject post, List<JSONObject> linked) {
+        String key = postKey(post.optString("source"));
+        for (JSONObject summary : linked) {
+            JSONArray posts = summary.optJSONArray("fromPosts");
+            for (int i = 0; key != null && posts != null && i < posts.length(); i++) if (key.equals(postKey(posts.optString(i)))) return true;
+        }
+        return false;
     }
 
     /** The confirmation shown once a capture is saved, such as "Saved 6 posts by @demo_dev", plus a count of images whose download failed. */

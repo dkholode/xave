@@ -7,6 +7,9 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.TimeZone;
 import org.json.JSONArray;
@@ -256,6 +259,12 @@ public final class ReaderDocumentTest {
         assertEquals("writer.substack.com · Article", blogRow.getString("detail"));
     }
 
+    @Test public void libraryRowsShowTheReadTimeAPublisherStates() throws Exception {
+        JSONObject post = new JSONObject().put("title", "Productive friction").put("source", "https://writer.substack.com/p/productive-friction");
+        assertEquals("writer.substack.com · Article · 5 min read", ReaderDocument.summary(new JSONObject(post.toString()).put("readMinutes", 5)).getString("detail"));
+        assertEquals("writer.substack.com · Article", ReaderDocument.summary(post).getString("detail"));
+    }
+
     @Test public void libraryRowsKeepTheSourceLink() throws Exception {
         assertEquals("https://x.com/alice/status/1", ReaderDocument.summary(thread()).getString("source"));
         assertEquals("https://x.com/i/article/1234", ReaderDocument.summary(article()).getString("source"));
@@ -324,6 +333,47 @@ public final class ReaderDocumentTest {
         assertTrue(ReaderDocument.linkedPages(blogPost).isEmpty());
         blogPost.put("title", "@alice · 2 posts");
         assertTrue("A blog post titled like a thread led to pages", ReaderDocument.linkedPages(blogPost).isEmpty());
+    }
+
+    /** A one-post thread that links to a Substack post through a t.co link. */
+    private static JSONObject linkingPost() throws Exception {
+        return new JSONObject().put("title", "@alice · 1 post").put("source", "https://x.com/alice/status/1").put("blocks", new JSONArray()
+            .put(new JSONObject().put("kind", "text").put("text", "Read this").put("runs", new JSONArray()
+                .put(new JSONObject().put("text", "writer.substack.com/p/friction").put("url", "https://t.co/abc")))));
+    }
+
+    private static JSONObject linkedArticle() throws Exception {
+        return new JSONObject().put("title", "Productive friction").put("source", "https://writer.substack.com/p/friction")
+            .put("linkedFrom", "https://t.co/abc");
+    }
+
+    @Test public void aPostGivesWayToTheArticleSavedForItAndItsLinkFindsTheArticle() throws Exception {
+        JSONObject article = linkedArticle();
+        assertTrue(ReaderDocument.addFromPost(article, "https://x.com/alice/status/1"));
+        assertFalse("The same post was added twice", ReaderDocument.addFromPost(article, "https://twitter.com/alice/status/1?s=20"));
+        JSONObject row = ReaderDocument.summary(article);
+        assertTrue(ReaderDocument.replacedByArticles(linkingPost(), Collections.singletonList(row)));
+        assertEquals(new HashSet<>(Arrays.asList("writer.substack.com/p/friction", "status:1")), ReaderDocument.keys(row, false));
+        assertEquals(new HashSet<>(Arrays.asList("writer.substack.com/p/friction", "status:1", "t.co/abc")), ReaderDocument.keys(row, true));
+    }
+
+    @Test public void aPostStaysUnlessAnItemStandsInForIt() throws Exception {
+        JSONObject unrelated = ReaderDocument.summary(new JSONObject().put("title", "Other").put("source", "https://example.org/other"));
+        JSONObject sameThread = ReaderDocument.summary(linkingPost());
+        // Reached through the post's link, like a PDF it links to, but never recorded as standing in for it.
+        JSONObject linkedOnly = ReaderDocument.summary(linkedArticle());
+        assertFalse(ReaderDocument.replacedByArticles(linkingPost(), Arrays.asList(unrelated, sameThread, linkedOnly)));
+    }
+
+    @Test public void onlyArticlesStandInForThePostsThatLinkToThem() {
+        assertTrue(ReaderDocument.article("https://writer.substack.com/p/friction"));
+        assertTrue(ReaderDocument.article("https://copyconstruct.medium.com/monitoring-and-observability-8417d1952e1c"));
+        assertFalse(ReaderDocument.article("https://example.org/paper.PDF"));
+        assertFalse(ReaderDocument.article("https://arxiv.org/pdf/2401.00001"));
+        assertFalse(ReaderDocument.article("https://www.youtube.com/watch?v=abc"));
+        assertFalse(ReaderDocument.article("https://github.com/owner/repo"));
+        assertFalse(ReaderDocument.article("https://old.reddit.com/r/android/comments/1/x/"));
+        assertFalse(ReaderDocument.article("https://news.ycombinator.com/item?id=1"));
     }
 
     @Test public void onlyXHostsAreTreatedAsX() {

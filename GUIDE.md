@@ -38,7 +38,7 @@ To review pages before saving, turn on **⋮ > Settings > Review before saving**
 
 ### Linked articles
 
-When a post links to a Substack or blog post, Xave saves the post, then opens each link and saves the ones that are Substack or blog posts. It shows you the first of those. Links to other pages are skipped, so you see the post.
+When a post links to a Substack or blog post, Xave opens each link and saves the ones that are Substack or blog posts in place of the post, and shows you the first. If your library already has one of them, Xave shows you that one instead of saving the post. When none of the links is a Substack or blog post, Xave keeps the post. Saving the post's link again later finds the article.
 
 ## Save links for later
 
@@ -57,7 +57,7 @@ During the import:
 
 - Bookmarks already in your library are marked and can't be checked.
 - Xave saves the rest one at a time and scrolls each thread to load its posts.
-- When a post links to a Substack or blog post, Xave saves that post too, unless your library already has it. Links to other pages are skipped.
+- When a bookmark links to a Substack or blog post, Xave saves that post in place of the bookmark, or skips the bookmark when your library already has the post. Links to other pages are skipped, and a bookmark with no such link saves as itself.
 - Keep Xave open until it finishes. The screen stays on meanwhile.
 - Anything that didn't save is listed with the reason. Tap it to open it and capture it yourself.
 
@@ -106,8 +106,8 @@ Open **⋮ > Settings** from the library or reader to change text size, theme, p
 
 - Each item shows how far you've read it: New, a percentage, or Read. **Show unread** hides finished items. A changed article shows **Updated** until you open it, even if only the last sentence changed.
 - **⋮ > Search** finds items by their first line or author, then by their saved text, with the words around the match. An item found by its text opens with **Find** on your search, and Back returns to the same results. Back closes the search.
-- To delete or export items, long-press one or use **⋮ > Select**, check the ones you want, then tap **Delete** or **Export**.
-- Deleting needs no confirmation. The library offers **Undo** until you open something else.
+- To delete or export items, long-press one or use **⋮ > Select**, check the ones you want, then tap **Delete** or **Export**. The list stays where you scrolled it, including your search or **Show unread**.
+- Deleting needs no confirmation. The library offers **Undo** for 5 seconds, or until you open something else.
 - **Export** saves the items as one EPUB book, a chapter each, for an e-reader app.
 
 ## Back up, restore, and sign out
