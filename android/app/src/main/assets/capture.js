@@ -27,7 +27,8 @@
     return feed ? {feed} : {};
   };
   // The read time a publisher states for its post, from Medium's or Ghost's byline, a Twitter card label, or its Article
-  // JSON-LD. Xave never estimates one, and takes only a plain count of minutes.
+  // JSON-LD. Xave never estimates one, and takes only a plain count of minutes. A byline in a sidebar, or JSON-LD that
+  // times several articles, may belong to another post, so it counts for none.
   const readTime = () => {
     const stated = text => Number(/^\W*(\d{1,4}) ?min(?:ute)?s?(?: read)?$/i.exec(clean(text).replace(/\s+/g, ' '))?.[1]) || 0;
     const label = [...document.querySelectorAll('meta[name^="twitter:label"]')].find(m => /\bread(ing)? time\b/i.test(m.content));
@@ -35,10 +36,10 @@
     const items = [...document.querySelectorAll('script[type="application/ld+json"]')]
       .flatMap(s => { try { return [JSON.parse(s.textContent)]; } catch (_) { return []; } }).flat(Infinity)
       .flatMap(item => [item, ...[].concat(item?.['@graph'] || [])]);
-    const timed = items.find(item => item?.timeRequired && [].concat(item['@type']).some(t => /^(Article|BlogPosting|NewsArticle)$/.test(t)));
-    const iso = /^PT(?:(\d+)H)?(?:(\d+)M)?$/.exec(timed?.timeRequired);
-    const minutes = stated(document.querySelector('[data-testid="storyReadTime"]')?.innerText)
-      || stated(document.querySelector('.byline-reading-time')?.innerText) || stated(data)
+    const timed = items.filter(item => item?.timeRequired && [].concat(item['@type']).some(t => /^(Article|BlogPosting|NewsArticle)$/.test(t)));
+    const iso = timed.length === 1 && /^PT(?:(\d+)H)?(?:(\d+)M)?$/.exec(timed[0].timeRequired);
+    const byline = selector => [...document.querySelectorAll(selector)].find(el => !el.closest('aside'))?.innerText;
+    const minutes = stated(byline('[data-testid="storyReadTime"]')) || stated(byline('.byline-reading-time')) || stated(data)
       || (iso ? Number(iso[1] || 0) * 60 + Number(iso[2] || 0) : 0);
     return minutes > 0 ? {readMinutes: minutes} : {};
   };

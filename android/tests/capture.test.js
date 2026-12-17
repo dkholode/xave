@@ -945,6 +945,10 @@ test('A blog post keeps the read time its publisher states, and gets none it doe
   assert(minutes('<script type="application/ld+json">{"@graph": [{"@type": "WebPage", "timeRequired": "PT3M"}, {"@type": "BlogPosting", "timeRequired": "PT1H5M"}]}</script>') === 65, 'Wrong JSON-LD read time');
   const none = minutes('<p>A 5 min read about patience.</p><span class="byline-reading-time">A quick read</span>');
   assert(none === undefined, 'Estimated a read time the page does not state: ' + none);
+  const related = minutes('<script type="application/ld+json">[{"@type": "BlogPosting", "headline": "Related", "timeRequired": "PT14M"}, {"@type": "BlogPosting", "headline": "Timed", "timeRequired": "PT4M"}]</script>');
+  assert(related === undefined, 'Took a read time from one of several articles the page declares: ' + related);
+  const sidebar = minutes('<aside><a href="/other">Other post</a><span class="byline-reading-time">6 min read</span></aside>');
+  assert(sidebar === undefined, 'Took the read time of a post in the sidebar: ' + sidebar);
 });
 test('A quoted post keeps its text and author beside the thread, referenced from its placeholder', () => {
   const f = fixture(`<article data-testid="tweet"><div data-testid="User-Name">alice</div><a href="https://x.com/alice/status/${root}"><time datetime="2026-10-20">Today</time></a><div data-testid="tweetText">Look at this</div><div data-testid="quoteTweet"><div data-testid="User-Name">Bob Builder @bob</div><a href="/bob/status/30000000000000000003"><time datetime="2026-10-19">Yesterday</time></a><div data-testid="tweetText">Quoted <a href="https://example.org/q">words</a></div></div></article>`, `https://x.com/alice/status/${root}`);
