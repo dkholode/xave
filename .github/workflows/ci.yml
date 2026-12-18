@@ -25,7 +25,7 @@ jobs:
       - name: Capture tests
         run: |
           python3 tests/build_test_page.py
-          google-chrome --headless=new --disable-gpu --dump-dom "file://$PWD/app/build/capture-tests.html" > "$RUNNER_TEMP/capture.html"
+          google-chrome --headless=new --disable-gpu --virtual-time-budget=10000 --dump-dom "file://$PWD/app/build/capture-tests.html" > "$RUNNER_TEMP/capture.html"
           sed -n '/<pre id="results">/,/<\/pre>/p' "$RUNNER_TEMP/capture.html"
           title=$(grep -o '<title>[^<]*</title>' "$RUNNER_TEMP/capture.html")
           echo "$title"

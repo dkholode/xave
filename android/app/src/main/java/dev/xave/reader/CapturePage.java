@@ -1,6 +1,10 @@
 package dev.xave.reader;
 
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.webkit.CookieManager;
+import android.webkit.ValueCallback;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -17,6 +21,27 @@ import org.json.JSONTokener;
 final class CapturePage {
     // A background run must see any captures the activity left in flight before it checks for duplicates.
     static final ExecutorService saves = Executors.newSingleThreadExecutor();
+
+    // What evaluateJavascript hands back while capture.js is still drawing the page's figures.
+    private static final String DRAWING = JSONObject.quote("{\"pending\":true}");
+    // Not the view's own queue: a background capture's page is never attached to a window, so that queue never runs.
+    private static final Handler main = new Handler(Looper.getMainLooper());
+
+    /**
+     * Runs the collector's capture, asking again while it draws the page's figures. capture.js gives up on them within
+     * seconds, but the page can answer in its place, so past the deadline its answer goes to done as it is, which
+     * captured() reads as a failure.
+     */
+    static void capture(WebView view, String collector, ValueCallback<String> done) {
+        capture(view, collector, done, SystemClock.uptimeMillis() + 10000);
+    }
+
+    private static void capture(WebView view, String collector, ValueCallback<String> done, long deadline) {
+        view.evaluateJavascript(collector + "\nwindow.__xaveCollector.capture();", encoded -> {
+            if (DRAWING.equals(encoded) && SystemClock.uptimeMillis() < deadline) main.postDelayed(() -> capture(view, collector, done, deadline), 200);
+            else done.onReceiveValue(encoded);
+        });
+    }
 
     /** The collector's capture of page, ready to save, or an object holding only the "error" to show. */
     static JSONObject captured(String encoded, String page) {

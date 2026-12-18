@@ -283,6 +283,62 @@
     if (poster) return {kind: 'image', url: poster, text: 'Video not saved offline — see original', link};
     return {kind: 'text', text: '[Video not saved offline — see original]', url: link};
   }
+  // An SVG figure saves as a PNG drawn from a copy of it. The copy carries each part's colors and type as the page
+  // computed them, since an SVG drawn on its own loses the page's stylesheet, and the CSS variables a chart colors itself
+  // with. Drawing takes a moment, so capture() asks the app to wait while it runs; drawn holds each result, or null for
+  // a figure that couldn't be drawn, until that capture finishes.
+  let drawn = new WeakMap();
+  const svgSpace = 'http://www.w3.org/2000/svg';
+  const drawStyles = ['fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-dasharray',
+    'stroke-dashoffset', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit', 'opacity', 'color', 'stop-color',
+    'stop-opacity', 'clip-path', 'mask', 'marker-start', 'marker-mid', 'marker-end', 'paint-order', 'vector-effect',
+    'shape-rendering', 'visibility', 'font-family', 'font-size', 'font-weight', 'font-style', 'font-variant-numeric',
+    'letter-spacing', 'text-anchor', 'dominant-baseline', 'text-decoration'];
+  const clear = color => !color || color === 'transparent' || /^rgba\(.*,\s*0\)$/.test(color);
+  function draw(svg) {
+    if (drawn.has(svg)) return;
+    drawn.set(svg, undefined);
+    try {
+      const box = svg.getBoundingClientRect();
+      const copy = svg.cloneNode(true);
+      const parts = [svg, ...svg.querySelectorAll('*')], copies = [copy, ...copy.querySelectorAll('*')];
+      const unseen = [];
+      parts.forEach((part, i) => {
+        const style = getComputedStyle(part), out = copies[i];
+        if (style.display === 'none') { unseen.push(out); return; }
+        [...out.attributes].forEach(a => { if (/^on/i.test(a.name)) out.removeAttribute(a.name); });
+        // A reference such as fill: url("#fade") computes to the page's address, which the copy can't reach.
+        drawStyles.forEach(name => out.style.setProperty(name, style.getPropertyValue(name).replace(/url\("[^"#]*#/g, 'url("#')));
+      });
+      unseen.forEach(out => out.remove());
+      copy.querySelectorAll('script, style, foreignObject').forEach(out => out.remove());
+      copy.setAttribute('width', box.width);
+      copy.setAttribute('height', box.height);
+      // The page's background shows through a chart's gaps, and the saved image keeps it.
+      let paper = '#fff';
+      for (let el = svg; el; el = el.parentElement) { const color = getComputedStyle(el).backgroundColor; if (!clear(color)) { paper = color; break; } }
+      const picture = new Image();
+      picture.onload = () => {
+        try {
+          // As sharp as the screen shows it, and at least twice its size, within a size a save can carry.
+          const scale = Math.min(Math.max(2, window.devicePixelRatio || 1), 2400 / box.width, Math.sqrt(4e6 / (box.width * box.height)));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.round(box.width * scale);
+          canvas.height = Math.round(box.height * scale);
+          const context = canvas.getContext('2d');
+          context.fillStyle = paper;
+          context.fillRect(0, 0, canvas.width, canvas.height);
+          context.drawImage(picture, 0, 0, canvas.width, canvas.height);
+          drawn.set(svg, {url: canvas.toDataURL('image/png'), width: canvas.width, height: canvas.height});
+        } catch (_) { drawn.set(svg, null); }
+      };
+      picture.onerror = () => drawn.set(svg, null);
+      picture.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(copy));
+    } catch (_) { drawn.set(svg, null); }
+  }
+  // A chart hidden from screen readers is described by the labelled wrapper that speaks for it.
+  const describe = svg => clean(svg.getAttribute('aria-label') || svg.querySelector(':scope > title')?.textContent
+    || svg.parentElement?.closest('[role="img"]')?.getAttribute('aria-label')) || 'Image';
   const emoji = el => (el.currentSrc || el.src || '').includes('/emoji/') && !!el.alt;
   // Only web links without credentials stay links; javascript: and user:pass@ links fall back to plain text.
   const safeLink = (href, from = source) => {
@@ -460,7 +516,7 @@
   }
 
   // A part, such as a comment, is read as it is: no title, no X post rules, and nothing cut after a body.
-  function article(given = null, {part = false} = {}) {
+  function article(given = null, {part = false, figures = null} = {}) {
     const xArticle = isX && !part ? document.querySelector('[data-testid="twitterArticleReadView"]') : null;
     // Anonymous status pages render the Article inline, marked by data-article-part instead of test IDs.
     const xBody = isX && !part ? document.querySelector('[data-testid="twitterArticleRichTextView"], [data-article-part="body"]') : null;
@@ -560,6 +616,18 @@
         append(marks.code ? node.textContent : node.textContent.replace(/\s+/g, ' '), marks, context);
         return;
       }
+      // A drawing's labels aren't prose, so an SVG is a figure or nothing. Only a capture keeps figures: it collects in
+      // figures those still to draw. A chart can hide from screen readers behind a wrapper that speaks for it.
+      if (node.namespaceURI === svgSpace && node.localName === 'svg') {
+        if (figures && visible(node) && node.getBoundingClientRect().width >= 120
+            && (!node.matches(excluded) || node.parentElement?.closest('[role="img"], figure'))) {
+          flush();
+          const done = drawn.get(node);
+          if (done) blocks.push({kind: 'image', url: done.url, text: describe(node), width: done.width, height: done.height});
+          else if (done === undefined) figures.push(node);
+        }
+        return;
+      }
       if (node.nodeType !== Node.ELEMENT_NODE || node.matches(excluded) || !visible(node)) return;
       if (xArticle && (node.matches('[data-testid="twitter-article-title"]')
           || node.getAttribute('role') === 'group' && !xBody?.contains(node))) return;
@@ -654,6 +722,8 @@
       paywall: !!post && !waiting && response < 400 && paid(post), httpStatus: response, below};
   }
 
+  // Figures still drawing hold a capture this long at most, then it saves without them.
+  let drawUntil = 0;
   function capture() {
     if (pageKey(location.href) !== key) return JSON.stringify({error:'The page changed. Reload it, then tap Capture.'});
     if (httpStatus() >= 400) return JSON.stringify({error: 'This page returned error ' + httpStatus() + ' and has nothing to save.'});
@@ -674,11 +744,18 @@
         source, blocks: ordered.flatMap((p,i) => i ? [{kind:'divider'}, ...p.blocks] : p.blocks)}));
     }
     if (isX && !document.querySelector(articleView)) return JSON.stringify({error:'Open a post or an X Article, then try again.'});
-    const result = article(post || null);
+    const figures = [];
+    const result = article(post || null, {figures});
     if (readable(result) < 100 && !isX && paid(post))
       return JSON.stringify({error:'Subscribers only. Sign in on the page, then tap Capture.'});
     if (readable(result) < 100)
       return JSON.stringify({error:'Not enough text to save. Wait for the page to load, then try again.'});
+    if (figures.length) {
+      drawUntil ||= Date.now() + 4000;
+      if (Date.now() < drawUntil) { figures.forEach(draw); return JSON.stringify({pending: true}); }
+    }
+    drawUntil = 0;
+    drawn = new WeakMap();
     // A blog keeps no state between polls, so its source is the page as it is now, including a route in its fragment.
     return JSON.stringify(withQuotes({...result, source: isX ? source : location.href, ...(isX ? {} : {...feedOf(), ...readTime()})}));
   }
