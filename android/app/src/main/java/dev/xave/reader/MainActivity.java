@@ -174,10 +174,14 @@ public class MainActivity extends Activity {
     private final Runnable keepSelections = () -> unselect = false;
     private LinearLayout highlightBar;
     private final Runnable hideHighlighted = this::hideHighlighted;
-    // A highlight opened from Notes, which the reader goes to instead of where you left off, and Back returns to Notes.
+    // A highlight opened from Notes, which the reader goes to instead of where you left off.
     private JSONObject pendingHighlight;
     private boolean fromNotes;
     private NoteRows noteRows;
+    // The highlights file of the article page open in Notes, kept while reading from it so Back can return there.
+    private String noteGroup;
+    // The article whose reader opened the page in Notes, which Back from the page returns to.
+    private File notesReturn;
     // Matches to step past after a search lands, so a highlight opens at its own copy of words the text repeats.
     private int findSteps;
     // The open article's highlights as [start, end) in its text, and its highlighted figures' images, shown marked.
@@ -247,6 +251,9 @@ public class MainActivity extends Activity {
     private boolean checkShared;
     // Where the reader was scrolled when its images arrived, for the reload to return to, or -1.
     private int readerRestoreY = -1;
+    // How far down the page the last touch on the reader came down, from 0 to 1, or -1 before one. A selection arrives
+    // as text alone, so this tells which copy of a repeated phrase you pressed on.
+    private float touchedAt = -1;
     private int returnY = -1;
 
     // Activity.getPreferences uses the local class name, which includes the package on suffixed builds.
@@ -310,7 +317,8 @@ public class MainActivity extends Activity {
                     && new File(library(), savedItem).isFile()) {
                 restoreTrail(state);
                 openPaper = state.getBoolean("paper");
-                fromNotes = state.getBoolean("fromNotes");
+                noteGroup = state.getString("noteGroup");
+                fromNotes = state.getBoolean("fromNotes") && noteGroup != null;
                 openSaved(new File(library(), savedItem));
                 restoreAnchor(state);
             }
@@ -319,7 +327,11 @@ public class MainActivity extends Activity {
                 openOnline(state.getString("onlineUrl"), true);
                 if ("online".equals(mode)) tip.setText("Xave restarted. Scroll to load posts again, then tap Capture.");
             }
-            else if (state.getBoolean("notes")) showNotes();
+            else if (state.getBoolean("notes")) {
+                String back = state.getString("notesReturn"), group = state.getString("noteGroup");
+                if (back != null && back.equals(new File(back).getName()) && new File(library(), back).isFile()) notesReturn = new File(library(), back);
+                if (group == null) showNotes(); else showNoteGroup(group);
+            }
         }
     }
 
@@ -351,6 +363,8 @@ public class MainActivity extends Activity {
         }
         if ("online".equals(mode) && browser != null) state.putString("onlineUrl", browser.getUrl());
         state.putBoolean("notes", "notes".equals(mode));
+        state.putString("noteGroup", noteGroup);
+        if ("notes".equals(mode) && notesReturn != null) state.putString("notesReturn", notesReturn.getName());
         state.putString("pendingExportFile", pendingExportFile);
         state.putStringArrayList("pendingEpub", pendingEpub);
         state.putString("libraryFilter", filter);
@@ -2563,7 +2577,7 @@ public class MainActivity extends Activity {
         boolean nested = !trail.isEmpty();
         boolean notes = fromNotes;
         top.addView(icon("‹", nested ? "Back to article" : notes ? "Back to notes" : "Back to library", v -> {
-            if (nested) returnToArticle(); else if (notes) showNotes(); else showLibrary();
+            if (nested) returnToArticle(); else if (notes) showNoteGroup(noteGroup); else showLibrary();
         }));
         // Back returns to the loaded page, which a single post saved on load may need for the rest of its thread.
         readerHint = sourceBrowser == null ? "" : ReaderDocument.postCount(doc) == 1
@@ -2648,6 +2662,8 @@ public class MainActivity extends Activity {
         });
         browser.setOnTouchListener((view, event) -> {
             if (foundOpen && foundFrom < 0 && event.getActionMasked() == MotionEvent.ACTION_DOWN) foundFrom = view.getScrollY();
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN && browser.getContentHeight() > 0)
+                touchedAt = (view.getScrollY() + event.getY()) / (browser.getContentHeight() * browser.getScale());
             return false;
         });
         // A page turn key or a mouse wheel scrolls the reader without touching it.
@@ -2727,6 +2743,7 @@ public class MainActivity extends Activity {
         // onPageFinished. A new save has no position to go back to, so where you scroll counts from the start.
         positioned = sourceBrowser != null && readerRestoreY < 0 && !getPreferences(0).contains("position:" + currentFile.getName());
         documentLoads++;
+        touchedAt = -1;
         browser.loadDataWithBaseURL("https://offline.xave.invalid/", ReaderDocument.html(document, dark, documentSaving, documentPictures::get, documentMarks, documentFigures), "text/html", "UTF-8", null);
     }
 
@@ -2862,11 +2879,13 @@ public class MainActivity extends Activity {
         if (ReaderDocument.capturable(source) && !LocalImport.isPdf(source))
             items.add(1, UpdateJob.urls(this, "pages").contains(source) ? "Stop updates" : "Follow updates");
         if (ReaderDocument.capturable(feed)) items.add(1, UpdateJob.urls(this, "feeds").contains(feed) ? "Unfollow feed" : "Follow feed");
+        if (!documentMarks.isEmpty() || !documentFigures.isEmpty()) items.add(1, "Highlights");
         if (document.has("change")) items.add(0, "What changed");
         if (!documentSaving && ImageDownloads.retryable(document, documentPictures::containsKey) > 0) items.add(items.size() - 1, "Retry missing images");
         popup(anchor, items.toArray(new String[0]), which -> {
             String item = items.get(which);
             if ("Find".equals(item)) find();
+            else if ("Highlights".equals(item)) articleNotes();
             else if ("Settings".equals(item)) settings();
             else if ("Follow updates".equals(item) || "Stop updates".equals(item)) UpdateJob.follow(this, "pages", source);
             else if ("Follow feed".equals(item) || "Unfollow feed".equals(item))
@@ -3150,7 +3169,7 @@ public class MainActivity extends Activity {
         rememberPosition();
         JSONObject doc = document;
         File file = currentFile, dir = notes();
-        float near = getPreferences(0).getFloat("position:" + file.getName(), 0);
+        float near = touchedAt >= 0 ? touchedAt : getPreferences(0).getFloat("position:" + file.getName(), 0);
         io.execute(() -> {
             try {
                 JSONObject found = Highlights.anchor(Passages.text(doc), selected, near);
@@ -3276,14 +3295,24 @@ public class MainActivity extends Activity {
         startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Share highlights"));
     }
 
-    /** Your highlights, one heading per article, newest first, each article's highlights in the order they appear in it. */
-    private void showNotes() {
+    /** Your highlighted articles, most recently highlighted first. Each opens a page of its own highlights. */
+    private void showNotes() { noteGroup = null; notesReturn = null; notesScreen(null); }
+
+    /** The highlights of the article whose highlights file is name, in the order they appear in it. */
+    private void showNoteGroup(String name) { noteGroup = name; notesScreen(name); }
+
+    /** The list of highlighted articles when name is null, else one article's page. */
+    private void notesScreen(String name) {
         destroySource();
         layout("notes"); document = null; currentFile = null;
         LinearLayout top = bar();
-        top.addView(icon("‹", "Back to library", v -> showLibrary()));
-        TextView name = label("Notes", 22); name.setTypeface(Typeface.DEFAULT_BOLD);
-        top.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+        top.addView(icon("‹", name == null ? "Back to library" : notesReturn != null ? "Back to article" : "Back to notes", v -> notesBack()));
+        TextView title = label(name == null ? "Notes" : "", name == null ? 22 : 19);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setSingleLine(true); title.setEllipsize(TextUtils.TruncateAt.END);
+        top.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        JSONObject[] shown = new JSONObject[1];
+        if (name != null) top.addView(pill("Share", false, () -> { if (shown[0] != null) share(Highlights.shareText(shown[0], marks(shown[0]))); }));
         LinearLayout choose = bar();
         choose.setVisibility(View.GONE);
         choose.addView(icon("‹", "Stop selecting", v -> endNoteChoice()));
@@ -3302,27 +3331,89 @@ public class MainActivity extends Activity {
         io.execute(() -> {
             List<Object[]> rows = new ArrayList<>();
             for (JSONObject group : Highlights.groups(dir)) {
+                if (name != null && !name.equals(group.optString("name"))) continue;
                 File article = new File(library(), group.optString("article"));
                 if (!article.exists()) {
                     String source = group.optString("source");
                     article = ReaderDocument.capturable(source) ? findSaved(ReaderDocument.postKey(source)) : null;
                 }
-                rows.add(new Object[]{group, null, article});
+                if (name == null) { rows.add(new Object[]{group, null, article}); continue; }
                 JSONArray marks = group.optJSONArray("highlights");
                 for (int i = 0; marks != null && i < marks.length(); i++) {
-                    File image = Highlights.image(dir, group.optString("name"), marks.optJSONObject(i));
+                    File image = Highlights.image(dir, name, marks.optJSONObject(i));
                     rows.add(new Object[]{group, marks.optJSONObject(i), article, image == null ? null : thumbnail(image)});
                 }
             }
             runOnUiThread(() -> {
                 if (token != generation) return;
+                if (name != null && rows.isEmpty()) { notesBack(); return; }
                 if (rows.isEmpty()) {
                     TextView empty = label("Select text while reading and tap Highlight. Your highlights collect here, by article.", 17);
                     empty.setTextColor(muted()); empty.setPadding(0, dp(12), 0, dp(8));
                     entries.addView(empty);
                 }
+                if (name != null) {
+                    shown[0] = (JSONObject)rows.get(0)[0];
+                    title.setText(shown[0].optString("title", "Untitled"));
+                    entries.addView(pageAbout(shown[0], (File)rows.get(0)[2], rows.size()));
+                    divider(entries);
+                }
                 noteRows = new NoteRows(rows, top, choose, count);
                 list.setAdapter(noteRows);
+            });
+        });
+    }
+
+    /** The line under an article page's title: where it's from, how many highlights, and a way into the article. */
+    private View pageAbout(JSONObject group, File article, int highlights) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        String detail = group.optString("detail");
+        TextView about = label((detail.isEmpty() ? "" : detail + " · ") + (article == null ? "Removed from library"
+            : highlights == 1 ? "1 highlight" : highlights + " highlights"), 14);
+        about.setTextColor(muted()); about.setSingleLine(true); about.setEllipsize(TextUtils.TruncateAt.END);
+        row.addView(about, new LinearLayout.LayoutParams(0, -2, 1));
+        if (article != null) {
+            TextView open = label("Open article", 14);
+            open.setTypeface(Typeface.DEFAULT_BOLD); open.setMinHeight(dp(48)); open.setGravity(Gravity.CENTER);
+            open.setPadding(dp(16), 0, dp(4), 0);
+            open.setOnClickListener(v -> openFromNotes(article, null));
+            announceAsButton(open);
+            row.addView(open);
+        }
+        return row;
+    }
+
+    /** Back from Notes: an article's page returns to the reader it was opened from, else to the list, and the list to the library. */
+    private void notesBack() {
+        if (noteGroup == null) showLibrary();
+        else if (notesReturn != null && notesReturn.isFile()) { File article = notesReturn; notesReturn = null; openSaved(article); }
+        else showNotes();
+    }
+
+    /**
+     * Opens article from its Notes page, at mark when there is one. Back comes to the page again, unless the page was
+     * opened from this article's reader, so Back doesn't go round between the two.
+     */
+    private void openFromNotes(File article, JSONObject mark) {
+        if (busy) return;
+        fromNotes = notesReturn == null; notesReturn = null;
+        pendingHighlight = mark;
+        openSaved(article);
+    }
+
+    /** The open article's page in Notes, from the reader's menu. Back returns to the reader. */
+    private void articleNotes() {
+        JSONObject doc = document;
+        File file = currentFile, dir = notes();
+        if (doc == null || file == null) return;
+        int token = generation;
+        io.execute(() -> {
+            JSONObject group = Highlights.group(dir, doc, file.getName());
+            runOnUiThread(() -> {
+                if (token != generation || group == null) return;
+                notesReturn = file;
+                showNoteGroup(group.optString("name"));
             });
         });
     }
@@ -3344,7 +3435,7 @@ public class MainActivity extends Activity {
         return small;
     }
 
-    /** Long-press a highlight to pick several, from one article or more, to share or delete together. */
+    /** Long-press an article in the list, or a highlight on its page, to pick several to share or delete together. */
     private final class NoteRows extends BaseAdapter {
         final List<Object[]> rows;
         final View bar, choose;
@@ -3362,7 +3453,9 @@ public class MainActivity extends Activity {
                 bar.setVisibility(View.GONE); choose.setVisibility(View.VISIBLE);
             }
             if (on) chosen.addAll(marks); else chosen.removeAll(marks);
-            count.setText(chosen.size() == 1 ? "1 selected" : chosen.size() + " selected");
+            int picked = 0;
+            for (Object[] row : rows) if (row[1] == null ? chosen.containsAll(marks((JSONObject)row[0])) : chosen.contains(row[1])) picked++;
+            count.setText(picked == 1 ? "1 selected" : picked + " selected");
             notifyDataSetChanged();
         }
 
@@ -3372,15 +3465,14 @@ public class MainActivity extends Activity {
             notifyDataSetChanged();
         }
 
-        /** Drops a deleted highlight, and its article's heading once it has none left. */
+        /** Drops a deleted highlight from its article's page, and leaves the page once it has none left. */
         void remove(Object[] entry) {
             if (noteRows != this) return;
             JSONObject group = (JSONObject)entry[0];
             JSONArray marks = group.optJSONArray("highlights");
             for (int i = 0; marks != null && i < marks.length(); i++) if (marks.opt(i) == entry[1]) { marks.remove(i); break; }
             rows.remove(entry);
-            if (marks == null || marks.length() == 0) rows.removeIf(row -> row[0] == group);
-            if (rows.isEmpty()) showNotes(); else notifyDataSetChanged();
+            if (rows.isEmpty()) notesBack(); else notifyDataSetChanged();
         }
 
         @Override public int getCount() { return rows.size(); }
@@ -3404,37 +3496,44 @@ public class MainActivity extends Activity {
         return marks;
     }
 
+    /** The articles a Notes screen shows, in its order. */
+    private static Set<JSONObject> shownGroups(NoteRows rows) {
+        Set<JSONObject> groups = new LinkedHashSet<>();
+        for (Object[] row : rows.rows) groups.add((JSONObject)row[0]);
+        return groups;
+    }
+
     /** Each article's picked highlights in reading order, one block per article. */
     private void shareChosen() {
         NoteRows rows = noteRows;
         if (rows == null || rows.chosen == null || rows.chosen.isEmpty()) return;
-        Map<JSONObject, List<JSONObject>> picked = new LinkedHashMap<>();
-        for (Object[] row : rows.rows) {
-            if (row[1] == null || !rows.chosen.contains(row[1])) continue;
-            JSONObject group = (JSONObject)row[0];
-            if (!picked.containsKey(group)) picked.put(group, new ArrayList<>());
-            picked.get(group).add((JSONObject)row[1]);
-        }
         StringBuilder text = new StringBuilder();
-        for (Map.Entry<JSONObject, List<JSONObject>> article : picked.entrySet())
-            text.append(text.length() == 0 ? "" : "\n\n").append(Highlights.shareText(article.getKey(), article.getValue()));
+        for (JSONObject group : shownGroups(rows)) {
+            List<JSONObject> picked = new ArrayList<>();
+            for (JSONObject mark : marks(group)) if (rows.chosen.contains(mark)) picked.add(mark);
+            if (!picked.isEmpty()) text.append(text.length() == 0 ? "" : "\n\n").append(Highlights.shareText(group, picked));
+        }
         share(text.toString());
     }
 
     private void deleteChosen() {
         NoteRows rows = noteRows;
         if (rows == null || rows.chosen == null || rows.chosen.isEmpty()) return;
-        List<Object[]> gone = new ArrayList<>();
-        for (Object[] row : rows.rows) if (row[1] != null && rows.chosen.contains(row[1])) gone.add(row);
+        List<String[]> gone = new ArrayList<>();
+        for (JSONObject group : shownGroups(rows))
+            for (JSONObject mark : marks(group)) if (rows.chosen.contains(mark)) gone.add(new String[]{group.optString("name"), mark.optString("id")});
         File dir = notes();
         new AlertDialog.Builder(this).setMessage(gone.size() == 1 ? "Delete this highlight?" : "Delete " + gone.size() + " highlights?")
             .setNegativeButton("Cancel", null).setPositiveButton("Delete", (d,w) -> io.execute(() -> {
                 try {
-                    for (Object[] row : gone) Highlights.remove(dir, ((JSONObject)row[0]).optString("name"), ((JSONObject)row[1]).optString("id"));
+                    for (String[] mark : gone) Highlights.remove(dir, mark[0], mark[1]);
                 } catch (Exception e) {
                     runOnUiThread(() -> error("Couldn't remove the highlights."));
                 }
-                runOnUiThread(() -> { if ("notes".equals(mode)) showNotes(); });
+                runOnUiThread(() -> {
+                    if (!"notes".equals(mode)) return;
+                    if (noteGroup == null) showNotes(); else showNoteGroup(noteGroup);
+                });
             })).show();
     }
 
@@ -3442,49 +3541,51 @@ public class MainActivity extends Activity {
         JSONObject group = (JSONObject)entry[0];
         File article = (File)entry[2];
         LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.BOTTOM);
-        row.setPadding(0, dp(18), 0, dp(6));
+        row.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout line = new LinearLayout(this);
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        line.setPadding(0, dp(10), 0, dp(10));
+        row.addView(line);
+        divider(row);
         LinearLayout text = new LinearLayout(this);
         text.setOrientation(LinearLayout.VERTICAL);
-        row.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
+        line.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
         TextView title = label(group.optString("title", "Untitled"), 18);
-        title.setTypeface(Typeface.DEFAULT_BOLD); title.setPadding(0, 0, 0, 0);
+        title.setTypeface(Typeface.DEFAULT_BOLD); title.setPadding(dp(4), 0, dp(4), 0);
         clamp(title);
         List<JSONObject> marks = marks(group);
         String detail = group.optString("detail");
         TextView about = label((detail.isEmpty() ? "" : detail + " · ") + (article == null ? "Removed from library"
             : marks.size() == 1 ? "1 highlight" : marks.size() + " highlights"), 14);
-        about.setTextColor(muted()); about.setPadding(0, dp(3), 0, 0);
+        about.setTextColor(muted()); about.setPadding(dp(4), dp(3), dp(4), 0);
         text.addView(title);
         text.addView(about);
-        if (rows.chosen == null) {
-            TextView share = label("Share", 14);
-            share.setTextColor(muted()); share.setTypeface(Typeface.DEFAULT_BOLD);
-            share.setMinHeight(dp(48)); share.setGravity(Gravity.CENTER); share.setPadding(dp(16), 0, dp(4), 0);
-            share.setContentDescription("Share all highlights from this article");
-            share.setOnClickListener(v -> share(Highlights.shareText(group, marks)));
-            announceAsButton(share);
-            row.addView(share);
+        if (rows.chosen != null) {
+            CheckBox box = new CheckBox(this);
+            box.setClickable(false); box.setFocusable(false);
+            box.setButtonTintList(ColorStateList.valueOf(fg()));
+            box.setChecked(rows.chosen.containsAll(marks));
+            line.addView(box);
+            line.setOnClickListener(v -> rows.choose(marks, !rows.chosen.containsAll(marks)));
+            return row;
         }
-        row.setOnClickListener(v -> {
-            // While selecting, a heading picks or drops all of its article's highlights.
-            if (rows.chosen != null) rows.choose(marks, !rows.chosen.containsAll(marks));
-            else if (article == null) Toast.makeText(this, "Removed from library. Save its link again to read it here.", Toast.LENGTH_LONG).show();
-            else { fromNotes = true; openSaved(article); }
-        });
+        TextView more = label("›", 26);
+        more.setTextColor(muted()); more.setPadding(dp(12), 0, dp(4), 0);
+        line.addView(more);
+        line.setOnClickListener(v -> showNoteGroup(group.optString("name")));
+        line.setOnLongClickListener(v -> { rows.choose(marks, true); return true; });
         return row;
     }
 
     private View noteRow(NoteRows rows, Object[] entry) {
-        JSONObject group = (JSONObject)entry[0], mark = (JSONObject)entry[1];
-        File article = (File)entry[2];
+        JSONObject mark = (JSONObject)entry[1];
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.VERTICAL);
         LinearLayout line = new LinearLayout(this);
         line.setGravity(Gravity.TOP);
         row.addView(line);
         divider(row);
-        // A rule, not a grey fill, which dithers on e-ink, sets a highlight apart from its article's heading.
+        // A rule, not a grey fill, which dithers on e-ink, marks a highlight as a quote.
         View rule = new View(this);
         rule.setBackgroundColor(fg());
         LinearLayout.LayoutParams ruled = new LinearLayout.LayoutParams(dp(3), -1);
@@ -3527,18 +3628,64 @@ public class MainActivity extends Activity {
             line.setOnClickListener(v -> rows.choose(Collections.singletonList(mark), !rows.chosen.contains(mark)));
             return row;
         }
-        line.addView(icon("⋮", "Highlight options", v -> popup(v, new String[]{"Share", "Edit note", "Delete"}, which -> {
-            if (which == 0) shareHighlight(group, group.optString("name"), mark);
-            else if (which == 1) editNote(group, group.optString("name"), mark, rows::notifyDataSetChanged);
-            else new AlertDialog.Builder(this).setMessage("Delete this highlight?").setNegativeButton("Cancel", null)
-                .setPositiveButton("Delete", (d,w) -> removeHighlight(group.optString("name"), mark, () -> rows.remove(entry))).show();
-        })));
-        line.setOnClickListener(v -> {
-            if (article == null) Toast.makeText(this, "Removed from library. Save its link again to read it here.", Toast.LENGTH_LONG).show();
-            else if (!busy) { fromNotes = true; pendingHighlight = mark; openSaved(article); }
-        });
+        line.setOnClickListener(v -> highlightSheet(rows, entry));
         line.setOnLongClickListener(v -> { rows.choose(Collections.singletonList(mark), true); return true; });
         return row;
+    }
+
+    /** What you can do with one highlight, in a sheet at the bottom of its article's page. */
+    private void highlightSheet(NoteRows rows, Object[] entry) {
+        JSONObject group = (JSONObject)entry[0], mark = (JSONObject)entry[1];
+        File article = (File)entry[2];
+        String name = group.optString("name");
+        Dialog sheet = new Dialog(this);
+        sheet.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(16), dp(12), dp(16), dp(20));
+        GradientDrawable edge = new GradientDrawable();
+        edge.setColor(bg()); edge.setStroke(dp(2), fg());
+        edge.setCornerRadii(new float[]{dp(16), dp(16), dp(16), dp(16), 0, 0, 0, 0});
+        body.setBackground(edge);
+        TextView quote = label(mark.optString("quote").isEmpty() ? "Figure" : mark.optString("quote"), 17);
+        quote.setMaxLines(6); quote.setEllipsize(TextUtils.TruncateAt.END);
+        body.addView(quote);
+        String note = mark.optString("note");
+        if (!note.isEmpty()) {
+            TextView said = label(note, 15);
+            said.setTypeface(Typeface.defaultFromStyle(Typeface.ITALIC)); said.setMaxLines(4); said.setEllipsize(TextUtils.TruncateAt.END);
+            body.addView(said);
+        }
+        LinearLayout.LayoutParams wide = new LinearLayout.LayoutParams(-1, -2);
+        wide.topMargin = dp(12);
+        if (article != null) body.addView(pill("Open in article", true, () -> { sheet.dismiss(); openFromNotes(article, mark); }), wide);
+        else {
+            TextView gone = label("Removed from library. Save its link again to read it here.", 14);
+            gone.setTextColor(muted());
+            body.addView(gone, wide);
+        }
+        LinearLayout actions = new LinearLayout(this);
+        LinearLayout.LayoutParams under = new LinearLayout.LayoutParams(-1, -2);
+        under.topMargin = dp(8);
+        body.addView(actions, under);
+        actions.addView(pill("Share", false, () -> { sheet.dismiss(); shareHighlight(group, name, mark); }), new LinearLayout.LayoutParams(0, -2, 1));
+        actions.addView(gap());
+        actions.addView(pill("Note", false, () -> { sheet.dismiss(); editNote(group, name, mark, rows::notifyDataSetChanged); }), new LinearLayout.LayoutParams(0, -2, 1));
+        actions.addView(gap());
+        actions.addView(pill("Delete", false, () -> {
+            sheet.dismiss();
+            new AlertDialog.Builder(this).setMessage("Delete this highlight?").setNegativeButton("Cancel", null)
+                .setPositiveButton("Delete", (d,w) -> removeHighlight(name, mark, () -> rows.remove(entry))).show();
+        }), new LinearLayout.LayoutParams(0, -2, 1));
+        sheet.setContentView(body);
+        sheet.show();
+        android.view.Window window = sheet.getWindow();
+        if (window == null) return;
+        window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        window.setGravity(Gravity.BOTTOM);
+        window.setLayout(-1, -2);
+        // No dimming, since a grey veil dithers on e-ink; the sheet's outline sets it apart.
+        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
     }
 
     private void chooseTheme() {
@@ -3995,13 +4142,14 @@ public class MainActivity extends Activity {
         // Only the capture just made keeps its loaded page, so Back from it returns there.
         if ("reader".equals(mode) && !trail.isEmpty()) returnToArticle();
         else if ("reader".equals(mode) && sourceBrowser != null) openOnline(document.optString("source"));
-        else if ("reader".equals(mode) && fromNotes) showNotes();
+        else if ("reader".equals(mode) && fromNotes) showNoteGroup(noteGroup);
         else if ("online".equals(mode) && browser != null && browser.canGoBack()) browser.goBack();
         else if ("import".equals(mode)) stopImport();
         else if ("bookmarks".equals(mode) && choices.getVisibility() == View.VISIBLE) showBookmarkPage();
         else if ("bookmarks".equals(mode) && browser != null && browser.canGoBack() && !bookmarksPage(browser.getUrl())) browser.goBack();
         else if ("library".equals(mode) && selecting) endSelection();
         else if ("notes".equals(mode) && noteRows != null && noteRows.chosen != null) endNoteChoice();
+        else if ("notes".equals(mode)) notesBack();
         else if ("library".equals(mode) && search.getVisibility() == View.VISIBLE) { search.setText(""); search.setVisibility(View.GONE); }
         else if (!"library".equals(mode)) showLibrary();
         else super.onBackPressed();

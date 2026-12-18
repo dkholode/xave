@@ -99,10 +99,11 @@ Open **⋮ > Settings** from the library or reader to change text size, theme, p
 - Select text and tap **Highlight** in the text menu. **Note**, **Share** and **Undo** show for a few seconds where the page controls were. In **Scroll**, a selection longer than 1,000 characters is cut off at that length.
 - In **Scroll**, tap a figure and tap **Highlight** at the top to keep it. Sharing a figure sends its image with its caption, title and link.
 - Highlighted text is underlined in both reading modes. A highlighted figure has a rule beside it.
-- **⋮ > Notes** in the library lists your highlights under each article's title, newest article first, in the order they appear in it. Tap a highlight to open the article there, or its title to open the article where you left off. Back returns to Notes.
-- **⋮** on a highlight shares it, edits its note, or deletes it. Sharing sends the passage, your note, and the article's title and link.
-- **Share** beside an article's title sends all of its highlights at once as text, with any notes, under the title and above the link. Figures appear as their captions.
-- To share or delete some highlights, long-press one, tap others or an article's title to pick all of its highlights, then tap **Share** or **Delete**. Back stops selecting.
+- **⋮ > Notes** in the library lists the articles you've highlighted, most recent first. Tap one to see its highlights in the order they appear in it. In an article, **⋮ > Highlights** opens the same page, and Back returns to where you were reading.
+- Tap a highlight for **Open in article**, **Share**, **Note** and **Delete**. Sharing sends the passage, your note, and the article's title and link. **Open article** under the title opens it where you left off.
+- **Share** at the top of an article's page sends all of its highlights at once as text, with any notes, under the title and above the link. Figures appear as their captions.
+- To share or delete several, long-press a highlight, or an article in the list to pick all of its highlights, tap others, then tap **Share** or **Delete**. Back stops selecting.
+- In **Scroll**, a word or short phrase that repeats a line or two away can be marked on the copy next to the one you pressed. Select a few more words to mark the exact place.
 - Highlights stay when you delete an article. Save its link again to read it from Notes.
 
 ## Follow new posts and changes
