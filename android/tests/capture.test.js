@@ -20,6 +20,11 @@ function test(name, fn) {
   try { fn(); results.push('PASS · ' + name); }
   catch (e) { results.push('FAIL · ' + name + ': ' + e.message); }
 }
+// A test that waits, such as for a figure to draw; the results show once every one of them finishes.
+const running = [];
+function testAsync(name, fn) {
+  running.push(fn().then(() => results.push('PASS · ' + name), e => results.push('FAIL · ' + name + ': ' + e.message)));
+}
 const paragraph = 'An article should remain readable without its navigation, ads, or scripts. '.repeat(5);
 const post = (who, id, text) => `<article data-testid="tweet"><div data-testid="User-Name">${who}</div><a href="https://x.com/${who}/status/${id}"><time datetime="2026-10-20">Today</time></a><div data-testid="tweetText">${text}</div></article>`;
 const root = '20000000000000000001';
@@ -1243,6 +1248,161 @@ test('A YouTube video whose transcript is closed asks for it and keeps waiting',
   assert(/transcript/.test(f.capture().error || ''), 'Did not ask for the transcript: ' + JSON.stringify(f.capture()).slice(0, 120));
   f.close();
 });
-document.getElementById('results').textContent = results.join('\n');
-document.title = 'Xave capture: ' + results.filter(x => x.startsWith('PASS')).length + '/' + results.length + ' passed' + (results.some(x => x.startsWith('FAIL')) ? ' FAILED' : '');
-document.getElementById('summary').textContent = results.filter(x => x.startsWith('PASS')).length + '/' + results.length + ' passed';
+// A responsive chart as claude.dev draws one: a wide and a narrow copy, both hidden from screen readers behind a labelled
+// wrapper, colored by the page's CSS variables. One bar moves into place by its own style, the next by the stylesheet. An
+// icon and a decorative band sit after it.
+const chart = (name, width) => `<svg class="${name}" aria-hidden="true" width="${width}" height="100" viewBox="0 0 ${width} 100" xmlns="http://www.w3.org/2000/svg">`
+  + `<rect x="0" y="0" width="${width / 4}" height="50" style="fill:var(--bar);transform:translateX(${width / 4}px)"/>`
+  + `<rect class="moved" x="0" y="50" width="${width / 4}" height="50" style="fill:var(--bar)"/><text x="${width - 60}" y="50">Week 1</text></svg>`;
+const charted = () => fixture(`${feed}<style>:root{--bar:rgb(200,0,0)} body{background:#fff} .narrow{display:none} .wide .moved{transform:translateX(75px)}</style><article><h1>Charts</h1><p>${paragraph}</p>`
+  + `<figure><div role="img" aria-label="Bar chart of weekly merges">${chart('wide', 300)}${chart('narrow', 150)}</div><figcaption>FIG A Merges per week</figcaption></figure>`
+  + `<p>After the chart.</p><svg width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="8"/></svg><svg aria-hidden="true" width="280" height="40"><rect width="280" height="40"/></svg></article>`);
+test('A post with an SVG chart waits for it to draw before saving', () => {
+  const f = charted();
+  assert(f.summary().article === true, 'Did not report the post as loaded');
+  assert(f.capture().pending === true, 'Saved before the chart was drawn');
+  f.close();
+});
+testAsync('An SVG chart saves once, in place, as a PNG in the colors the page shows, described by its wrapper', async () => {
+  const f = charted();
+  const doc = await drawnCapture(f);
+  const images = doc.blocks.filter(b => b.kind === 'image');
+  assert(images.length === 1, 'Wrong images: ' + JSON.stringify(images).slice(0, 200));
+  const [figure] = images, at = doc.blocks.indexOf(figure);
+  assert(doc.blocks[at - 1].text.startsWith('An article') && doc.blocks[at + 1].text === 'FIG A Merges per week', 'Chart out of place');
+  assert(figure.text === 'Bar chart of weekly merges', 'Wrong description: ' + figure.text);
+  const {width, height} = figure;
+  // Each side rounds on its own at a fractional pixel ratio.
+  assert(/^data:image\/png;base64,/.test(figure.url) && width >= 600 && Math.abs(width - height * 3) <= 2, 'Wrong picture: ' + figure.url.slice(0, 40) + ' ' + width + 'x' + height);
+  assert(!JSON.stringify(doc.blocks).includes('Week 1'), 'Chart labels leaked into the text');
+  const png = new Image();
+  png.src = figure.url;
+  await png.decode();
+  const canvas = document.createElement('canvas');
+  canvas.width = width; canvas.height = height;
+  const pixels = canvas.getContext('2d');
+  pixels.drawImage(png, 0, 0);
+  // Both bars span the second quarter; the first quarter and the space above the label are page background.
+  const pixel = (x, y) => [...pixels.getImageData(Math.round(x * width), Math.round(y * height), 1, 1).data].join();
+  assert(pixel(3 / 8, 1 / 4) === '200,0,0,255', 'Bar lost its CSS variable color or its place: ' + pixel(3 / 8, 1 / 4));
+  assert(pixel(3 / 8, 3 / 4) === '200,0,0,255', 'Bar lost the place its stylesheet gives it: ' + pixel(3 / 8, 3 / 4));
+  assert(pixel(1 / 8, 1 / 4) === '255,255,255,255' && pixel(1 / 8, 3 / 4) === '255,255,255,255' && pixel(3 / 4, 1 / 20) === '255,255,255,255', 'Wrong background');
+  f.close();
+});
+// Captures, then asks again as the app does until the page's figures are drawn.
+function pause(ms) { return new Promise(done => setTimeout(done, ms)); }
+async function drawnCapture(f) {
+  let doc = f.capture();
+  for (let i = 0; doc.pending && i < 50; i++) { await pause(100); doc = JSON.parse(f.doc.defaultView.__xaveCollector.capture(true)); }
+  return doc;
+}
+async function firstPixel(url) {
+  const png = new Image();
+  png.src = url;
+  await png.decode();
+  const canvas = document.createElement('canvas');
+  canvas.width = png.width; canvas.height = png.height;
+  const pixels = canvas.getContext('2d');
+  pixels.drawImage(png, 0, 0);
+  return [...pixels.getImageData(Math.round(png.width * 3 / 8), Math.round(png.height / 4), 1, 1).data].join();
+}
+test('An SVG of HTML labels saves its text, since only drawings become pictures', () => {
+  const f = fixture(`${feed}<article><h1>Labels</h1><p>${paragraph}</p><svg width="300" height="60"><foreignObject width="300" height="60"><p>Requests per second</p></foreignObject></svg></article>`);
+  const doc = f.capture();
+  assert(!doc.pending && JSON.stringify(doc.blocks).includes('Requests per second'), 'Lost the labels: ' + JSON.stringify(doc).slice(0, 200));
+  f.close();
+});
+testAsync('A post reads as long while loading as when saved, with a chart inside a paragraph or a list item', async () => {
+  const svg = '<svg width="300" height="100"><rect width="300" height="100"/></svg>';
+  const f = fixture(`${feed}<article><h1>Inline</h1><p>${paragraph}${svg} tail.</p><ul><li>First half.${svg}Second half.</li></ul></article>`);
+  const doc = await drawnCapture(f);
+  const texts = doc.blocks.filter(b => b.runs).map(b => b.text);
+  assert(JSON.stringify(texts) === JSON.stringify([paragraph.trim(), 'tail.', 'First half.', 'Second half.']) && doc.blocks.filter(b => b.kind === 'image').length === 2,
+    'Wrong blocks: ' + JSON.stringify(texts));
+  assert(f.summary().articleLength === texts.join('').length, 'Loading counted ' + f.summary().articleLength + ', saving ' + texts.join('').length);
+  f.close();
+});
+testAsync('A capture the app stopped waiting on leaves the next one to draw the chart as the page shows it then', async () => {
+  const f = charted();
+  assert(f.capture().pending, 'Did not wait for the chart');
+  await pause(300);
+  f.doc.documentElement.style.setProperty('--bar', 'rgb(0,0,200)');
+  const figure = (await drawnCapture(f)).blocks.find(b => b.kind === 'image');
+  assert(figure && await firstPixel(figure.url) === '0,0,200,255', 'Saved the chart the stopped capture drew');
+  f.close();
+});
+testAsync('Two placements of one shape keep their own colors', async () => {
+  const f = fixture(`${feed}<article><h1>Series</h1><p>${paragraph}</p><svg width="400" height="100" viewBox="0 0 400 100"><defs><rect id="bar" width="100" height="100"/></defs>`
+    + `<use href="#bar" x="100" fill="rgb(200,0,0)"/><use href="#bar" x="250" fill="rgb(0,0,200)"/></svg></article>`);
+  const figure = (await drawnCapture(f)).blocks.find(b => b.kind === 'image');
+  assert(figure, 'Lost the chart');
+  const png = new Image();
+  png.src = figure.url;
+  await png.decode();
+  const canvas = document.createElement('canvas');
+  canvas.width = png.width; canvas.height = png.height;
+  const pixels = canvas.getContext('2d');
+  pixels.drawImage(png, 0, 0);
+  const at = x => [...pixels.getImageData(Math.round(x * png.width), Math.round(png.height / 2), 1, 1).data].join();
+  assert(at(150 / 400) === '200,0,0,255' && at(300 / 400) === '0,0,200,255', 'Placements lost their colors: ' + at(150 / 400) + ' / ' + at(300 / 400));
+  f.close();
+});
+// The color at (x, y), as fractions of the figure's size, of a saved figure.
+async function colorAt(figure, x, y) {
+  const png = new Image();
+  png.src = figure.url;
+  await png.decode();
+  const canvas = document.createElement('canvas');
+  canvas.width = png.width; canvas.height = png.height;
+  const pixels = canvas.getContext('2d');
+  pixels.drawImage(png, 0, 0);
+  return [...pixels.getImageData(Math.round(x * png.width), Math.round(y * png.height), 1, 1).data].join();
+}
+testAsync('A definition keeps the paint it sets, even the one it would inherit, and stays hidden where the page hides it', async () => {
+  const f = fixture(`${feed}<style>.ink{fill:rgb(0,0,0)} .gone{display:none}</style><article><h1>Marks</h1><p>${paragraph}</p>`
+    + `<svg width="400" height="100" viewBox="0 0 400 100"><defs><rect id="ink" class="ink" width="100" height="100"/>`
+    + `<g id="pair"><rect width="100" height="100" fill="rgb(0,0,200)"/><rect class="gone" width="100" height="100" fill="rgb(200,0,0)"/></g></defs>`
+    + `<use href="#ink" x="50" fill="rgb(200,0,0)"/><use href="#pair" x="250"/></svg></article>`);
+  const figure = (await drawnCapture(f)).blocks.find(b => b.kind === 'image');
+  assert(figure, 'Lost the chart');
+  const ink = await colorAt(figure, 100 / 400, 1 / 2), pair = await colorAt(figure, 300 / 400, 1 / 2);
+  assert(ink === '0,0,0,255' && pair === '0,0,200,255', 'Wrong definitions: ' + ink + ' / ' + pair);
+  f.close();
+});
+testAsync('A shape sized by the stylesheet keeps its size', async () => {
+  const f = fixture(`${feed}<style>.bar{x:100px;width:100px;height:100px;fill:rgb(200,0,0)}</style><article><h1>Sized</h1><p>${paragraph}</p>`
+    + `<svg width="400" height="100" viewBox="0 0 400 100"><rect class="bar"/></svg></article>`);
+  const figure = (await drawnCapture(f)).blocks.find(b => b.kind === 'image');
+  assert(figure && await colorAt(figure, 150 / 400, 1 / 2) === '200,0,0,255' && await colorAt(figure, 50 / 400, 1 / 2) === '255,255,255,255', 'Lost the bar\'s size');
+  f.close();
+});
+testAsync('A chart that changes while it draws saves its picture and description from the same moment', async () => {
+  const f = charted();
+  assert(f.capture().pending, 'Did not wait for the chart');
+  f.doc.querySelector('[role="img"]').setAttribute('aria-label', 'Blue chart');
+  f.doc.documentElement.style.setProperty('--bar', 'rgb(0,0,200)');
+  let doc = JSON.parse(f.doc.defaultView.__xaveCollector.capture(true));
+  for (let i = 0; doc.pending && i < 50; i++) { await pause(100); doc = JSON.parse(f.doc.defaultView.__xaveCollector.capture(true)); }
+  const figure = doc.blocks.find(b => b.kind === 'image');
+  assert(figure && figure.text === 'Bar chart of weekly merges' && await colorAt(figure, 3 / 8, 1 / 4) === '200,0,0,255', 'Mixed moments: ' + figure?.text);
+  f.close();
+});
+test('A collector reading part of a page, as on MDN, keeps an SVG\'s labels as text', () => {
+  const f = fixture('<main id="content"><div><h1>Charts</h1><section class="content-section"><p>' + paragraph + '</p>'
+    + '<svg width="300" height="100"><text x="10" y="50">Weekly total</text></svg></section></div></main>', 'https://developer.mozilla.org/en-US/docs/Web/SVG/Charts');
+  assert(JSON.stringify(f.capture().blocks).includes('Weekly total'), 'Lost the label');
+  f.close();
+});
+testAsync('Capturing again draws a chart as the page shows it then', async () => {
+  const f = charted();
+  await drawnCapture(f);
+  f.doc.documentElement.style.setProperty('--bar', 'rgb(0,0,200)');
+  const figure = (await drawnCapture(f)).blocks.find(b => b.kind === 'image');
+  assert(figure && await firstPixel(figure.url) === '0,0,200,255', 'Saved the chart as it was drawn before');
+  f.close();
+});
+Promise.all(running).then(() => {
+  document.getElementById('results').textContent = results.join('\n');
+  document.title = 'Xave capture: ' + results.filter(x => x.startsWith('PASS')).length + '/' + results.length + ' passed' + (results.some(x => x.startsWith('FAIL')) ? ' FAILED' : '');
+  document.getElementById('summary').textContent = results.filter(x => x.startsWith('PASS')).length + '/' + results.length + ' passed';
+});

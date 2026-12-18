@@ -1,6 +1,10 @@
 package dev.xave.reader;
 
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.webkit.CookieManager;
+import android.webkit.ValueCallback;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -8,6 +12,7 @@ import java.text.DateFormat;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONArray;
@@ -17,6 +22,34 @@ import org.json.JSONTokener;
 final class CapturePage {
     // A background run must see any captures the activity left in flight before it checks for duplicates.
     static final ExecutorService saves = Executors.newSingleThreadExecutor();
+
+    // What evaluateJavascript hands back while capture.js is still drawing the page's figures.
+    private static final String DRAWING = JSONObject.quote("{\"pending\":true}");
+    // Not the view's own queue: a background capture's page is never attached to a window, so that queue never runs.
+    private static final Handler main = new Handler(Looper.getMainLooper());
+
+    /**
+     * Runs the collector's capture, asking again while it draws the page's figures. capture.js gives up on them within
+     * seconds, but the page can answer in its place, so past the deadline, or once the view has left the post, its last
+     * answer goes to done as it is, which captured() reads as a failure: another page must not answer for this one.
+     * live says whether the caller still owns view, since a destroyed WebView must not be touched; once it doesn't,
+     * the capture ends without an answer, as the caller would ignore one.
+     */
+    static void capture(WebView view, BooleanSupplier live, String collector, ValueCallback<String> done) {
+        capture(view, live, ReaderDocument.postKey(view.getUrl()), collector, done, SystemClock.uptimeMillis() + 10000, false);
+    }
+
+    /** again asks the collector to keep the figures it has drawn, which a new capture otherwise draws afresh. */
+    private static void capture(WebView view, BooleanSupplier live, String post, String collector, ValueCallback<String> done, long deadline, boolean again) {
+        view.evaluateJavascript(collector + "\nwindow.__xaveCollector.capture(" + again + ");", encoded -> {
+            if (!DRAWING.equals(encoded) || SystemClock.uptimeMillis() >= deadline) { done.onReceiveValue(encoded); return; }
+            main.postDelayed(() -> {
+                if (!live.getAsBoolean()) return;
+                if (post != null && post.equals(ReaderDocument.postKey(view.getUrl()))) capture(view, live, post, collector, done, deadline, true);
+                else done.onReceiveValue(encoded);
+            }, 200);
+        });
+    }
 
     /** The collector's capture of page, ready to save, or an object holding only the "error" to show. */
     static JSONObject captured(String encoded, String page) {
