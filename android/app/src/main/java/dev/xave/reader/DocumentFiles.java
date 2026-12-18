@@ -76,11 +76,11 @@ final class DocumentFiles {
         return renamed;
     }
 
-    /** A saved item's library row, rebuilt from the item when its summary is missing or older than the source link. */
+    /** A saved item's library row, rebuilt from the item when its summary is missing or built by an older summary(). */
     static JSONObject summary(File article) throws Exception {
         File meta = new File(article + ".meta");
         JSONObject summary = meta.isFile() ? new JSONObject(read(meta)) : null;
-        return summary != null && summary.has("source") ? summary : ReaderDocument.summary(new JSONObject(read(article)));
+        return ReaderDocument.currentSummary(summary) ? summary : ReaderDocument.summary(new JSONObject(read(article)));
     }
 
     /** Has a saved article stand in for post, so a link to the post finds it. The caller holds changing. */

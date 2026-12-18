@@ -114,6 +114,8 @@ public final class HighlightsTest {
             .put("detail", "@writer · 3 posts").put("source", "https://x.com/writer/status/2");
         assertEquals("\"Passage.\"\n\n@writer\nhttps://x.com/writer/status/2",
             Highlights.shareText(thread, new JSONObject().put("quote", "Passage.")));
+        assertEquals("\"Passage.\"\n\n@writer\nhttps://x.com/writer/status/2",
+            Highlights.shareText(new JSONObject(thread.toString()).put("detail", "@writer · 3 posts · 4 min read"), new JSONObject().put("quote", "Passage.")));
         assertEquals("\"Passage.\"\n\nLocal file",
             Highlights.shareText(new JSONObject().put("title", "Local file").put("source", ""), new JSONObject().put("quote", "Passage.")));
         char[] title = new char[130];

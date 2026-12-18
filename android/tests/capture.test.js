@@ -665,7 +665,8 @@ test('Anonymous X status pages capture an inline X Article instead of its empty 
   assert(doc.blocks.find(b => b.kind === 'image')?.url === 'https://pbs.twimg.com/media/cover.jpg', 'Lost the Article cover');
   assert(doc.blocks.some(b => b.kind === 'heading' && b.text === 'Humans use interfaces'), 'Lost the article heading');
   assert(doc.blocks.some(b => b.kind === 'listItem' && b.text === 'First point'), 'Lost the article list');
-  assert(!/6 min read|4\.1K|\.x\{\}/.test(JSON.stringify(doc.blocks)), 'Captured page chrome'); f.close();
+  assert(!/6 min read|4\.1K|\.x\{\}/.test(JSON.stringify(doc.blocks)), 'Captured page chrome'); 
+  assert(doc.readMinutes === 6, 'Wrong X Article read time: ' + doc.readMinutes); f.close();
 });
 test('X refuses a post with no readable text or images instead of saving only its timestamp', () => {
   const f = fixture(`<main><article><div dir="auto" class="whitespace-pre-wrap"></div><a href="https://m.x.com/alice/status/${root}?launch_app_store=true&ct=engagement_view_post">7:16 PM · Oct 22, 2026</a></article></main>`, `https://x.com/alice/status/${root}`);
@@ -933,20 +934,36 @@ test('A captured page names the RSS or Atom feed it declares, and only a web fee
   assert(!('feed' in x.capture()), 'Gave an X thread a feed');
   x.close();
 });
-test('A blog post keeps the read time its publisher states, and gets none it does not state', () => {
-  const minutes = head => {
-    const f = fixture(`${feed}${head}<article><h1>Timed</h1><p>${paragraph}</p></article>`);
+test('A blog post keeps the read time its publisher states, and gets none it cannot tie to the post', () => {
+  const minutes = (head, url) => {
+    const f = fixture(`${feed}${head}<article><h1>Timed</h1><p>${paragraph}</p></article>`, url);
     const doc = f.capture(); f.close();
     return doc.readMinutes;
   };
+  const posting = (url, time) => `{"@type": "BlogPosting", "url": "${url}"${time ? `, "timeRequired": "${time}"` : ''}}`;
   assert(minutes('<span data-testid="storyReadTime">5 min read</span>') === 5, 'Wrong Medium read time');
   assert(minutes('<span class="byline-reading-time"><span>•</span> 1 min read</span>') === 1, 'Wrong Ghost read time');
+  assert(minutes('<span class="gh-article-meta-length"><span>—</span> 4 min read</span>') === 4, 'Wrong Ghost Source read time');
+  assert(minutes('<div class="wp-block-post-time-to-read">6 minutes</div>') === 6, 'Wrong WordPress read time');
+  assert(minutes('<p class="yoast-reading-time__wrapper"><span>Estimated reading time: </span><span>7</span><span> minutes</span></p>') === 7, 'Wrong Yoast read time');
+  assert(minutes('<span class="byline-reading-time"></span><span class="byline-reading-time">3 min read</span>') === 3, 'Stopped at an empty byline');
   assert(minutes('<meta name="twitter:label1" content="Written by"><meta name="twitter:data1" content="Ann"><meta name="twitter:label2" content="Est. reading time"><meta name="twitter:data2" content="8 minutes">') === 8, 'Wrong Twitter card read time');
   assert(minutes('<script type="application/ld+json">{"@graph": [{"@type": "WebPage", "timeRequired": "PT3M"}, {"@type": "BlogPosting", "timeRequired": "PT1H5M"}]}</script>') === 65, 'Wrong JSON-LD read time');
+  assert(minutes('<script type="application/ld+json">{"@type": "BlogPosting", "timeRequired": "PT4M30S"}</script>') === 5, 'Wrong JSON-LD read time in seconds');
+  assert(minutes('<script type="application/ld+json">{"@type": "Article", "wordCount": 1000}</script>') === 5, 'Wrong JSON-LD word count read time');
+  assert(minutes(`<script type="application/ld+json">[${posting('https://example.org/related', 'PT14M')}, ${posting('https://example.org/post', 'PT4M')}]</script>`) === 4, 'Missed the read time of the article the page names');
+  const preloads = (slug, words) => `<script id="preloads-json" type="application/json">${JSON.stringify(JSON.stringify({post: {slug, wordcount: words}}))}</script>`;
+  assert(minutes(preloads('timed', 3290), 'https://writer.substack.com/p/timed') === 16, 'Wrong Substack word count read time');
+  const otherPost = minutes(preloads('other', 3290), 'https://writer.substack.com/p/timed');
+  assert(otherPost === undefined, 'Took the word count of another Substack post: ' + otherPost);
   const none = minutes('<p>A 5 min read about patience.</p><span class="byline-reading-time">A quick read</span>');
-  assert(none === undefined, 'Estimated a read time the page does not state: ' + none);
+  assert(none === undefined, 'Took a read time the page does not state: ' + none);
+  const negative = minutes('<span class="byline-reading-time">-5 min read</span>');
+  assert(negative === undefined, 'Took a negative read time: ' + negative);
   const related = minutes('<script type="application/ld+json">[{"@type": "BlogPosting", "headline": "Related", "timeRequired": "PT14M"}, {"@type": "BlogPosting", "headline": "Timed", "timeRequired": "PT4M"}]</script>');
   assert(related === undefined, 'Took a read time from one of several articles the page declares: ' + related);
+  const untimed = minutes(`<script type="application/ld+json">[${posting('https://example.org/related', 'PT12M')}, ${posting('https://example.org/post')}]</script>`);
+  assert(untimed === undefined, 'Gave an untimed article the read time of a related one: ' + untimed);
   const sidebar = minutes('<aside><a href="/other">Other post</a><span class="byline-reading-time">6 min read</span></aside>');
   assert(sidebar === undefined, 'Took the read time of a post in the sidebar: ' + sidebar);
 });

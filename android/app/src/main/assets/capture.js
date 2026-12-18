@@ -26,21 +26,49 @@
     const feed = [...document.querySelectorAll(feedLink)].map(link => safeLink(link.getAttribute('href'), pageBase())).find(Boolean);
     return feed ? {feed} : {};
   };
-  // The read time a publisher states for its post, from Medium's or Ghost's byline, a Twitter card label, or its Article
-  // JSON-LD. Xave never estimates one, and takes only a plain count of minutes. A byline in a sidebar, or JSON-LD that
-  // times several articles, may belong to another post, so it counts for none.
-  const readTime = () => {
-    const stated = text => Number(/^\W*(\d{1,4}) ?min(?:ute)?s?(?: read)?$/i.exec(clean(text).replace(/\s+/g, ' '))?.[1]) || 0;
+  // The read time a publisher states for its post: from its byline, an X Article's byline, a Twitter card label, its Article
+  // JSON-LD, or a word count it publishes, at the 200 words a minute the app estimates with. Without one the app estimates
+  // from the saved text. A byline in a sidebar or another post's <article>, or JSON-LD for an article other than this
+  // page's, may belong to another post, so it counts for none.
+  const readTime = post => {
+    const stated = text => Number(/^[\s•·—–|]*(?:(?:est(?:imated|\.)? )?read(?:ing)? time:? ?)?(\d{1,4}) ?min(?:ute)?s?(?: read)?$/i
+      .exec(clean(text).replace(/\s+/g, ' '))?.[1]) || 0;
+    const fromWords = count => count > 0 ? Math.max(1, Math.round(count / 200)) : 0;
+    const ownBylines = selector => [...document.querySelectorAll(selector)].filter(el => !el.closest('aside')
+      && (!post || !el.closest('article') || el.closest('article').contains(post) || post.contains(el)));
+    const byline = selector => ownBylines(selector).map(el => stated(el.innerText)).find(m => m > 0) || 0;
+    if (isX) {
+      // X can leave an Article's byline unmarked, so any line in the Article outside its text can state the read time.
+      const body = document.querySelector('[data-testid="twitterArticleRichTextView"], [data-article-part="body"]');
+      const view = document.querySelector('[data-testid="twitterArticleReadView"]') || body?.closest('article');
+      const minutes = view ? [...view.querySelectorAll('*')].filter(el => !body?.contains(el) && !el.contains(body) && /\bmin/i.test(el.textContent))
+        .map(el => stated(el.innerText)).find(m => m > 0) || 0 : 0;
+      return minutes > 0 ? {readMinutes: minutes} : {};
+    }
     const label = [...document.querySelectorAll('meta[name^="twitter:label"]')].find(m => /\bread(ing)? time\b/i.test(m.content));
     const data = label && document.querySelector(`meta[name="twitter:data${label.name.slice(13)}"]`)?.content;
     const items = [...document.querySelectorAll('script[type="application/ld+json"]')]
       .flatMap(s => { try { return [JSON.parse(s.textContent)]; } catch (_) { return []; } }).flat(Infinity)
       .flatMap(item => [item, ...[].concat(item?.['@graph'] || [])]);
-    const timed = items.filter(item => item?.timeRequired && [].concat(item['@type']).some(t => /^(Article|BlogPosting|NewsArticle)$/.test(t)));
-    const iso = timed.length === 1 && /^PT(?:(\d+)H)?(?:(\d+)M)?$/.exec(timed[0].timeRequired);
-    const byline = selector => [...document.querySelectorAll(selector)].find(el => !el.closest('aside'))?.innerText;
-    const minutes = stated(byline('[data-testid="storyReadTime"]')) || stated(byline('.byline-reading-time')) || stated(data)
-      || (iso ? Number(iso[1] || 0) * 60 + Number(iso[2] || 0) : 0);
+    const articles = items.filter(item => [].concat(item?.['@type']).some(t => /^(Article|BlogPosting|NewsArticle)$/.test(t)));
+    const canonical = document.querySelector('link[rel="canonical"][href]');
+    const here = [location.href, canonical && safeLink(canonical.getAttribute('href'), pageBase())].filter(Boolean).map(route);
+    const names = item => [item.url, item['@id'], item.mainEntityOfPage?.['@id'] ?? item.mainEntityOfPage]
+      .map(name => typeof name === 'string' && safeLink(name, location.href)).filter(Boolean).map(route);
+    const named = articles.filter(item => names(item).some(name => here.includes(name)));
+    const own = articles.length === 1 ? articles[0] : named.length === 1 ? named[0] : null;
+    const iso = /^PT(?=\d)(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?$/.exec(own?.timeRequired || '');
+    // Substack keeps its post's data, word count included, in a JSON script that names the post by its slug.
+    let substack = null;
+    try {
+      let preloads = JSON.parse(document.querySelector('script#preloads-json')?.textContent || 'null');
+      if (typeof preloads === 'string') preloads = JSON.parse(preloads);
+      if (preloads?.post && location.pathname.replace(/\/+$/, '') === '/p/' + preloads.post.slug) substack = preloads.post;
+    } catch (_) { }
+    const minutes = byline('[data-testid="storyReadTime"], .byline-reading-time, .gh-article-meta-length, .wp-block-post-time-to-read, .yoast-reading-time__wrapper')
+      || stated(data)
+      || (iso ? Number(iso[1] || 0) * 60 + Number(iso[2] || 0) + Math.ceil(Number(iso[3] || 0) / 60) : 0)
+      || fromWords(Number(own?.wordCount)) || fromWords(Number(substack?.wordcount));
     return minutes > 0 ? {readMinutes: minutes} : {};
   };
   // A theme can give a post's header an <article> of its own, which holds no post.
@@ -680,7 +708,7 @@
     if (readable(result) < 100)
       return JSON.stringify({error:'Not enough text to save. Wait for the page to load, then try again.'});
     // A blog keeps no state between polls, so its source is the page as it is now, including a route in its fragment.
-    return JSON.stringify(withQuotes({...result, source: isX ? source : location.href, ...(isX ? {} : {...feedOf(), ...readTime()})}));
+    return JSON.stringify(withQuotes({...result, source: isX ? source : location.href, ...(isX ? {} : feedOf()), ...readTime(post)}));
   }
   scan();
   const timer = setInterval(scan, 800);

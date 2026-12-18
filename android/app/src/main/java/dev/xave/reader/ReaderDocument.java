@@ -31,6 +31,9 @@ import org.json.JSONObject;
 final class ReaderDocument {
     // capture.js titles every thread capture this way, so it identifies threads in old and new saves alike.
     static final Pattern THREAD_TITLE = Pattern.compile("@([A-Za-z0-9_]{1,15}) · (\\d+) posts?");
+    // Raised when summary() adds what a library row shows, so rows cached by an older version are rebuilt.
+    static final int SUMMARY_VERSION = 1;
+    private static final Pattern WORD = Pattern.compile("[\\p{L}\\p{N}]");
     private static final Pattern PLACEHOLDER = Pattern.compile("\\[(.+)\\]", Pattern.DOTALL);
     private static final Pattern STATUS_PATH = Pattern.compile("/(?:[^/]+|i/web)/status(?:es)?/(\\d+)");
     private static final Pattern ARTICLE_PATH = Pattern.compile("/(?:i|[^/]+)/article/(\\d+)");
@@ -140,23 +143,44 @@ final class ReaderDocument {
     }
 
     /**
-     * Library row text: the first post of a thread, or the title of an article and any read time its publisher states,
-     * plus the source link and the posts the article stands in for, so a new link can find its saved copy.
+     * Library row text: the first post of a thread, or the title of an article, with its read time, plus the source link
+     * and the posts the article stands in for, so a new link can find its saved copy. A thread shows a read time only
+     * past a minute.
      */
     static JSONObject summary(JSONObject document) throws JSONException {
+        int minutes = readMinutes(document);
         Matcher thread = THREAD_TITLE.matcher(document.optString("title"));
         if (thread.matches()) {
-            return new JSONObject().put("title", firstPost(document)).put("detail", thread.group()).put("source", document.optString("source"));
+            String detail = thread.group() + (minutes > 1 ? " · " + minutes + " min read" : "");
+            return new JSONObject().put("title", firstPost(document)).put("detail", detail).put("source", document.optString("source"))
+                .put("version", SUMMARY_VERSION);
         }
         String author = author(document.optString("source"));
-        int minutes = document.optInt("readMinutes");
         String detail = (author.isEmpty() ? "Article" : author + " · Article") + (minutes > 0 ? " · " + minutes + " min read" : "");
-        JSONObject summary = new JSONObject().put("title", document.optString("title")).put("detail", detail).put("source", document.optString("source"));
+        JSONObject summary = new JSONObject().put("title", document.optString("title")).put("detail", detail).put("source", document.optString("source"))
+            .put("version", SUMMARY_VERSION);
         String link = document.optString("linkedFrom");
         if (capturable(link) && "t.co".equalsIgnoreCase(URI.create(link).getHost())) summary.put("linkedFrom", link);
         JSONArray posts = document.optJSONArray("fromPosts");
         if (posts != null) summary.put("fromPosts", posts);
         return summary;
+    }
+
+    /** Whether a cached library row was built by this version of summary(), so an older one is rebuilt from its item. */
+    static boolean currentSummary(JSONObject summary) {
+        return summary != null && summary.optInt("version") == SUMMARY_VERSION;
+    }
+
+    /**
+     * The read time the publisher states, or else one estimated from the saved text at 200 words a minute. A save with
+     * no text has none.
+     */
+    static int readMinutes(JSONObject document) {
+        int stated = document.optInt("readMinutes");
+        if (stated > 0) return stated;
+        int words = 0;
+        for (String word : Passages.text(document).split("\\s+")) if (WORD.matcher(word).find()) words++;
+        return words == 0 ? 0 : Math.max(1, Math.round(words / 200f));
     }
 
     /**

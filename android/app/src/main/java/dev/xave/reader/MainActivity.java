@@ -911,7 +911,9 @@ public class MainActivity extends Activity {
             quote.setVisibility(match == null ? GONE : VISIBLE);
             quote.setText(match);
             try {
-                title(new JSONObject(new String(Files.readAllBytes(new File(file + ".meta").toPath()), StandardCharsets.UTF_8)));
+                JSONObject cached = new JSONObject(new String(Files.readAllBytes(new File(file + ".meta").toPath()), StandardCharsets.UTF_8));
+                if (!ReaderDocument.currentSummary(cached)) throw new IllegalStateException("Summary is out of date");
+                title(cached);
             } catch (Exception e) {
                 title(new JSONObject());
                 int token = generation;
@@ -1184,8 +1186,8 @@ public class MainActivity extends Activity {
     private JSONObject savedSummary(File file) throws Exception {
         File meta = new File(file + ".meta");
         JSONObject summary = meta.isFile() ? new JSONObject(new String(Files.readAllBytes(meta.toPath()), StandardCharsets.UTF_8)) : null;
-        if (summary != null && summary.has("source")) return summary;
-        // Summaries written before they kept the source are rebuilt once from the saved article.
+        if (ReaderDocument.currentSummary(summary)) return summary;
+        // Summaries written by an older summary() are rebuilt once from the saved article.
         JSONObject doc = readSavedDocument(file);
         try { writeSummary(file, doc); } catch (Exception ignored) { }
         return ReaderDocument.summary(doc);
