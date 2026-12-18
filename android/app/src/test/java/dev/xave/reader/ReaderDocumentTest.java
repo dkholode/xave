@@ -339,12 +339,17 @@ public final class ReaderDocumentTest {
         assertEquals("@alice · 2 posts · 3 min", ReaderDocument.summary(longThread).getString("detail"));
     }
 
-    @Test public void searchLeavesOutARowsReadTime() throws Exception {
-        assertEquals("writer", ReaderDocument.withoutReadTime("writer · 16 min"));
-        assertEquals("@alice · 2 posts", ReaderDocument.withoutReadTime("@alice · 2 posts · 3 min"));
-        assertEquals("example.org · Article", ReaderDocument.withoutReadTime("example.org · Article · 5 min read"));
-        assertEquals("", ReaderDocument.withoutReadTime("12 min"));
-        assertEquals("admin.example.org", ReaderDocument.withoutReadTime("admin.example.org"));
+    @Test public void searchMatchesWhoARowIsByWithoutItsReadTime() throws Exception {
+        JSONObject post = new JSONObject().put("title", "Essay").put("source", "https://writer.substack.com/p/essay").put("readMinutes", 16);
+        assertEquals("writer", ReaderDocument.searchableDetail(ReaderDocument.summary(post)));
+        assertEquals("@alice · 2 posts", ReaderDocument.searchableDetail(ReaderDocument.summary(thread().put("readMinutes", 3))));
+        JSONObject older = new JSONObject().put("title", "Essay").put("detail", "writer.substack.com · Article · 16 min read")
+            .put("source", "https://writer.substack.com/p/essay").put("version", 1);
+        assertEquals("writer", ReaderDocument.searchableDetail(older));
+        JSONObject olderThread = new JSONObject().put("title", "First post").put("detail", "@alice · 2 posts · 3 min read").put("source", "https://x.com/alice/status/1");
+        assertEquals("@alice · 2 posts", ReaderDocument.searchableDetail(olderThread));
+        JSONObject admin = new JSONObject().put("title", "Notes").put("source", "https://admin.example.org/notes");
+        assertEquals("admin.example.org", ReaderDocument.searchableDetail(ReaderDocument.summary(admin)));
     }
 
     @Test public void aTableCountsTowardTheReadTimeOnce() throws Exception {

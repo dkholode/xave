@@ -156,7 +156,7 @@ final class ReaderDocument {
             return new JSONObject().put("title", firstPost(document)).put("detail", detail).put("source", document.optString("source"))
                 .put("version", SUMMARY_VERSION);
         }
-        String author = author(document.optString("source")).replaceFirst("(?<=.)\\.(substack|medium)\\.com$", "");
+        String author = rowAuthor(document.optString("source"));
         String time = minutes > 0 ? minutes + " min" : "";
         String detail = author.isEmpty() || time.isEmpty() ? author + time : author + " · " + time;
         JSONObject summary = new JSONObject().put("title", document.optString("title")).put("detail", detail).put("source", document.optString("source"))
@@ -168,12 +168,20 @@ final class ReaderDocument {
         return summary;
     }
 
+    private static String rowAuthor(String source) {
+        return author(source).replaceFirst("(?<=.)\\.(substack|medium)\\.com$", "");
+    }
+
     /**
-     * A row's detail without the read time it ends in, which a search for "min" would otherwise find in every row. A row
-     * cached before its rebuild still reads "N min read".
+     * What search matches in a library row besides its title: who it's by, and a thread's post count, without the read
+     * time every row ends in. Search reads rows as cached, and one cached by an older summary() can still name a type or
+     * read time the row no longer shows, so its article goes by its source instead.
      */
-    static String withoutReadTime(String detail) {
-        return detail.replaceFirst("(^| · )\\d+ min( read)?$", "");
+    static String searchableDetail(JSONObject summary) {
+        String detail = summary.optString("detail");
+        Matcher thread = THREAD_TITLE.matcher(detail);
+        if (thread.lookingAt()) return thread.group();
+        return currentSummary(summary) ? detail.replaceFirst("(^| · )\\d+ min$", "") : rowAuthor(summary.optString("source"));
     }
 
     /** Whether a cached library row was built by this version of summary(), so an older one is rebuilt from its item. */
