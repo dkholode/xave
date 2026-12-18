@@ -1212,15 +1212,15 @@ test('A post with an SVG chart waits for it to draw before saving', () => {
 });
 testAsync('An SVG chart saves once, in place, as a PNG in the colors the page shows, described by its wrapper', async () => {
   const f = charted();
-  let doc = f.capture();
-  for (let i = 0; doc.pending && i < 50; i++) { await new Promise(done => setTimeout(done, 100)); doc = f.capture(); }
+  const doc = await drawnCapture(f);
   const images = doc.blocks.filter(b => b.kind === 'image');
   assert(images.length === 1, 'Wrong images: ' + JSON.stringify(images).slice(0, 200));
   const [figure] = images, at = doc.blocks.indexOf(figure);
   assert(doc.blocks[at - 1].text.startsWith('An article') && doc.blocks[at + 1].text === 'FIG A Merges per week', 'Chart out of place');
   assert(figure.text === 'Bar chart of weekly merges', 'Wrong description: ' + figure.text);
   const {width, height} = figure;
-  assert(/^data:image\/png;base64,/.test(figure.url) && width >= 600 && width === height * 3, 'Wrong picture: ' + figure.url.slice(0, 40) + ' ' + width + 'x' + height);
+  // Each side rounds on its own at a fractional pixel ratio.
+  assert(/^data:image\/png;base64,/.test(figure.url) && width >= 600 && Math.abs(width - height * 3) <= 2, 'Wrong picture: ' + figure.url.slice(0, 40) + ' ' + width + 'x' + height);
   assert(!JSON.stringify(doc.blocks).includes('Week 1'), 'Chart labels leaked into the text');
   const png = new Image();
   png.src = figure.url;
@@ -1233,6 +1233,30 @@ testAsync('An SVG chart saves once, in place, as a PNG in the colors the page sh
   const pixel = (x, y) => [...pixels.getImageData(Math.round(x * width), Math.round(y * height), 1, 1).data].join();
   assert(pixel(3 / 8, 1 / 2) === '200,0,0,255', 'Bar lost its CSS variable color or its place: ' + pixel(3 / 8, 1 / 2));
   assert(pixel(1 / 8, 1 / 2) === '255,255,255,255' && pixel(3 / 4, 1 / 20) === '255,255,255,255', 'Wrong background: ' + pixel(1 / 8, 1 / 2));
+  f.close();
+});
+// Captures until the page's figures are drawn.
+async function drawnCapture(f) {
+  let doc = f.capture();
+  for (let i = 0; doc.pending && i < 50; i++) { await new Promise(done => setTimeout(done, 100)); doc = f.capture(); }
+  return doc;
+}
+async function firstPixel(url) {
+  const png = new Image();
+  png.src = url;
+  await png.decode();
+  const canvas = document.createElement('canvas');
+  canvas.width = png.width; canvas.height = png.height;
+  const pixels = canvas.getContext('2d');
+  pixels.drawImage(png, 0, 0);
+  return [...pixels.getImageData(Math.round(png.width * 3 / 8), Math.round(png.height / 2), 1, 1).data].join();
+}
+testAsync('Capturing again draws a chart as the page shows it then', async () => {
+  const f = charted();
+  await drawnCapture(f);
+  f.doc.documentElement.style.setProperty('--bar', 'rgb(0,0,200)');
+  const figure = (await drawnCapture(f)).blocks.find(b => b.kind === 'image');
+  assert(figure && await firstPixel(figure.url) === '0,0,200,255', 'Saved the chart as it was drawn before');
   f.close();
 });
 Promise.all(running).then(() => {

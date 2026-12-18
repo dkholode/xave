@@ -296,8 +296,10 @@
     'letter-spacing', 'text-anchor', 'dominant-baseline', 'text-decoration'];
   const clear = color => !color || color === 'transparent' || /^rgba\(.*,\s*0\)$/.test(color);
   function draw(svg) {
-    if (drawn.has(svg)) return;
-    drawn.set(svg, undefined);
+    // A drawing that finishes after its capture gave up on it lands in that capture's results, not the next one's.
+    const into = drawn;
+    if (into.has(svg)) return;
+    into.set(svg, undefined);
     try {
       const box = svg.getBoundingClientRect();
       const copy = svg.cloneNode(true);
@@ -329,12 +331,12 @@
           context.fillStyle = paper;
           context.fillRect(0, 0, canvas.width, canvas.height);
           context.drawImage(picture, 0, 0, canvas.width, canvas.height);
-          drawn.set(svg, {url: canvas.toDataURL('image/png'), width: canvas.width, height: canvas.height});
-        } catch (_) { drawn.set(svg, null); }
+          into.set(svg, {url: canvas.toDataURL('image/png'), width: canvas.width, height: canvas.height});
+        } catch (_) { into.set(svg, null); }
       };
-      picture.onerror = () => drawn.set(svg, null);
+      picture.onerror = () => into.set(svg, null);
       picture.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(copy));
-    } catch (_) { drawn.set(svg, null); }
+    } catch (_) { into.set(svg, null); }
   }
   // A chart hidden from screen readers is described by the labelled wrapper that speaks for it.
   const describe = svg => clean(svg.getAttribute('aria-label') || svg.querySelector(':scope > title')?.textContent
@@ -722,9 +724,16 @@
       paywall: !!post && !waiting && response < 400 && paid(post), httpStatus: response, below};
   }
 
-  // Figures still drawing hold a capture this long at most, then it saves without them.
+  // Figures still drawing hold a capture this long at most, then it saves without them. Any other answer ends the
+  // capture, so the next one draws its figures afresh, as the page shows them then.
   let drawUntil = 0;
+  const drawing = JSON.stringify({pending: true});
   function capture() {
+    const answer = attempt();
+    if (answer !== drawing) { drawUntil = 0; drawn = new WeakMap(); }
+    return answer;
+  }
+  function attempt() {
     if (pageKey(location.href) !== key) return JSON.stringify({error:'The page changed. Reload it, then tap Capture.'});
     if (httpStatus() >= 400) return JSON.stringify({error: 'This page returned error ' + httpStatus() + ' and has nothing to save.'});
     const site = sitePage();
@@ -752,10 +761,8 @@
       return JSON.stringify({error:'Not enough text to save. Wait for the page to load, then try again.'});
     if (figures.length) {
       drawUntil ||= Date.now() + 4000;
-      if (Date.now() < drawUntil) { figures.forEach(draw); return JSON.stringify({pending: true}); }
+      if (Date.now() < drawUntil) { figures.forEach(draw); return drawing; }
     }
-    drawUntil = 0;
-    drawn = new WeakMap();
     // A blog keeps no state between polls, so its source is the page as it is now, including a route in its fragment.
     return JSON.stringify(withQuotes({...result, source: isX ? source : location.href, ...(isX ? {} : {...feedOf(), ...readTime()})}));
   }

@@ -29,17 +29,21 @@ final class CapturePage {
 
     /**
      * Runs the collector's capture, asking again while it draws the page's figures. capture.js gives up on them within
-     * seconds, but the page can answer in its place, so past the deadline its answer goes to done as it is, which
-     * captured() reads as a failure.
+     * seconds, but the page can answer in its place, so past the deadline, or once the view has left the page or been
+     * destroyed, its last answer goes to done as it is, which captured() reads as a failure. Another page must not
+     * answer for this one.
      */
     static void capture(WebView view, String collector, ValueCallback<String> done) {
-        capture(view, collector, done, SystemClock.uptimeMillis() + 10000);
+        capture(view, view.getUrl(), collector, done, SystemClock.uptimeMillis() + 10000);
     }
 
-    private static void capture(WebView view, String collector, ValueCallback<String> done, long deadline) {
+    private static void capture(WebView view, String page, String collector, ValueCallback<String> done, long deadline) {
         view.evaluateJavascript(collector + "\nwindow.__xaveCollector.capture();", encoded -> {
-            if (DRAWING.equals(encoded) && SystemClock.uptimeMillis() < deadline) main.postDelayed(() -> capture(view, collector, done, deadline), 200);
-            else done.onReceiveValue(encoded);
+            if (!DRAWING.equals(encoded) || SystemClock.uptimeMillis() >= deadline) { done.onReceiveValue(encoded); return; }
+            main.postDelayed(() -> {
+                if (page != null && page.equals(view.getUrl())) capture(view, page, collector, done, deadline);
+                else done.onReceiveValue(encoded);
+            }, 200);
         });
     }
 
