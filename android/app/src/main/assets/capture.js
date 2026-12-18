@@ -292,6 +292,7 @@
   const drawStyles = ['fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-dasharray',
     'stroke-dashoffset', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit', 'opacity', 'color', 'stop-color',
     'stop-opacity', 'clip-path', 'mask', 'marker-start', 'marker-mid', 'marker-end', 'paint-order', 'vector-effect',
+    'transform', 'transform-origin', 'transform-box',
     'shape-rendering', 'visibility', 'font-family', 'font-size', 'font-weight', 'font-style', 'font-variant-numeric',
     'letter-spacing', 'text-anchor', 'dominant-baseline', 'text-decoration'];
   const clear = color => !color || color === 'transparent' || /^rgba\(.*,\s*0\)$/.test(color);
@@ -618,16 +619,15 @@
         append(marks.code ? node.textContent : node.textContent.replace(/\s+/g, ' '), marks, context);
         return;
       }
-      // A drawing's labels aren't prose, so an SVG is a figure or nothing. Only a capture keeps figures: it collects in
-      // figures those still to draw. A chart can hide from screen readers behind a wrapper that speaks for it.
-      if (node.namespaceURI === svgSpace && node.localName === 'svg') {
-        if (figures && visible(node) && node.getBoundingClientRect().width >= 120
-            && (!node.matches(excluded) || node.parentElement?.closest('[role="img"], figure'))) {
-          flush();
-          const done = drawn.get(node);
-          if (done) blocks.push({kind: 'image', url: done.url, text: describe(node), width: done.width, height: done.height});
-          else if (done === undefined) figures.push(node);
-        }
+      // A figure's labels aren't prose, so a figure SVG is a picture and nothing else, splitting the text around it alike
+      // in summary() and capture(). Only a capture keeps it: figures collects those still to draw. A chart can hide from
+      // screen readers behind a wrapper that speaks for it. HTML inside an SVG doesn't draw, so such an SVG stays text.
+      if (node.namespaceURI === svgSpace && node.localName === 'svg' && visible(node) && node.getBoundingClientRect().width >= 120
+          && !node.querySelector('foreignObject') && (!node.matches(excluded) || node.parentElement?.closest('[role="img"], figure'))) {
+        flush();
+        const done = figures && drawn.get(node);
+        if (done) blocks.push({kind: 'image', url: done.url, text: describe(node), width: done.width, height: done.height});
+        else if (figures && done === undefined) figures.push(node);
         return;
       }
       if (node.nodeType !== Node.ELEMENT_NODE || node.matches(excluded) || !visible(node)) return;

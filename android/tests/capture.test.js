@@ -1197,11 +1197,12 @@ test('A YouTube video whose transcript is closed asks for it and keeps waiting',
   f.close();
 });
 // A responsive chart as claude.dev draws one: a wide and a narrow copy, both hidden from screen readers behind a labelled
-// wrapper, colored by the page's CSS variables, with its bar moved into place by its own style. An icon and a decorative
-// band sit after it.
+// wrapper, colored by the page's CSS variables. One bar moves into place by its own style, the next by the stylesheet. An
+// icon and a decorative band sit after it.
 const chart = (name, width) => `<svg class="${name}" aria-hidden="true" width="${width}" height="100" viewBox="0 0 ${width} 100" xmlns="http://www.w3.org/2000/svg">`
-  + `<rect x="0" y="0" width="${width / 4}" height="100" style="fill:var(--bar);transform:translateX(${width / 4}px)"/><text x="${width - 60}" y="50">Week 1</text></svg>`;
-const charted = () => fixture(`${feed}<style>:root{--bar:rgb(200,0,0)} body{background:#fff} .narrow{display:none}</style><article><h1>Charts</h1><p>${paragraph}</p>`
+  + `<rect x="0" y="0" width="${width / 4}" height="50" style="fill:var(--bar);transform:translateX(${width / 4}px)"/>`
+  + `<rect class="moved" x="0" y="50" width="${width / 4}" height="50" style="fill:var(--bar)"/><text x="${width - 60}" y="50">Week 1</text></svg>`;
+const charted = () => fixture(`${feed}<style>:root{--bar:rgb(200,0,0)} body{background:#fff} .narrow{display:none} .wide .moved{transform:translateX(75px)}</style><article><h1>Charts</h1><p>${paragraph}</p>`
   + `<figure><div role="img" aria-label="Bar chart of weekly merges">${chart('wide', 300)}${chart('narrow', 150)}</div><figcaption>FIG A Merges per week</figcaption></figure>`
   + `<p>After the chart.</p><svg width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="8"/></svg><svg aria-hidden="true" width="280" height="40"><rect width="280" height="40"/></svg></article>`);
 test('A post with an SVG chart waits for it to draw before saving', () => {
@@ -1229,10 +1230,11 @@ testAsync('An SVG chart saves once, in place, as a PNG in the colors the page sh
   canvas.width = width; canvas.height = height;
   const pixels = canvas.getContext('2d');
   pixels.drawImage(png, 0, 0);
-  // The bar spans the second quarter; the first quarter and the space above the label are page background.
+  // Both bars span the second quarter; the first quarter and the space above the label are page background.
   const pixel = (x, y) => [...pixels.getImageData(Math.round(x * width), Math.round(y * height), 1, 1).data].join();
-  assert(pixel(3 / 8, 1 / 2) === '200,0,0,255', 'Bar lost its CSS variable color or its place: ' + pixel(3 / 8, 1 / 2));
-  assert(pixel(1 / 8, 1 / 2) === '255,255,255,255' && pixel(3 / 4, 1 / 20) === '255,255,255,255', 'Wrong background: ' + pixel(1 / 8, 1 / 2));
+  assert(pixel(3 / 8, 1 / 4) === '200,0,0,255', 'Bar lost its CSS variable color or its place: ' + pixel(3 / 8, 1 / 4));
+  assert(pixel(3 / 8, 3 / 4) === '200,0,0,255', 'Bar lost the place its stylesheet gives it: ' + pixel(3 / 8, 3 / 4));
+  assert(pixel(1 / 8, 1 / 4) === '255,255,255,255' && pixel(1 / 8, 3 / 4) === '255,255,255,255' && pixel(3 / 4, 1 / 20) === '255,255,255,255', 'Wrong background');
   f.close();
 });
 // Captures until the page's figures are drawn.
@@ -1249,8 +1251,21 @@ async function firstPixel(url) {
   canvas.width = png.width; canvas.height = png.height;
   const pixels = canvas.getContext('2d');
   pixels.drawImage(png, 0, 0);
-  return [...pixels.getImageData(Math.round(png.width * 3 / 8), Math.round(png.height / 2), 1, 1).data].join();
+  return [...pixels.getImageData(Math.round(png.width * 3 / 8), Math.round(png.height / 4), 1, 1).data].join();
 }
+test('An SVG of HTML labels saves its text, since only drawings become pictures', () => {
+  const f = fixture(`${feed}<article><h1>Labels</h1><p>${paragraph}</p><svg width="300" height="60"><foreignObject width="300" height="60"><p>Requests per second</p></foreignObject></svg></article>`);
+  const doc = f.capture();
+  assert(!doc.pending && JSON.stringify(doc.blocks).includes('Requests per second'), 'Lost the labels: ' + JSON.stringify(doc).slice(0, 200));
+  f.close();
+});
+testAsync('A post reads as long while loading as when saved, with a chart inside a paragraph', async () => {
+  const f = fixture(`${feed}<article><h1>Inline</h1><p>${paragraph}<svg width="300" height="100"><rect width="300" height="100"/></svg> tail.</p></article>`);
+  const doc = await drawnCapture(f);
+  const saved = doc.blocks.filter(b => b.runs).map(b => b.text).join('').length;
+  assert(doc.blocks.some(b => b.kind === 'image') && f.summary().articleLength === saved, 'Loading counted ' + f.summary().articleLength + ', saving ' + saved);
+  f.close();
+});
 testAsync('Capturing again draws a chart as the page shows it then', async () => {
   const f = charted();
   await drawnCapture(f);

@@ -383,7 +383,7 @@ public final class CaptureJob extends JobService {
             Item item = items.get(at);
             String url = view.getUrl();
             String userAgent = view.getSettings().getUserAgentString();
-            CapturePage.capture(view, collector, encoded -> {
+            CapturePage.capture(view, () -> view == page, collector, encoded -> {
                 if (stopped || load != loads) return;
                 JSONObject doc = CapturePage.captured(encoded, url == null ? "" : url);
                 String source = doc.optString("source"), key = ReaderDocument.postKey(source);

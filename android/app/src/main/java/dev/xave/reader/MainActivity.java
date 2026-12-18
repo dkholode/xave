@@ -1334,7 +1334,8 @@ public class MainActivity extends Activity {
         String userAgent = browser.getSettings().getUserAgentString();
         status.setText("Capturing…");
         // evaluateJavascript returns data only; websites cannot call native app methods.
-        CapturePage.capture(browser, collector, encoded -> {
+        WebView view = browser;
+        CapturePage.capture(view, () -> view == browser && !isDestroyed(), collector, encoded -> {
             JSONObject doc = CapturePage.captured(encoded, page);
             if (doc.has("error")) { if (token == generation) { busy = false; error(doc.optString("error")); } return; }
             String source = doc.optString("source");
@@ -2056,7 +2057,7 @@ public class MainActivity extends Activity {
         JSONObject bookmark = importing.get(importAt);
         String url = page.getUrl();
         String userAgent = page.getSettings().getUserAgentString();
-        CapturePage.capture(page, collector, encoded -> {
+        CapturePage.capture(page, () -> page == browser && !isDestroyed(), collector, encoded -> {
             if (page != browser || load != importLoads) return;
             JSONObject doc = CapturePage.captured(encoded, url == null ? "" : url);
             String source = doc.optString("source"), key = ReaderDocument.postKey(source);

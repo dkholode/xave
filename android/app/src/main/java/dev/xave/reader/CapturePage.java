@@ -12,6 +12,7 @@ import java.text.DateFormat;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONArray;
@@ -29,19 +30,21 @@ final class CapturePage {
 
     /**
      * Runs the collector's capture, asking again while it draws the page's figures. capture.js gives up on them within
-     * seconds, but the page can answer in its place, so past the deadline, or once the view has left the page or been
-     * destroyed, its last answer goes to done as it is, which captured() reads as a failure. Another page must not
-     * answer for this one.
+     * seconds, but the page can answer in its place, so past the deadline, or once the view has left the post, its last
+     * answer goes to done as it is, which captured() reads as a failure: another page must not answer for this one.
+     * live says whether the caller still owns view, since a destroyed WebView must not be touched; once it doesn't,
+     * the capture ends without an answer, as the caller would ignore one.
      */
-    static void capture(WebView view, String collector, ValueCallback<String> done) {
-        capture(view, view.getUrl(), collector, done, SystemClock.uptimeMillis() + 10000);
+    static void capture(WebView view, BooleanSupplier live, String collector, ValueCallback<String> done) {
+        capture(view, live, ReaderDocument.postKey(view.getUrl()), collector, done, SystemClock.uptimeMillis() + 10000);
     }
 
-    private static void capture(WebView view, String page, String collector, ValueCallback<String> done, long deadline) {
+    private static void capture(WebView view, BooleanSupplier live, String post, String collector, ValueCallback<String> done, long deadline) {
         view.evaluateJavascript(collector + "\nwindow.__xaveCollector.capture();", encoded -> {
             if (!DRAWING.equals(encoded) || SystemClock.uptimeMillis() >= deadline) { done.onReceiveValue(encoded); return; }
             main.postDelayed(() -> {
-                if (page != null && page.equals(view.getUrl())) capture(view, page, collector, done, deadline);
+                if (!live.getAsBoolean()) return;
+                if (post != null && post.equals(ReaderDocument.postKey(view.getUrl()))) capture(view, live, post, collector, done, deadline);
                 else done.onReceiveValue(encoded);
             }, 200);
         });
