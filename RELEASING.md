@@ -49,5 +49,5 @@ F-Droid expects.
 
 Release builds use a different key from local debug builds. To switch an
 installed debug build to a release build, back up the library with
-**⋮ > Back up library**, uninstall the debug build, install the release build,
-then use **⋮ > Restore from backup**.
+**⋮ > Library files > Back up library**, uninstall the debug build, install the release build,
+then use **⋮ > Library files > Restore from backup**.

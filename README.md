@@ -17,9 +17,9 @@ Save posts, threads, articles, PDFs and selected text to read offline on Android
 - **No account.** No server, analytics, or ads.
 
 <p>
-  <img src="screenshots/library-light.png" width="240" alt="Library showing how far each item is read">
-  <img src="screenshots/reader-light.png" width="240" alt="Reading a saved blog post in the light theme">
-  <img src="screenshots/reader-dark.png" width="240" alt="Reading a saved thread in the dark theme">
+  <img src="screenshots/library-light.png" width="240" alt="Library with reading times and progress">
+  <img src="screenshots/reader-light.png" width="240" alt="Underlined highlights in a saved article">
+  <img src="screenshots/notes-dark.png" width="240" alt="Highlights and notes for the same article in dark mode">
 </p>
 
 ## Install
@@ -41,6 +41,8 @@ To look the page over first, touch it before it saves. Xave waits until you tap 
 | To | Do this |
 |---|---|
 | Save a link without leaving the app you're in | Share it to **Xave later**. Android can save it in the background. |
+| Highlight a passage or figure | Select text or open a figure in **Scroll**, then tap **Highlight**. |
+| Add a note or share a highlight | In the library, open **⋮ > [Notes](GUIDE.md#highlights-and-notes)**, choose an article and tap a highlight. |
 | Turn pages with volume buttons | **⋮ > Settings > Use volume keys** |
 | Save all your X bookmarks | **⋮ > Import > Import X bookmarks** |
 | Save a PDF | **⋮ > Import > Import PDF** |
@@ -60,7 +62,7 @@ The [user guide](GUIDE.md) covers every option, paid posts, and fixing a capture
 - X: single posts, threads by the post's author, and X Articles.
 - Substack, blogs, docs, newsletters and news articles, including pages without feeds.
 - GitHub READMEs and discussions, Reddit and Hacker News discussions, and visible YouTube transcripts.
-- Images and GIFs. A video keeps its still frame, linked to the original.
+- Images, GIFs and still copies of SVG charts and diagrams. A video keeps its still frame, linked to the original.
 - On X, quotes include the visible text and author when available. Replies by other accounts are left out.
 
 Check each capture. Xave saves what the page loaded and can't promise a complete thread. See [capture limits](GUIDE.md#capture-limits).
