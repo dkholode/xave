@@ -995,6 +995,10 @@ test('A blog post keeps the read time its publisher states, and gets none it can
   assert(minutes('<script type="application/ld+json">{"@type": "Article", "@id": "_:b0", "timeRequired": "PT2M"}</script>') === 2, 'Read a blank node as another page');
   const fragment = minutes('<script type="application/ld+json">[{"@type": "BlogPosting", "@id": "#related", "timeRequired": "PT14M"}, {"@type": "BlogPosting"}]</script>');
   assert(fragment === undefined, 'Took the read time of a related article that names only a fragment: ' + fragment);
+  const loop = minutes('<ul class="wp-block-post-template"><li class="wp-block-post"><a href="/other">Other post</a><span class="wp-block-post-time-to-read">12 minutes</span></li></ul>');
+  assert(loop === undefined, 'Took the read time of a post WordPress lists beside it: ' + loop);
+  const nested = minutes('<script type="application/ld+json">{"@type": "Article", "mainEntityOfPage": {"url": ["/other"]}, "timeRequired": "PT18M"}</script>');
+  assert(nested === undefined, 'Took the read time of an article whose page node lists another page: ' + nested);
   const sidebar = minutes('<aside><a href="/other">Other post</a><span class="byline-reading-time">6 min read</span></aside>');
   assert(sidebar === undefined, 'Took the read time of a post in the sidebar: ' + sidebar);
 });

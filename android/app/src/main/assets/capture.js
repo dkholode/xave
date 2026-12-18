@@ -34,8 +34,11 @@
     const stated = text => Number(/^[\s•·—–|]*(?:(?:est(?:imated|\.)? )?read(?:ing)? time:? ?)?(\d{1,4}) ?min(?:ute)?s?(?: read)?$/i
       .exec(clean(text).replace(/\s+/g, ' '))?.[1]) || 0;
     const fromWords = count => count > 0 ? Math.max(1, Math.round(count / 200)) : 0;
-    const ownBylines = selector => [...document.querySelectorAll(selector)].filter(el => !el.closest('aside')
-      && (!post || !el.closest('article') || el.closest('article').contains(post) || post.contains(el)));
+    // WordPress lists other posts, each with its own read time, in .wp-block-post entries that need not be <article>s.
+    const ownBylines = selector => [...document.querySelectorAll(selector)].filter(el => {
+      const owner = el.closest('article, .wp-block-post');
+      return !el.closest('aside') && (!post || !owner || owner.contains(post) || post.contains(el));
+    });
     const byline = selector => ownBylines(selector).map(el => stated(el.innerText)).find(m => m > 0) || 0;
     if (isX) {
       // X can leave an Article's byline unmarked, so any line of the Article's header that names a read time can state it.
@@ -57,7 +60,7 @@
     const canonical = document.querySelector('link[rel="canonical"][href]');
     const here = [location.href, canonical && safeLink(canonical.getAttribute('href'), pageBase())].filter(Boolean).map(route);
     // A JSON-LD property can hold a list, and a link as a node with an @id or url. An @id starting _: names no page.
-    const links = value => [].concat(value ?? []).flatMap(v => typeof v === 'string' ? [v] : [v?.['@id'], v?.url])
+    const links = value => [].concat(value ?? []).flatMap(v => typeof v === 'string' ? [v] : [].concat(v?.['@id'] ?? [], v?.url ?? []))
       .filter(name => typeof name === 'string' && !name.startsWith('_:'));
     const names = item => [...links(item.url), ...links(item['@id']), ...links(item.mainEntityOfPage)]
       .map(name => safeLink(name, location.href)).filter(Boolean).map(route);
