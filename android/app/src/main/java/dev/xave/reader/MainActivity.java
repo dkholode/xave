@@ -812,8 +812,7 @@ public class MainActivity extends Activity {
         try {
             JSONObject summary = new JSONObject(new String(Files.readAllBytes(new File(file + ".meta").toPath()), StandardCharsets.UTF_8));
             String q = query.toLowerCase(java.util.Locale.ROOT);
-            // Every row ends in its read time, so a search for "min" or "read" would find them all.
-            String detail = summary.optString("detail").replaceFirst("(^| · )\\d+ min$", "");
+            String detail = ReaderDocument.withoutReadTime(summary.optString("detail"));
             return summary.optString("title").toLowerCase(java.util.Locale.ROOT).contains(q)
                 || detail.toLowerCase(java.util.Locale.ROOT).contains(q);
         } catch (Exception e) { return false; }

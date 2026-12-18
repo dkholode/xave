@@ -339,6 +339,14 @@ public final class ReaderDocumentTest {
         assertEquals("@alice · 2 posts · 3 min", ReaderDocument.summary(longThread).getString("detail"));
     }
 
+    @Test public void searchLeavesOutARowsReadTime() throws Exception {
+        assertEquals("writer", ReaderDocument.withoutReadTime("writer · 16 min"));
+        assertEquals("@alice · 2 posts", ReaderDocument.withoutReadTime("@alice · 2 posts · 3 min"));
+        assertEquals("example.org · Article", ReaderDocument.withoutReadTime("example.org · Article · 5 min read"));
+        assertEquals("", ReaderDocument.withoutReadTime("12 min"));
+        assertEquals("admin.example.org", ReaderDocument.withoutReadTime("admin.example.org"));
+    }
+
     @Test public void aTableCountsTowardTheReadTimeOnce() throws Exception {
         String half = String.join(" ", Collections.nCopies(200, "cell"));
         JSONObject table = new JSONObject().put("kind", "table").put("text", half + "\t" + half)

@@ -168,6 +168,14 @@ final class ReaderDocument {
         return summary;
     }
 
+    /**
+     * A row's detail without the read time it ends in, which a search for "min" would otherwise find in every row. A row
+     * cached before its rebuild still reads "N min read".
+     */
+    static String withoutReadTime(String detail) {
+        return detail.replaceFirst("(^| · )\\d+ min( read)?$", "");
+    }
+
     /** Whether a cached library row was built by this version of summary(), so an older one is rebuilt from its item. */
     static boolean currentSummary(JSONObject summary) {
         return summary != null && summary.optInt("version") == SUMMARY_VERSION;
