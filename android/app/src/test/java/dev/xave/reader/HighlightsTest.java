@@ -143,6 +143,19 @@ public final class HighlightsTest {
                 new JSONObject().put("kind", "figure").put("quote", ""), new JSONObject().put("quote", "Passage."))));
     }
 
+    @Test public void highlightingAPassageAgainFindsTheOneAlreadySaved() throws Exception {
+        File dir = Highlights.dir(folder.getRoot());
+        JSONObject cats = doc("On cats", "https://example.com/cats");
+        Highlights.add(dir, cats, "a.json", highlight("purr", 10).put("note", "Loud"));
+        Highlights.add(dir, cats, "a.json", highlight("purr", 40));
+        JSONObject group = Highlights.group(dir, cats, "a.json");
+
+        assertEquals("Loud", Highlights.same(group, highlight("purr", 10)).optString("note"));
+        assertNull(Highlights.same(group, highlight("purr", 25)));
+        assertNull(Highlights.same(group, highlight("pur", 10)));
+        assertNull(Highlights.same(null, highlight("purr", 10)));
+    }
+
     @Test public void aFigureKeepsItsOwnCopyOfTheImageUntilItIsRemoved() throws Exception {
         File dir = Highlights.dir(folder.getRoot());
         File images = folder.newFolder("images", "article");

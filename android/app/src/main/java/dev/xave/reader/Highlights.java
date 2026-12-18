@@ -200,6 +200,17 @@ final class Highlights {
         return count;
     }
 
+    /** The highlight in group, which may be null, with the same quote at the same place as highlight, or null. */
+    static JSONObject same(JSONObject group, JSONObject highlight) {
+        JSONArray highlights = group == null ? null : group.optJSONArray("highlights");
+        for (int i = 0; highlights != null && i < highlights.length(); i++) {
+            JSONObject stored = highlights.optJSONObject(i);
+            if (stored != null && stored.optInt("at", -1) == highlight.optInt("at", -1)
+                && stored.optString("quote").equals(highlight.optString("quote"))) return stored;
+        }
+        return null;
+    }
+
     /** Adds highlight to the article's file, made if it has none, and returns the file's name. */
     static synchronized String add(File dir, JSONObject doc, String articleName, JSONObject highlight) throws Exception {
         JSONObject group = group(dir, doc, articleName);

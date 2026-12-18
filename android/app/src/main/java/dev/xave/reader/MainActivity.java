@@ -2634,8 +2634,12 @@ public class MainActivity extends Activity {
                 String find = pendingFind;
                 pendingFind = null;
                 view.postVisualStateCallback(0, new WebView.VisualStateCallback() {
+                    int waits;
                     @Override public void onComplete(long requestId) {
                         if (view != browser || load != documentLoads) return;
+                        // Right after Xave is installed or updated, the page can be drawn before it has a height, and
+                        // scrolling then lands at the top, which would be saved as where you are.
+                        if (view.getContentHeight() == 0 && waits++ < 40) { view.postDelayed(() -> onComplete(requestId), 50); return; }
                         if (restoreY >= 0) {
                             view.scrollTo(0, restoreY);
                             positioned = !foundOpen;
@@ -3109,12 +3113,17 @@ public class MainActivity extends Activity {
             try {
                 String text = Passages.text(doc);
                 JSONObject found = Highlights.anchor(text, text.substring(start, end), (float)start / text.length());
-                JSONObject mark = found != null ? found : new JSONObject().put("quote", text.substring(start, end).trim()).put("at", -1);
-                String group = Highlights.add(dir, doc, file.getName(), mark);
+                JSONObject stored = Highlights.group(dir, doc, file.getName());
+                JSONObject before = found == null ? null : Highlights.same(stored, found);
+                JSONObject mark = before != null ? before : found != null ? found : new JSONObject().put("quote", text.substring(start, end).trim()).put("at", -1);
+                String group = before != null ? stored.optString("name") : Highlights.add(dir, doc, file.getName(), mark);
                 JSONObject summary = ReaderDocument.summary(doc);
                 runOnUiThread(() -> {
                     if (paper != shown) return;
-                    shown.notice("Highlighted", new String[]{"Note", "Share", "Undo"}, new Runnable[]{
+                    if (before != null) shown.notice("Already highlighted", new String[]{"Note", "Share"}, new Runnable[]{
+                        () -> editNote(summary, group, mark, null),
+                        () -> shareHighlight(summary, group, mark)});
+                    else shown.notice("Highlighted", new String[]{"Note", "Share", "Undo"}, new Runnable[]{
                         () -> editNote(summary, group, mark, null),
                         () -> shareHighlight(summary, group, mark),
                         () -> removeHighlight(group, mark, this::refreshMarks)});
@@ -3151,7 +3160,7 @@ public class MainActivity extends Activity {
                 JSONObject summary = ReaderDocument.summary(doc);
                 runOnUiThread(() -> {
                     if (!reading(file)) return;
-                    showHighlighted(summary, group, mark);
+                    showHighlighted(summary, group, mark, false);
                     refreshMarks();
                 });
             } catch (Exception e) {
@@ -3173,13 +3182,15 @@ public class MainActivity extends Activity {
         io.execute(() -> {
             try {
                 JSONObject found = Highlights.anchor(Passages.text(doc), selected, near);
-                JSONObject mark = found != null ? found : new JSONObject().put("quote", selected.trim()).put("at", -1);
-                String group = Highlights.add(dir, doc, file.getName(), mark);
+                JSONObject stored = Highlights.group(dir, doc, file.getName());
+                JSONObject before = found == null ? null : Highlights.same(stored, found);
+                JSONObject mark = before != null ? before : found != null ? found : new JSONObject().put("quote", selected.trim()).put("at", -1);
+                String group = before != null ? stored.optString("name") : Highlights.add(dir, doc, file.getName(), mark);
                 JSONObject summary = ReaderDocument.summary(doc);
                 runOnUiThread(() -> {
                     if (found == null) Toast.makeText(this, "Saved to Notes, but its place in the article wasn't found.", Toast.LENGTH_LONG).show();
                     if (!reading(file)) return;
-                    showHighlighted(summary, group, mark);
+                    showHighlighted(summary, group, mark, before != null);
                     refreshMarks();
                 });
             } catch (Exception e) {
@@ -3188,17 +3199,22 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** Note, Share, and Undo for the highlight just made, in place of the reading progress for a few seconds. */
-    private void showHighlighted(JSONObject summary, String group, JSONObject mark) {
+    /**
+     * Note, Share, and Undo for the highlight just made, in place of the reading progress for a few seconds. again means
+     * mark was already saved, so there's nothing to undo.
+     */
+    private void showHighlighted(JSONObject summary, String group, JSONObject mark, boolean again) {
         LinearLayout bar = highlightBar;
         bar.removeAllViews();
-        TextView said = label("Highlighted", 16);
+        TextView said = label(again ? "Already highlighted" : "Highlighted", 16);
         bar.addView(said, new LinearLayout.LayoutParams(0, -2, 1));
         bar.addView(pill("Note", false, () -> { hideHighlighted(); editNote(summary, group, mark, null); }));
         bar.addView(gap());
         bar.addView(pill("Share", false, () -> { hideHighlighted(); shareHighlight(summary, group, mark); }));
-        bar.addView(gap());
-        bar.addView(pill("Undo", true, () -> { hideHighlighted(); removeHighlight(group, mark, this::refreshMarks); }));
+        if (!again) {
+            bar.addView(gap());
+            bar.addView(pill("Undo", true, () -> { hideHighlighted(); removeHighlight(group, mark, this::refreshMarks); }));
+        }
         findPrev.setVisibility(View.GONE); findNext.setVisibility(View.GONE); readingProgress.setVisibility(View.GONE);
         bar.setVisibility(View.VISIBLE);
         ui.removeCallbacks(hideHighlighted);
@@ -3377,7 +3393,7 @@ public class MainActivity extends Activity {
             TextView open = label("Open article", 14);
             open.setTypeface(Typeface.DEFAULT_BOLD); open.setMinHeight(dp(48)); open.setGravity(Gravity.CENTER);
             open.setPadding(dp(16), 0, dp(4), 0);
-            open.setOnClickListener(v -> openFromNotes(article, null));
+            open.setOnClickListener(v -> { if (noteRows == null || noteRows.chosen == null) openFromNotes(article, null); });
             announceAsButton(open);
             row.addView(open);
         }
