@@ -38,11 +38,14 @@
       && (!post || !el.closest('article') || el.closest('article').contains(post) || post.contains(el)));
     const byline = selector => ownBylines(selector).map(el => stated(el.innerText)).find(m => m > 0) || 0;
     if (isX) {
-      // X can leave an Article's byline unmarked, so any line in the Article outside its text can state the read time.
+      // X can leave an Article's byline unmarked, so any line of the Article's header that names a read time can state it.
+      // A timestamp, a quoted post, or what follows the Article's text is not its byline.
       const body = document.querySelector('[data-testid="twitterArticleRichTextView"], [data-article-part="body"]');
       const view = document.querySelector('[data-testid="twitterArticleReadView"]') || body?.closest('article');
-      const minutes = view ? [...view.querySelectorAll('*')].filter(el => !body?.contains(el) && !el.contains(body) && /\bmin/i.test(el.textContent))
-        .map(el => stated(el.innerText)).find(m => m > 0) || 0 : 0;
+      const header = el => !el.contains(body) && body.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING
+        && el.closest('article') === body.closest('article') && !el.closest('aside, time');
+      const minutes = view && body ? [...view.querySelectorAll('*')].filter(el => /\bread\b/i.test(el.textContent) && header(el))
+        .map(el => /\bread\b/i.test(el.innerText) ? stated(el.innerText) : 0).find(m => m > 0) || 0 : 0;
       return minutes > 0 ? {readMinutes: minutes} : {};
     }
     const label = [...document.querySelectorAll('meta[name^="twitter:label"]')].find(m => /\bread(ing)? time\b/i.test(m.content));
@@ -55,8 +58,9 @@
     const here = [location.href, canonical && safeLink(canonical.getAttribute('href'), pageBase())].filter(Boolean).map(route);
     const names = item => [item.url, item['@id'], item.mainEntityOfPage?.['@id'] ?? item.mainEntityOfPage]
       .map(name => typeof name === 'string' && safeLink(name, location.href)).filter(Boolean).map(route);
-    const named = articles.filter(item => names(item).some(name => here.includes(name)));
-    const own = articles.length === 1 ? articles[0] : named.length === 1 ? named[0] : null;
+    // An article that names another page is another post's, and one of two that name nothing may be either.
+    const candidates = articles.filter(item => names(item).every(name => here.includes(name)));
+    const own = candidates.length === 1 ? candidates[0] : null;
     const iso = /^PT(?=\d)(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?$/.exec(own?.timeRequired || '');
     // Substack keeps its post's data, word count included, in a JSON script that names the post by its slug.
     let substack = null;

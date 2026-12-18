@@ -335,10 +335,12 @@ public final class ReaderDocumentTest {
         assertEquals("@alice · 2 posts · 3 min read", ReaderDocument.summary(longThread).getString("detail"));
     }
 
-    @Test public void onlySummariesFromThisVersionAreCurrent() throws Exception {
-        assertTrue(ReaderDocument.currentSummary(ReaderDocument.summary(article())));
-        assertFalse(ReaderDocument.currentSummary(new JSONObject().put("title", "Old row").put("detail", "@bob · Article").put("source", "https://x.com/bob/status/9")));
-        assertFalse(ReaderDocument.currentSummary(null));
+    @Test public void aTableCountsTowardTheReadTimeOnce() throws Exception {
+        String half = String.join(" ", Collections.nCopies(200, "cell"));
+        JSONObject table = new JSONObject().put("kind", "table").put("text", half + "\t" + half)
+            .put("rows", new JSONArray().put(new JSONArray().put(new JSONObject().put("text", half)).put(new JSONObject().put("text", half))));
+        JSONObject post = new JSONObject().put("title", "Tables").put("source", "https://example.org/tables").put("blocks", new JSONArray().put(table));
+        assertEquals("example.org · Article · 2 min read", ReaderDocument.summary(post).getString("detail"));
     }
 
     @Test public void libraryRowsKeepTheSourceLink() throws Exception {

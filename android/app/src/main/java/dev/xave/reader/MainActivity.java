@@ -919,9 +919,7 @@ public class MainActivity extends Activity {
                 int token = generation;
                 io.execute(() -> {
                     try {
-                        JSONObject doc = readSavedDocument(article);
-                        JSONObject fresh = ReaderDocument.summary(doc);
-                        try { writeSummary(article, doc); } catch (Exception ignored) { }
+                        JSONObject fresh = DocumentFiles.summary(article);
                         runOnUiThread(() -> {
                             if (token == generation && article.equals(file) && !isFinishing()) title(fresh);
                         });
@@ -1160,7 +1158,7 @@ public class MainActivity extends Activity {
     private File findSaved(String key, boolean includeShortLink) {
         for (File file : newestFirst(library())) {
             try {
-                if (ReaderDocument.keys(savedSummary(file), includeShortLink).contains(key)) return file;
+                if (ReaderDocument.keys(DocumentFiles.summary(file), includeShortLink).contains(key)) return file;
             } catch (Exception ignored) { }
         }
         return null;
@@ -1178,19 +1176,9 @@ public class MainActivity extends Activity {
     private Set<String> storedKeys() {
         Set<String> keys = new HashSet<>();
         for (File file : newestFirst(library())) {
-            try { keys.addAll(ReaderDocument.keys(savedSummary(file), true)); } catch (Exception ignored) { }
+            try { keys.addAll(ReaderDocument.keys(DocumentFiles.summary(file), true)); } catch (Exception ignored) { }
         }
         return keys;
-    }
-
-    private JSONObject savedSummary(File file) throws Exception {
-        File meta = new File(file + ".meta");
-        JSONObject summary = meta.isFile() ? new JSONObject(new String(Files.readAllBytes(meta.toPath()), StandardCharsets.UTF_8)) : null;
-        if (ReaderDocument.currentSummary(summary)) return summary;
-        // Summaries written by an older summary() are rebuilt once from the saved article.
-        JSONObject doc = readSavedDocument(file);
-        try { writeSummary(file, doc); } catch (Exception ignored) { }
-        return ReaderDocument.summary(doc);
     }
 
     private void openOnline(String input) { openOnline(input, false); }
@@ -1802,7 +1790,7 @@ public class MainActivity extends Activity {
                 if (article == null) continue;
                 synchronized (deleting) {
                     try {
-                        if (ReaderDocument.article(savedSummary(article).optString("source"))) DocumentFiles.addFromPost(article, post);
+                        if (ReaderDocument.article(DocumentFiles.summary(article).optString("source"))) DocumentFiles.addFromPost(article, post);
                     } catch (Exception ignored) { }
                 }
             }
@@ -2179,7 +2167,7 @@ public class MainActivity extends Activity {
             File found = null;
             for (int i = 0; found == null && i < articles.size(); i++) {
                 File saved = findSaved(articles.get(i), true);
-                try { if (saved != null && ReaderDocument.article(savedSummary(saved).optString("source"))) found = saved; } catch (Exception ignored) { }
+                try { if (saved != null && ReaderDocument.article(DocumentFiles.summary(saved).optString("source"))) found = saved; } catch (Exception ignored) { }
             }
             if (found == null) found = article;
             File target = found != null ? found : postFile;

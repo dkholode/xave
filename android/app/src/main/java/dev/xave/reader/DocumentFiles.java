@@ -76,11 +76,30 @@ final class DocumentFiles {
         return renamed;
     }
 
-    /** A saved item's library row, rebuilt from the item when its summary is missing or built by an older summary(). */
+    /**
+     * A saved item's library row, rebuilt from the item and stored when its summary is missing, unreadable, or built by an
+     * older summary().
+     */
     static JSONObject summary(File article) throws Exception {
-        File meta = new File(article + ".meta");
-        JSONObject summary = meta.isFile() ? new JSONObject(read(meta)) : null;
-        return ReaderDocument.currentSummary(summary) ? summary : ReaderDocument.summary(new JSONObject(read(article)));
+        JSONObject cached = cachedSummary(article);
+        if (cached != null) return cached;
+        // Held from read to write, so a post the article starts standing in for meanwhile stays in its row.
+        synchronized (changing) {
+            cached = cachedSummary(article);
+            if (cached != null) return cached;
+            JSONObject fresh = ReaderDocument.summary(new JSONObject(read(article)));
+            try { writeAtomic(new File(article + ".meta"), fresh.toString()); } catch (Exception ignored) { }
+            return fresh;
+        }
+    }
+
+    private static JSONObject cachedSummary(File article) {
+        try {
+            JSONObject summary = new JSONObject(read(new File(article + ".meta")));
+            return ReaderDocument.currentSummary(summary) ? summary : null;
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /** Has a saved article stand in for post, so a link to the post finds it. The caller holds changing. */

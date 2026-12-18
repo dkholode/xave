@@ -50,6 +50,8 @@ public final class DocumentFilesTest {
         DocumentFiles.writeAtomic(new File(saved + ".meta"),
             new JSONObject().put("title", "A saved article").put("detail", "@bob · Article").put("source", "https://x.com/bob/status/9").toString());
         assertEquals("@bob · Article · 1 min read", DocumentFiles.summary(saved).getString("detail"));
+        Files.delete(saved.toPath());
+        assertEquals("@bob · Article · 1 min read", DocumentFiles.summary(saved).getString("detail"));
     }
 
     @Test public void failedAtomicReplacementKeepsThePreviousCopyAndNoTemporaryFile() throws Exception {

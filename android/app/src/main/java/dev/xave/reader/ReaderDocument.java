@@ -178,9 +178,27 @@ final class ReaderDocument {
     static int readMinutes(JSONObject document) {
         int stated = document.optInt("readMinutes");
         if (stated > 0) return stated;
+        int words = words(Passages.text(document));
+        // Passages repeats a table's cells after its text, which already holds them.
+        JSONArray blocks = document.optJSONArray("blocks");
+        for (int i = 0; blocks != null && i < blocks.length(); i++) {
+            JSONObject block = blocks.optJSONObject(i);
+            JSONArray rows = block == null || plainText(block).trim().isEmpty() ? null : block.optJSONArray("rows");
+            for (int r = 0; rows != null && r < rows.length(); r++) {
+                JSONArray row = rows.optJSONArray(r);
+                for (int c = 0; row != null && c < row.length(); c++) {
+                    JSONObject cell = row.optJSONObject(c);
+                    if (cell != null) words -= words(plainText(cell));
+                }
+            }
+        }
+        return words <= 0 ? 0 : Math.max(1, Math.round(words / 200f));
+    }
+
+    private static int words(String text) {
         int words = 0;
-        for (String word : Passages.text(document).split("\\s+")) if (WORD.matcher(word).find()) words++;
-        return words == 0 ? 0 : Math.max(1, Math.round(words / 200f));
+        for (String word : text.split("\\s+")) if (WORD.matcher(word).find()) words++;
+        return words;
     }
 
     /**

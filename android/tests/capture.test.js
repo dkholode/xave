@@ -665,8 +665,24 @@ test('Anonymous X status pages capture an inline X Article instead of its empty 
   assert(doc.blocks.find(b => b.kind === 'image')?.url === 'https://pbs.twimg.com/media/cover.jpg', 'Lost the Article cover');
   assert(doc.blocks.some(b => b.kind === 'heading' && b.text === 'Humans use interfaces'), 'Lost the article heading');
   assert(doc.blocks.some(b => b.kind === 'listItem' && b.text === 'First point'), 'Lost the article list');
-  assert(!/6 min read|4\.1K|\.x\{\}/.test(JSON.stringify(doc.blocks)), 'Captured page chrome'); 
+  assert(!/6 min read|4\.1K|\.x\{\}/.test(JSON.stringify(doc.blocks)), 'Captured page chrome');
   assert(doc.readMinutes === 6, 'Wrong X Article read time: ' + doc.readMinutes); f.close();
+});
+test('An X Article takes its read time only from a labelled line of its header', () => {
+  const minutes = (header, after = '') => {
+    const f = fixture(`<main><article><div dir="auto" class="whitespace-pre-wrap"></div><div><h1 data-article-part="title">Timed</h1>${header}<div data-article-part="body"><p>${paragraph}</p></div>${after}</div></article></main>`, `https://x.com/alice/status/${root}`);
+    const doc = f.capture(); f.close();
+    return doc.readMinutes;
+  };
+  assert(minutes('<div><time>5 min</time> · <span>4 min read</span></div>') === 4, 'Took a timestamp as the read time');
+  const unlabelled = minutes('<div><span>5 min</span></div>');
+  assert(unlabelled === undefined, 'Took an unlabelled time as the read time: ' + unlabelled);
+  const aside = minutes('<aside><span>8 min read</span></aside>');
+  assert(aside === undefined, 'Took the read time of an aside: ' + aside);
+  const quoted = minutes('<article><span>7 min read</span></article>');
+  assert(quoted === undefined, 'Took the read time of a quoted post: ' + quoted);
+  const after = minutes('', '<div><span>9 min read</span></div>');
+  assert(after === undefined, 'Took a read time from after the Article: ' + after);
 });
 test('X refuses a post with no readable text or images instead of saving only its timestamp', () => {
   const f = fixture(`<main><article><div dir="auto" class="whitespace-pre-wrap"></div><a href="https://m.x.com/alice/status/${root}?launch_app_store=true&ct=engagement_view_post">7:16 PM · Oct 22, 2026</a></article></main>`, `https://x.com/alice/status/${root}`);
@@ -964,6 +980,10 @@ test('A blog post keeps the read time its publisher states, and gets none it can
   assert(related === undefined, 'Took a read time from one of several articles the page declares: ' + related);
   const untimed = minutes(`<script type="application/ld+json">[${posting('https://example.org/related', 'PT12M')}, ${posting('https://example.org/post')}]</script>`);
   assert(untimed === undefined, 'Gave an untimed article the read time of a related one: ' + untimed);
+  const elsewhere = minutes(`<script type="application/ld+json">${posting('/related', 'PT18M')}</script>`);
+  assert(elsewhere === undefined, 'Took the read time of the one article the page declares for another page: ' + elsewhere);
+  const fragment = minutes('<script type="application/ld+json">[{"@type": "BlogPosting", "@id": "#related", "timeRequired": "PT14M"}, {"@type": "BlogPosting"}]</script>');
+  assert(fragment === undefined, 'Took the read time of a related article that names only a fragment: ' + fragment);
   const sidebar = minutes('<aside><a href="/other">Other post</a><span class="byline-reading-time">6 min read</span></aside>');
   assert(sidebar === undefined, 'Took the read time of a post in the sidebar: ' + sidebar);
 });
