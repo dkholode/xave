@@ -6,19 +6,29 @@ import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
+import android.os.Build;
 import android.text.Layout;
+import android.text.SpannableString;
+import android.text.Spanned;
 import android.text.StaticLayout;
 import android.text.TextPaint;
+import android.text.style.UnderlineSpan;
+import android.view.ActionMode;
+import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.Menu;
+import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.Window;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 final class PaperReader extends Dialog {
@@ -26,12 +36,22 @@ final class PaperReader extends Dialog {
     private final SharedPreferences prefs;
     private final File file;
     private final String text;
-    private final TextView body, progress;
+    private final TextView body, progress, previous, next;
     private final LinearLayout top, bottom;
     private final List<Integer> pages = new ArrayList<>();
     private final boolean dark;
     private int page, offset, width, height;
     private boolean hidden;
+    // Highlights as [start, end) in text, underlined on the page that shows them.
+    private List<int[]> marks = Collections.emptyList();
+    private ActionMode selection;
+    // A tap that only clears a selection doesn't turn the page.
+    private boolean selectedAtDown;
+    // When the last tap was handled, and whether the current touch came soon enough after to be taps alone, which the
+    // text would otherwise read as a double tap that selects a word.
+    private long tappedAt;
+    private boolean tapsOnly;
+    private final Runnable restoreBottom = this::restoreBottom;
 
     // Layout's constants work on Android 8. The equivalent LineBreaker constants need Android 10.
     @android.annotation.SuppressLint("WrongConstant")
@@ -51,18 +71,25 @@ final class PaperReader extends Dialog {
         top = row(root);
         control(top, "Back", this::cancel);
         control(top, "Options", this::options);
+        // Selectable text takes taps for itself, so page turns come from single taps seen before it does.
+        GestureDetector taps = new GestureDetector(activity, new GestureDetector.SimpleOnGestureListener() {
+            @Override public boolean onSingleTapUp(MotionEvent event) {
+                if (selectedAtDown) return false;
+                tappedAt = event.getEventTime();
+                tap(event.getX());
+                return false;
+            }
+        });
+        // Every tap turns a page, including the second of two quick ones.
+        taps.setOnDoubleTapListener(null);
         body = new TextView(activity) {
             @Override public boolean dispatchTouchEvent(MotionEvent event) {
-                if (event.getActionMasked() == MotionEvent.ACTION_DOWN) touchX = event.getX();
-                if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) touchX = Float.NaN;
-                return super.dispatchTouchEvent(event);
-            }
-
-            @Override public boolean performClick() {
-                if (Float.isNaN(touchX)) touchX = getWidth() / 2f;
-                boolean handled = super.performClick();
-                touchX = Float.NaN;
-                return handled;
+                if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                    selectedAtDown = hasSelection();
+                    tapsOnly = event.getEventTime() - tappedAt < ViewConfiguration.getDoubleTapTimeout();
+                }
+                taps.onTouchEvent(event);
+                return tapsOnly || super.dispatchTouchEvent(event);
             }
         };
         body.setTypeface(Typeface.SERIF);
@@ -72,23 +99,72 @@ final class PaperReader extends Dialog {
         body.setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE);
         body.setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE);
         body.setIncludeFontPadding(false);
+        body.setTextIsSelectable(true);
+        body.setHighlightColor(dark ? 0x66FFFFFF : 0x40000000);
+        body.setCustomSelectionActionModeCallback(new ActionMode.Callback() {
+            @Override public boolean onCreateActionMode(ActionMode mode, Menu menu) {
+                selection = mode;
+                menu.add(Menu.NONE, R_HIGHLIGHT, 0, "Highlight");
+                return true;
+            }
+            @Override public boolean onPrepareActionMode(ActionMode mode, Menu menu) { return false; }
+            @Override public boolean onActionItemClicked(ActionMode mode, MenuItem item) {
+                if (item.getItemId() != R_HIGHLIGHT) return false;
+                int start = pages.get(page), from = Math.min(body.getSelectionStart(), body.getSelectionEnd()),
+                    to = Math.max(body.getSelectionStart(), body.getSelectionEnd());
+                mode.finish();
+                if (!text.substring(start + from, start + to).trim().isEmpty()) activity.highlightPassage(start + from, start + to);
+                return true;
+            }
+            @Override public void onDestroyActionMode(ActionMode mode) { if (selection == mode) selection = null; }
+        });
         root.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
         bottom = row(root);
-        control(bottom, "Previous", () -> turn(-1));
+        previous = control(bottom, "Previous", () -> turn(-1));
         progress = control(bottom, "", null);
-        control(bottom, "Next", () -> turn(1));
+        next = control(bottom, "Next", () -> turn(1));
         body.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
             if (width != r-l || height != b-t) { width = r-l; height = b-t; paginate(); }
-        });
-        body.setOnClickListener(v -> {
-            float x = touchX / Math.max(1, width);
-            if (x > .33f && x < .67f) fullScreen(!hidden);
-            else turn((x < .33f) == prefs.getBoolean("reverseTaps", false) ? 1 : -1);
         });
         setContentView(root);
     }
 
-    private float touchX = Float.NaN;
+    private static final int R_HIGHLIGHT = 1;
+
+    private void tap(float touchX) {
+        float x = touchX / Math.max(1, width);
+        if (x > .33f && x < .67f) fullScreen(!hidden);
+        else turn((x < .33f) == prefs.getBoolean("reverseTaps", false) ? 1 : -1);
+    }
+
+    /** Underlines these ranges of the text, on this page and the ones you turn to. */
+    void mark(List<int[]> ranges) {
+        marks = ranges;
+        if (!pages.isEmpty()) showAt(offset);
+    }
+
+    /** Shows label and actions in place of the page controls for a few seconds. */
+    void notice(String label, String[] actions, Runnable[] runs) {
+        bottom.removeCallbacks(restoreBottom);
+        bottom.removeAllViews();
+        TextView said = control(bottom, label, null);
+        said.setTypeface(Typeface.DEFAULT);
+        for (int i = 0; i < actions.length; i++) {
+            Runnable run = runs[i];
+            control(bottom, actions[i], () -> { restoreBottom(); run.run(); });
+        }
+        if (hidden) fullScreen(false);
+        bottom.postDelayed(restoreBottom, activity.highlightedTime());
+    }
+
+    private void restoreBottom() {
+        bottom.removeCallbacks(restoreBottom);
+        if (progress.getParent() == bottom) return;
+        bottom.removeAllViews();
+        bottom.addView(previous);
+        bottom.addView(progress);
+        bottom.addView(next);
+    }
     private int dp(int n) { return (int)(n * getContext().getResources().getDisplayMetrics().density); }
     private void toast(String message) { Toast.makeText(activity, message, Toast.LENGTH_LONG).show(); }
 
@@ -160,7 +236,13 @@ final class PaperReader extends Dialog {
         int index = java.util.Collections.binarySearch(pages, offset);
         page = index >= 0 ? index : Math.max(0, -index - 2);
         int start = pages.get(page), end = page + 1 < pages.size() ? pages.get(page + 1) : text.length();
-        body.setText(text.substring(start, end));
+        if (selection != null) selection.finish();
+        SpannableString shown = new SpannableString(text.substring(start, end));
+        for (int[] mark : marks) {
+            int from = Math.max(mark[0], start), to = Math.min(mark[1], end);
+            if (from < to) shown.setSpan(new Marked(), from - start, to - start, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        body.setText(shown);
         progress.setText(String.format(java.util.Locale.getDefault(), "%d / %d", page + 1, pages.size()));
     }
 
@@ -187,6 +269,14 @@ final class PaperReader extends Dialog {
             return true;
         }
         return super.dispatchKeyEvent(event);
+    }
+
+    /** A thicker underline than a link's, where Android lets it be set; no fill, which dithers on e-ink. */
+    private final class Marked extends UnderlineSpan {
+        @Override public void updateDrawState(TextPaint paint) {
+            super.updateDrawState(paint);
+            if (Build.VERSION.SDK_INT >= 29) paint.underlineThickness = dp(2);
+        }
     }
 
     private void save(boolean done) {

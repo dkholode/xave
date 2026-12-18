@@ -8,6 +8,7 @@ Everything Xave does, by task. For a quick start, see the [README](README.md).
 - [Paid posts](#paid-posts)
 - [Fix a capture](#fix-a-capture)
 - [Read](#read)
+- [Highlights and notes](#highlights-and-notes)
 - [Follow new posts and changes](#follow-new-posts-and-changes)
 - [Manage your library](#manage-your-library)
 - [Back up, restore, and sign out](#back-up-restore-and-sign-out)
@@ -93,6 +94,18 @@ Open **⋮ > Settings** from the library or reader to change text size, theme, p
 - **Export** saves a self-contained HTML file, or opens Android's Print / Save as PDF dialog if a print service is installed.
 - **Theme** follows your system's dark mode by default. Choose **Light** on e-ink screens for the sharpest text.
 
+## Highlights and notes
+
+- Select text and tap **Highlight** in the text menu. **Note**, **Share** and **Undo** show for a few seconds where the page controls were. Highlighting the same passage again shows **Already highlighted** instead of saving a copy. In **Scroll**, a selection longer than 1,000 characters is cut off at that length.
+- In **Scroll**, tap a figure and tap **Highlight** at the top to keep it. Sharing a figure sends its image with its caption, title and link.
+- Highlighted text is underlined in both reading modes. A highlighted figure has a rule beside it.
+- **⋮ > Notes** in the library lists the articles you've highlighted, most recent first. Tap one to see its highlights in the order they appear in it. In an article, **⋮ > Highlights** opens the same page, and Back returns to where you were reading.
+- Tap a highlight for **Open in article**, **Share**, **Note** and **Delete**. Sharing sends the passage, your note, and the article's title and link. **Open article** under the title opens it where you left off.
+- **Share** at the top of an article's page sends all of its highlights at once as text, with any notes, under the title and above the link. Figures appear as their captions.
+- To share or delete several, long-press a highlight, or an article in the list to pick all of its highlights, tap others, then tap **Share** or **Delete**. Back stops selecting.
+- In **Scroll**, a word or short phrase that repeats a line or two away can be marked on the copy next to the one you pressed. Select a few more words to mark the exact place.
+- Highlights stay when you delete an article. Save its link again to read it from Notes.
+
 ## Follow new posts and changes
 
 - Choose **⋮ > Follow feed** in an article that declares an RSS or Atom feed. You can also paste a feed address in **⋮ > Following > Add feed**. Xave queues the first entry initially and new entries on later checks. Adding the same address again keeps your subscription and its history.
@@ -112,7 +125,7 @@ Open **⋮ > Settings** from the library or reader to change text size, theme, p
 
 ## Back up, restore, and sign out
 
-- **⋮ > Library files > Back up library** saves articles, images and reading progress to one ZIP file.
+- **⋮ > Library files > Back up library** saves articles, images, highlights and reading progress to one ZIP file.
 - **⋮ > Library files > Send library** opens Android's share sheet with the same kind of ZIP. Send it only to a destination you trust. Anyone with the file can read it. Sign-ins stay on this device.
 - On the receiving device, choose **⋮ > Library files > Restore from backup** and select the ZIP. Xave adds missing items. For the same saved copy, it keeps the furthest reading position. Repeat the transfer to bring over later saves.
 - Uninstalling the app or clearing its data deletes the library.

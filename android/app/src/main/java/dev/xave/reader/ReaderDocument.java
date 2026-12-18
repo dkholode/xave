@@ -12,6 +12,8 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.time.format.FormatStyle;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -28,7 +30,7 @@ import org.json.JSONObject;
 
 final class ReaderDocument {
     // capture.js titles every thread capture this way, so it identifies threads in old and new saves alike.
-    private static final Pattern THREAD_TITLE = Pattern.compile("@([A-Za-z0-9_]{1,15}) · (\\d+) posts?");
+    static final Pattern THREAD_TITLE = Pattern.compile("@([A-Za-z0-9_]{1,15}) · (\\d+) posts?");
     private static final Pattern PLACEHOLDER = Pattern.compile("\\[(.+)\\]", Pattern.DOTALL);
     private static final Pattern STATUS_PATH = Pattern.compile("/(?:[^/]+|i/web)/status(?:es)?/(\\d+)");
     private static final Pattern ARTICLE_PATH = Pattern.compile("/(?:i|[^/]+)/article/(\\d+)");
@@ -67,6 +69,10 @@ final class ReaderDocument {
         // Print has no sideways scroll, so a wide table breaks words to fit the page instead of losing columns.
         + "@media print{.table{overflow:visible}th,td{overflow-wrap:anywhere;padding:2px 4px}}"
         + ".print-info{font:11px/1.4 sans-serif;margin-top:32px}";
+
+    /** Highlights in the reader, never in exports. Underlined rather than shaded, since e-ink shows a tint as muddy grey. */
+    private static final String MARKS = "mark{background:none;color:inherit;text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:3px}"
+        + "figure.marked{border-left:3px solid currentColor;padding-left:10px}";
 
     /**
      * A stored image as the page shows it. lift above 1 brightens it on screen, never in print. still, when set, is the
@@ -493,14 +499,21 @@ final class ReaderDocument {
     }
 
     private static String inline(JSONObject block) {
+        return inline(block, Collections.emptyList());
+    }
+
+    /** marks are ranges in the block's plainText. */
+    private static String inline(JSONObject block, List<int[]> marks) {
         JSONArray runs = block.optJSONArray("runs");
         if (runs != null && runs.length() != 0) {
             StringBuilder html = new StringBuilder();
+            int offset = 0;
 
             for(int i = 0; i < runs.length(); ++i) {
                 JSONObject run = runs.optJSONObject(i);
                 if (run != null) {
-                    String text = escape(run.optString("text"));
+                    String text = marked(run.optString("text"), offset, marks);
+                    offset += run.optString("text").length();
                     if (run.optBoolean("code")) {
                         text = "<code>" + text + "</code>";
                     }
@@ -523,8 +536,28 @@ final class ReaderDocument {
 
             return html.toString();
         } else {
-            return escape(block.optString("text"));
+            return marked(block.optString("text"), 0, marks);
         }
+    }
+
+    /** text, escaped, with what marks cover in mark tags. text starts at offset in the string the marks are ranges of. */
+    private static String marked(String text, int offset, List<int[]> marks) {
+        StringBuilder html = new StringBuilder();
+        int at = 0;
+        while (at < text.length()) {
+            boolean on = covered(offset + at, marks);
+            int end = at + 1;
+            while (end < text.length() && covered(offset + end, marks) == on) end++;
+            String part = escape(text.substring(at, end));
+            html.append(on ? "<mark>" + part + "</mark>" : part);
+            at = end;
+        }
+        return html.toString();
+    }
+
+    private static boolean covered(int at, List<int[]> marks) {
+        for (int[] mark : marks) if (mark[0] <= at && at < mark[1]) return true;
+        return false;
     }
 
     /** Site cookies go only to images on the captured page's own host, never to hosts a page names. */
@@ -634,6 +667,14 @@ final class ReaderDocument {
         return html(document, dark, false, saving, false, image);
     }
 
+    /**
+     * marks are ranges in Passages.text(document) shown highlighted, and figures the image files shown highlighted.
+     * Table cells aren't marked: a table's text in Passages repeats its cells, so a range can't name the cell it covers.
+     */
+    static String html(JSONObject document, boolean dark, boolean saving, Function<String, Picture> image, List<int[]> marks, Set<String> figures) {
+        return html(document, dark, false, saving, false, image, marks, figures);
+    }
+
     private static String html(JSONObject document, boolean dark, boolean export, boolean saving, Function<String, Picture> image) {
         return html(document, dark, export, saving, false, image);
     }
@@ -644,11 +685,17 @@ final class ReaderDocument {
     }
 
     private static String html(JSONObject document, boolean dark, boolean export, boolean saving, boolean xml, Function<String, Picture> image) {
+        return html(document, dark, export, saving, xml, image, Collections.emptyList(), Collections.emptySet());
+    }
+
+    private static String html(JSONObject document, boolean dark, boolean export, boolean saving, boolean xml, Function<String, Picture> image,
+            List<int[]> marks, Set<String> figures) {
+        Map<JSONObject, List<int[]>> blockMarks = blockMarks(document, marks);
         String title = document.optString("title");
         Matcher thread = THREAD_TITLE.matcher(title);
         boolean isThread = thread.matches();
         StringBuilder html = new StringBuilder(xml ? "<?xml version='1.0' encoding='utf-8'?><!DOCTYPE html><html xmlns='http://www.w3.org/1999/xhtml'><head><meta charset='utf-8'/><title>"
-            + escape(title) + "</title><style>" + STYLE + "</style></head><body>" : "<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; img-src data: 'self'; media-src data: 'self'; style-src 'unsafe-inline'\"><title>" + escape(title) + "</title><style>" + STYLE + (export ? "" : ".print-info{display:none}@media print{.print-info{display:block}}") + (dark ? "@media screen{body{color:#eee;background:#000}a{color:#eee}hr{border-top-color:#eee}}" : "") + "</style></head><body>");
+            + escape(title) + "</title><style>" + STYLE + "</style></head><body>" : "<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; img-src data: 'self'; media-src data: 'self'; style-src 'unsafe-inline'\"><title>" + escape(title) + "</title><style>" + STYLE + (export ? "" : ".print-info{display:none}@media print{.print-info{display:block}}" + MARKS) + (dark ? "@media screen{body{color:#eee;background:#000}a{color:#eee}hr{border-top-color:#eee}}" : "") + "</style></head><body>");
         String source = document.optString("source");
         String open = webUrl(source) ? "<a href=\"" + escape(source) + "\">Open original</a>" : "";
         String byline;
@@ -685,7 +732,7 @@ final class ReaderDocument {
                 }
                 List<JSONObject> body = new ArrayList<>(posts.get(i));
                 body.remove(link);
-                renderBlocks(html, document, body, image, !export, saving, xml);
+                renderBlocks(html, document, body, image, !export, saving, xml, blockMarks, figures);
             }
         } else if (blocks != null) {
             List<JSONObject> all = new ArrayList<>();
@@ -693,7 +740,7 @@ final class ReaderDocument {
                 JSONObject block = blocks.optJSONObject(i);
                 if (block != null) all.add(block);
             }
-            renderBlocks(html, document, all, image, !export, saving, xml);
+            renderBlocks(html, document, all, image, !export, saving, xml, blockMarks, figures);
         }
 
         String savedAt = document.optString("savedAt");
@@ -709,6 +756,31 @@ final class ReaderDocument {
         return text.replaceAll("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\uFFFE\\uFFFF]", "");
     }
 
+    /**
+     * marks, ranges in Passages.text(document), as ranges in the string each block shows: its plainText, or its quotation.
+     * Passages trims a block's plainText, so a range there starts past the whitespace the trim removed.
+     */
+    private static Map<JSONObject, List<int[]>> blockMarks(JSONObject document, List<int[]> marks) {
+        Map<JSONObject, List<int[]>> shown = new IdentityHashMap<>();
+        JSONArray blocks = document.optJSONArray("blocks");
+        if (marks.isEmpty() || blocks == null) return shown;
+        int[] starts = Passages.starts(document);
+        for (int i = 0; i < starts.length; i++) {
+            JSONObject block = blocks.optJSONObject(i);
+            if (starts[i] < 0 || "table".equals(block.optString("kind")) || "image".equals(block.optString("kind"))) continue;
+            String quote = quotation(document, block), text = quote.isEmpty() ? plainText(block) : quote;
+            int lead = 0, length = quote.isEmpty() ? text.trim().length() : text.length();
+            while (quote.isEmpty() && lead < text.length() && text.charAt(lead) <= ' ') lead++;
+            List<int[]> ranges = new ArrayList<>();
+            for (int[] mark : marks) {
+                int from = Math.max(mark[0], starts[i]), to = Math.min(mark[1], starts[i] + length);
+                if (from < to) ranges.add(new int[] {from - starts[i] + lead, to - starts[i] + lead});
+            }
+            if (!ranges.isEmpty()) shown.put(block, ranges);
+        }
+        return shown;
+    }
+
     static String quotation(JSONObject document, JSONObject block) {
         JSONArray quotes = document.optJSONArray("quotes");
         JSONObject quote = quotes == null ? null : quotes.optJSONObject(block.optInt("quote", -1));
@@ -718,18 +790,20 @@ final class ReaderDocument {
     }
 
     /** Consecutive list items share open lists, so screen readers announce them as lists; other blocks close every open list. */
-    private static void renderBlocks(StringBuilder html, JSONObject document, List<JSONObject> blocks, Function<String, Picture> image, boolean zoom, boolean saving, boolean xml) {
+    private static void renderBlocks(StringBuilder html, JSONObject document, List<JSONObject> blocks, Function<String, Picture> image, boolean zoom, boolean saving, boolean xml,
+            Map<JSONObject, List<int[]>> blockMarks, Set<String> figures) {
         List<String> open = new ArrayList<>();
         for (JSONObject block : blocks) {
+            List<int[]> marks = blockMarks.containsKey(block) ? blockMarks.get(block) : Collections.emptyList();
             if (!"listItem".equals(block.optString("kind"))) {
                 closeLists(html, open, 0);
                 String quote = quotation(document, block);
                 if (!quote.isEmpty()) {
-                    html.append("<blockquote>").append(escape(quote));
+                    html.append("<blockquote>").append(marked(quote, 0, marks));
                     String link = block.optString("url");
                     if (webUrl(link)) html.append("\n<a href=\"").append(escape(link)).append("\">Quoted post</a>");
                     html.append("</blockquote>");
-                } else block(html, block, image, zoom, saving, xml);
+                } else block(html, block, image, zoom, saving, xml, marks, figures.contains(block.optString("file")));
                 continue;
             }
             int depth = Math.max(1, Math.min(8, block.optInt("depth", 1)));
@@ -748,7 +822,7 @@ final class ReaderDocument {
                 open.add(tag);
                 if (open.size() < depth) html.append("<li>");
             }
-            html.append(ordered ? "<li value=\"" + marker.substring(0, marker.length() - 1) + "\">" : "<li>").append(inline(block));
+            html.append(ordered ? "<li value=\"" + marker.substring(0, marker.length() - 1) + "\">" : "<li>").append(inline(block, marks));
         }
         closeLists(html, open, 0);
     }
@@ -757,8 +831,9 @@ final class ReaderDocument {
         while (open.size() > level) html.append("</li></").append(open.remove(open.size() - 1)).append('>');
     }
 
-    private static void block(StringBuilder html, JSONObject block, Function<String, Picture> image, boolean zoom, boolean saving, boolean xml) {
-        String text = inline(block);
+    private static void block(StringBuilder html, JSONObject block, Function<String, Picture> image, boolean zoom, boolean saving, boolean xml,
+            List<int[]> marks, boolean markedFigure) {
+        String text = inline(block, marks);
         switch (block.optString("kind")) {
             case "divider":
                 html.append(xml ? "<hr/>" : "<hr>");
@@ -796,7 +871,7 @@ final class ReaderDocument {
                 html.append("<h").append(level).append(">").append(text).append("</h").append(level).append(">");
                 break;
             case "code":
-                html.append("<pre>").append(escape(block.optString("text"))).append("</pre>");
+                html.append("<pre>").append(marked(block.optString("text"), 0, marks)).append("</pre>");
                 break;
             case "quote":
                 html.append("<blockquote>").append(text).append("</blockquote>");
@@ -813,9 +888,10 @@ final class ReaderDocument {
                 // The original's link, kept for videos, whose poster frame alone is saved.
                 String original = webUrl(block.optString("link")) ? escape(block.optString("link")) : null;
                 String caption = original == null ? text : "<a href=\"" + original + "\">" + text + "</a>";
+                String figure = markedFigure ? "<figure class='marked'>" : "<figure>";
                 if (clip != null) {
                     // Controls instead of autoplay, so an e-ink screen stays still until the reader taps play.
-                    html.append("<figure><video src=\"").append(clip.src).append('"');
+                    html.append(figure).append("<video src=\"").append(clip.src).append('"');
                     if (picture != null) html.append(" poster=\"").append(picture.src).append('"');
                     html.append(" controls loop muted playsinline preload=\"metadata\" aria-label=\"").append(text).append("\"></video></figure>");
                 } else if (picture != null) {
@@ -823,7 +899,7 @@ final class ReaderDocument {
                     String img = "<img src=\"" + (picture.still != null ? picture.still : picture.src) + "\" alt=\"" + text + "\""
                         + (picture.width > 0 && picture.height > 0 ? " width=\"" + picture.width + "\" height=\"" + picture.height + "\"" : "")
                         + (picture.lift > 1 ? " style=\"--lift:" + String.format(Locale.ROOT, "%.3f", picture.lift) + "\"" : "") + (xml ? "/>" : ">");
-                    html.append("<figure>").append(zoom ? "<a href=\"" + picture.src + "\">" + img + "</a>" : img);
+                    html.append(figure).append(zoom ? "<a href=\"" + picture.src + "\">" + img + "</a>" : img);
                     String label = !text.isEmpty() && !"Image".equals(text) ? caption : "";
                     // Tapping opens the image full size, which plays an animated one.
                     if (picture.still != null && zoom) label += (label.isEmpty() ? "" : " · ") + "GIF, tap to play";
@@ -833,7 +909,7 @@ final class ReaderDocument {
                 } else if (saving && block.optInt("width") > 0 && block.optInt("height") > 0) {
                     // The page's size for the image, so the article doesn't shift when the downloaded image replaces this.
                     int width = block.optInt("width"), height = block.optInt("height");
-                    html.append("<figure><div class='pending' style='width:").append(width).append("px;aspect-ratio:").append(width).append('/').append(height)
+                    html.append(figure).append("<div class='pending' style='width:").append(width).append("px;aspect-ratio:").append(width).append('/').append(height)
                         .append("'>Saving image…</div>");
                     // The caption the downloaded image gets, so it takes the same lines now.
                     if (!text.isEmpty() && !"Image".equals(text)) html.append("<figcaption>").append(caption).append("</figcaption>");

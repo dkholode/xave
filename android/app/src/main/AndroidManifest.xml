@@ -57,6 +57,12 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+        <activity
+            android:name="dev.xave.reader.HighlightText"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay" />
         <!-- No window and its own empty task, so sharing to it never brings Xave forward. -->
         <activity
             android:name="dev.xave.reader.ShareLater"
