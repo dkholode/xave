@@ -1295,6 +1295,46 @@ testAsync('Two placements of one shape keep their own colors', async () => {
   assert(at(150 / 400) === '200,0,0,255' && at(300 / 400) === '0,0,200,255', 'Placements lost their colors: ' + at(150 / 400) + ' / ' + at(300 / 400));
   f.close();
 });
+// The color at (x, y), as fractions of the figure's size, of a saved figure.
+async function colorAt(figure, x, y) {
+  const png = new Image();
+  png.src = figure.url;
+  await png.decode();
+  const canvas = document.createElement('canvas');
+  canvas.width = png.width; canvas.height = png.height;
+  const pixels = canvas.getContext('2d');
+  pixels.drawImage(png, 0, 0);
+  return [...pixels.getImageData(Math.round(x * png.width), Math.round(y * png.height), 1, 1).data].join();
+}
+testAsync('A definition keeps the paint it sets, even the one it would inherit, and stays hidden where the page hides it', async () => {
+  const f = fixture(`${feed}<style>.ink{fill:rgb(0,0,0)} .gone{display:none}</style><article><h1>Marks</h1><p>${paragraph}</p>`
+    + `<svg width="400" height="100" viewBox="0 0 400 100"><defs><rect id="ink" class="ink" width="100" height="100"/>`
+    + `<g id="pair"><rect width="100" height="100" fill="rgb(0,0,200)"/><rect class="gone" width="100" height="100" fill="rgb(200,0,0)"/></g></defs>`
+    + `<use href="#ink" x="50" fill="rgb(200,0,0)"/><use href="#pair" x="250"/></svg></article>`);
+  const figure = (await drawnCapture(f)).blocks.find(b => b.kind === 'image');
+  assert(figure, 'Lost the chart');
+  const ink = await colorAt(figure, 100 / 400, 1 / 2), pair = await colorAt(figure, 300 / 400, 1 / 2);
+  assert(ink === '0,0,0,255' && pair === '0,0,200,255', 'Wrong definitions: ' + ink + ' / ' + pair);
+  f.close();
+});
+testAsync('A shape sized by the stylesheet keeps its size', async () => {
+  const f = fixture(`${feed}<style>.bar{x:100px;width:100px;height:100px;fill:rgb(200,0,0)}</style><article><h1>Sized</h1><p>${paragraph}</p>`
+    + `<svg width="400" height="100" viewBox="0 0 400 100"><rect class="bar"/></svg></article>`);
+  const figure = (await drawnCapture(f)).blocks.find(b => b.kind === 'image');
+  assert(figure && await colorAt(figure, 150 / 400, 1 / 2) === '200,0,0,255' && await colorAt(figure, 50 / 400, 1 / 2) === '255,255,255,255', 'Lost the bar\'s size');
+  f.close();
+});
+testAsync('A chart that changes while it draws saves its picture and description from the same moment', async () => {
+  const f = charted();
+  assert(f.capture().pending, 'Did not wait for the chart');
+  f.doc.querySelector('[role="img"]').setAttribute('aria-label', 'Blue chart');
+  f.doc.documentElement.style.setProperty('--bar', 'rgb(0,0,200)');
+  let doc = JSON.parse(f.doc.defaultView.__xaveCollector.capture(true));
+  for (let i = 0; doc.pending && i < 50; i++) { await pause(100); doc = JSON.parse(f.doc.defaultView.__xaveCollector.capture(true)); }
+  const figure = doc.blocks.find(b => b.kind === 'image');
+  assert(figure && figure.text === 'Bar chart of weekly merges' && await colorAt(figure, 3 / 8, 1 / 4) === '200,0,0,255', 'Mixed moments: ' + figure?.text);
+  f.close();
+});
 test('A collector reading part of a page, as on MDN, keeps an SVG\'s labels as text', () => {
   const f = fixture('<main id="content"><div><h1>Charts</h1><section class="content-section"><p>' + paragraph + '</p>'
     + '<svg width="300" height="100"><text x="10" y="50">Weekly total</text></svg></section></div></main>', 'https://developer.mozilla.org/en-US/docs/Web/SVG/Charts');

@@ -286,7 +286,7 @@
   // An SVG figure saves as a PNG drawn from a copy of it. The copy carries each part's colors and type as the page
   // computed them, since an SVG drawn on its own loses the page's stylesheet, and the CSS variables a chart colors itself
   // with. Drawing takes a moment, so capture() asks the app to wait while it runs; drawn holds each result, or null for
-  // a figure that couldn't be drawn, until that capture finishes.
+  // a figure that couldn't be drawn, for the capture that started it.
   let drawn = new WeakMap();
   const svgSpace = 'http://www.w3.org/2000/svg';
   const drawStyles = ['fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-dasharray',
@@ -295,6 +295,11 @@
     'transform', 'transform-origin', 'transform-box',
     'shape-rendering', 'visibility', 'font-family', 'font-size', 'font-weight', 'font-style', 'font-variant-numeric',
     'letter-spacing', 'text-anchor', 'dominant-baseline', 'text-decoration'];
+  // Geometry a stylesheet can give a shape, by the shapes it applies to.
+  const geometry = {rect: ['x', 'y', 'width', 'height', 'rx', 'ry'], image: ['x', 'y', 'width', 'height'], svg: ['x', 'y', 'width', 'height'],
+    circle: ['cx', 'cy', 'r'], ellipse: ['cx', 'cy', 'rx', 'ry'], path: ['d']};
+  // The paints a <use> passes on to what it places, and the mark that shows a definition inheriting them.
+  const passed = ['fill', 'stroke', 'color'], mark = 'rgb(1, 2, 3)';
   const clear = color => !color || color === 'transparent' || /^rgba\(.*,\s*0\)$/.test(color);
   function draw(svg) {
     // A drawing that finishes after its capture gave up on it lands in that capture's results, not the next one's.
@@ -305,19 +310,30 @@
       const box = svg.getBoundingClientRect();
       const copy = svg.cloneNode(true);
       const parts = [svg, ...svg.querySelectorAll('*')], copies = [copy, ...copy.querySelectorAll('*')];
+      // A definition draws only where a <use> places it, inheriting that placement's paints, so it keeps only the styles
+      // it sets itself: what it inherits computes from <defs>, not from the placement. A mark set on its container for a
+      // moment tells the paints it inherits from those it sets, even to the value it would inherit anyway.
+      const inherits = new Map();
+      svg.querySelectorAll('defs, symbol').forEach(box => {
+        const before = box.getAttribute('style');
+        passed.forEach(name => box.style.setProperty(name, mark, 'important'));
+        box.querySelectorAll('*').forEach(part => {
+          const style = getComputedStyle(part);
+          inherits.set(part, new Set(passed.filter(name => style.getPropertyValue(name) === mark)));
+        });
+        if (before === null) box.removeAttribute('style'); else box.setAttribute('style', before);
+      });
       const unseen = [];
       parts.forEach((part, i) => {
         const style = getComputedStyle(part), out = copies[i];
-        // A definition draws only where a <use> places it, inheriting that instance's colors, so it keeps only the
-        // styles it sets itself: what it inherits computes from <defs>, not from the instance.
-        const defined = part !== svg && part.closest('defs, symbol');
-        if (style.display === 'none' && !defined) { unseen.push(out); return; }
-        const from = defined && getComputedStyle(part.parentElement);
+        if (style.display === 'none' && !part.matches('defs, symbol')) { unseen.push(out); return; }
+        const from = part !== svg && part.closest('defs, symbol') && getComputedStyle(part.parentElement), own = inherits.get(part);
         [...out.attributes].forEach(a => { if (/^on/i.test(a.name)) out.removeAttribute(a.name); });
-        drawStyles.forEach(name => {
+        [...drawStyles, ...(part === svg ? [] : geometry[part.localName] || [])].forEach(name => {
           const value = style.getPropertyValue(name);
+          if (own?.has(name) || from && !(own && passed.includes(name)) && value === from.getPropertyValue(name)) return;
           // A reference such as fill: url("#fade") computes to the page's address, which the copy can't reach.
-          if (!from || value !== from.getPropertyValue(name)) out.style.setProperty(name, value.replace(/url\("[^"#]*#/g, 'url("#'));
+          out.style.setProperty(name, value.replace(/url\("[^"#]*#/g, 'url("#'));
         });
       });
       unseen.forEach(out => out.remove());
@@ -627,15 +643,14 @@
         return;
       }
       // A figure's labels aren't prose, so a figure SVG is a picture and nothing else, splitting the text around it alike
-      // in summary() and capture(). Only a capture keeps it: figures collects those still to draw. A chart can hide from
-      // screen readers behind a wrapper that speaks for it. HTML inside an SVG doesn't draw, so such an SVG stays text.
+      // in summary() and capture(). Only a capture keeps it, in a block figures pairs with it to fill once drawn. A chart
+      // can hide from screen readers behind a wrapper that speaks for it. HTML inside an SVG doesn't draw, so such an SVG
+      // stays text.
       if (!part && node.namespaceURI === svgSpace && node.localName === 'svg' && visible(node) && node.getBoundingClientRect().width >= 120
           && !node.querySelector('foreignObject') && (!node.matches(excluded) || node.parentElement?.closest('[role="img"], figure'))) {
         flush();
         lastListBlock = null;
-        const done = figures && drawn.get(node);
-        if (done) blocks.push({kind: 'image', url: done.url, text: describe(node), width: done.width, height: done.height});
-        else if (figures && done === undefined) figures.push(node);
+        if (figures) { const block = {kind: 'image', text: describe(node)}; blocks.push(block); figures.push({node, block}); }
         return;
       }
       if (node.nodeType !== Node.ELEMENT_NODE || node.matches(excluded) || !visible(node)) return;
@@ -733,10 +748,13 @@
   }
 
   // Figures still drawing hold a capture this long at most, then it saves without them. The app asks again while they
-  // draw; any other capture starts afresh, drawing its figures as the page shows them then.
-  let drawUntil = 0;
+  // draw and gets the document read when the capture started, so its text and pictures show the page at one moment;
+  // any other capture starts afresh, drawing its figures as the page shows them then.
+  let drawUntil = 0, held = null;
   function capture(again) {
-    if (!again) { drawUntil = 0; drawn = new WeakMap(); }
+    if (again && held) return finish(Date.now() >= drawUntil);
+    held = null;
+    drawn = new WeakMap();
     if (pageKey(location.href) !== key) return JSON.stringify({error:'The page changed. Reload it, then tap Capture.'});
     if (httpStatus() >= 400) return JSON.stringify({error: 'This page returned error ' + httpStatus() + ' and has nothing to save.'});
     const site = sitePage();
@@ -762,12 +780,21 @@
       return JSON.stringify({error:'Subscribers only. Sign in on the page, then tap Capture.'});
     if (readable(result) < 100)
       return JSON.stringify({error:'Not enough text to save. Wait for the page to load, then try again.'});
-    if (figures.length) {
-      drawUntil ||= Date.now() + 4000;
-      if (Date.now() < drawUntil) { figures.forEach(draw); return JSON.stringify({pending: true}); }
-    }
     // A blog keeps no state between polls, so its source is the page as it is now, including a route in its fragment.
-    return JSON.stringify(withQuotes({...result, source: isX ? source : location.href, ...(isX ? {} : {...feedOf(), ...readTime()})}));
+    held = {doc: {...result, source: isX ? source : location.href, ...(isX ? {} : {...feedOf(), ...readTime()})}, figures};
+    figures.forEach(({node}) => draw(node));
+    drawUntil = Date.now() + 4000;
+    return finish(false);
+  }
+  // The held capture with its figures filled in, once all are drawn or, late, with those that were; a figure that
+  // couldn't be drawn leaves no block.
+  function finish(late) {
+    const {doc, figures} = held;
+    if (!late && figures.some(({node}) => drawn.get(node) === undefined)) return JSON.stringify({pending: true});
+    held = null;
+    figures.forEach(({node, block}) => Object.assign(block, drawn.get(node)));
+    doc.blocks = doc.blocks.filter(block => block.kind !== 'image' || block.url);
+    return JSON.stringify(withQuotes(doc));
   }
   scan();
   const timer = setInterval(scan, 800);
