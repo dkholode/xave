@@ -63,7 +63,6 @@ import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
-import java.text.DateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
@@ -814,7 +813,7 @@ public class MainActivity extends Activity {
             JSONObject summary = new JSONObject(new String(Files.readAllBytes(new File(file + ".meta").toPath()), StandardCharsets.UTF_8));
             String q = query.toLowerCase(java.util.Locale.ROOT);
             // Every row ends in its read time, so a search for "min" or "read" would find them all.
-            String detail = summary.optString("detail").replaceFirst(" · \\d+ min read$", "");
+            String detail = summary.optString("detail").replaceFirst("(^| · )\\d+ min$", "");
             return summary.optString("title").toLowerCase(java.util.Locale.ROOT).contains(q)
                 || detail.toLowerCase(java.util.Locale.ROOT).contains(q);
         } catch (Exception e) { return false; }
@@ -895,6 +894,7 @@ public class MainActivity extends Activity {
             detail = label("", 14);
             detail.setPadding(0, dp(3), 0, 0);
             detail.setTextColor(muted());
+            detail.setSingleLine(true); detail.setEllipsize(TextUtils.TruncateAt.END);
             quote = label("", 14);
             quote.setPadding(0, dp(4), 0, 0);
             quote.setMaxLines(2);
@@ -938,14 +938,9 @@ public class MainActivity extends Activity {
 
         private void title(JSONObject summary) {
             item.setText(summary.optString("title", "Untitled"));
-            detail.setText(withDate(summary.optString("detail"), file) + " · " + readState(file));
+            String about = summary.optString("detail");
+            detail.setText((about.isEmpty() ? "" : about + " · ") + readState(file));
         }
-    }
-
-    /** The date a row was saved, from its file, so an older save is easy to tell from a newer one. */
-    private static String withDate(String detail, File file) {
-        String date = DateFormat.getDateInstance(DateFormat.MEDIUM).format(new Date(file.lastModified()));
-        return detail.isEmpty() ? date : detail + " · " + date;
     }
 
     /** first is a row you long-pressed, which starts out selected. */

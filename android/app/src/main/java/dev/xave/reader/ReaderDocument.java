@@ -31,8 +31,8 @@ import org.json.JSONObject;
 final class ReaderDocument {
     // capture.js titles every thread capture this way, so it identifies threads in old and new saves alike.
     static final Pattern THREAD_TITLE = Pattern.compile("@([A-Za-z0-9_]{1,15}) · (\\d+) posts?");
-    // Raised when summary() adds what a library row shows, so rows cached by an older version are rebuilt.
-    static final int SUMMARY_VERSION = 1;
+    // Raised when summary() changes what a library row shows, so rows cached by an older version are rebuilt.
+    static final int SUMMARY_VERSION = 2;
     private static final Pattern WORD = Pattern.compile("[\\p{L}\\p{N}]");
     private static final Pattern PLACEHOLDER = Pattern.compile("\\[(.+)\\]", Pattern.DOTALL);
     private static final Pattern STATUS_PATH = Pattern.compile("/(?:[^/]+|i/web)/status(?:es)?/(\\d+)");
@@ -143,20 +143,22 @@ final class ReaderDocument {
     }
 
     /**
-     * Library row text: the first post of a thread, or the title of an article, with its read time, plus the source link
-     * and the posts the article stands in for, so a new link can find its saved copy. A thread shows a read time only
-     * past a minute.
+     * Library row text: the first post of a thread, or the title of an article, with who it's by and its read time, plus
+     * the source link and the posts the article stands in for, so a new link can find its saved copy. A thread shows a
+     * read time only past a minute. A Substack or Medium blog goes by its name, without the platform's domain, so the row
+     * fits one line.
      */
     static JSONObject summary(JSONObject document) throws JSONException {
         int minutes = readMinutes(document);
         Matcher thread = THREAD_TITLE.matcher(document.optString("title"));
         if (thread.matches()) {
-            String detail = thread.group() + (minutes > 1 ? " · " + minutes + " min read" : "");
+            String detail = thread.group() + (minutes > 1 ? " · " + minutes + " min" : "");
             return new JSONObject().put("title", firstPost(document)).put("detail", detail).put("source", document.optString("source"))
                 .put("version", SUMMARY_VERSION);
         }
-        String author = author(document.optString("source"));
-        String detail = (author.isEmpty() ? "Article" : author + " · Article") + (minutes > 0 ? " · " + minutes + " min read" : "");
+        String author = author(document.optString("source")).replaceFirst("(?<=.)\\.(substack|medium)\\.com$", "");
+        String time = minutes > 0 ? minutes + " min" : "";
+        String detail = author.isEmpty() || time.isEmpty() ? author + time : author + " · " + time;
         JSONObject summary = new JSONObject().put("title", document.optString("title")).put("detail", detail).put("source", document.optString("source"))
             .put("version", SUMMARY_VERSION);
         String link = document.optString("linkedFrom");
