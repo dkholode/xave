@@ -43,7 +43,7 @@
       const body = document.querySelector('[data-testid="twitterArticleRichTextView"], [data-article-part="body"]');
       const view = document.querySelector('[data-testid="twitterArticleReadView"]') || body?.closest('article');
       const header = el => !el.contains(body) && body.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING
-        && el.closest('article') === body.closest('article') && !el.closest('aside, time');
+        && el.closest('article') === body.closest('article') && !el.closest('aside, time') && !el.querySelector('aside, time, article');
       const minutes = view && body ? [...view.querySelectorAll('*')].filter(el => /\bread\b/i.test(el.textContent) && header(el))
         .map(el => /\bread\b/i.test(el.innerText) ? stated(el.innerText) : 0).find(m => m > 0) || 0 : 0;
       return minutes > 0 ? {readMinutes: minutes} : {};
@@ -56,7 +56,7 @@
     const articles = items.filter(item => [].concat(item?.['@type']).some(t => /^(Article|BlogPosting|NewsArticle)$/.test(t)));
     const canonical = document.querySelector('link[rel="canonical"][href]');
     const here = [location.href, canonical && safeLink(canonical.getAttribute('href'), pageBase())].filter(Boolean).map(route);
-    const names = item => [item.url, item['@id'], item.mainEntityOfPage?.['@id'] ?? item.mainEntityOfPage]
+    const names = item => [item.url, item['@id'], item.mainEntityOfPage, item.mainEntityOfPage?.['@id'], item.mainEntityOfPage?.url]
       .map(name => typeof name === 'string' && safeLink(name, location.href)).filter(Boolean).map(route);
     // An article that names another page is another post's, and one of two that name nothing may be either.
     const candidates = articles.filter(item => names(item).every(name => here.includes(name)));

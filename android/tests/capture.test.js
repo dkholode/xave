@@ -679,6 +679,10 @@ test('An X Article takes its read time only from a labelled line of its header',
   assert(unlabelled === undefined, 'Took an unlabelled time as the read time: ' + unlabelled);
   const aside = minutes('<aside><span>8 min read</span></aside>');
   assert(aside === undefined, 'Took the read time of an aside: ' + aside);
+  for (const excluded of ['aside', 'time', 'article']) {
+    const wrapped = minutes(`<div><${excluded}><span>8 min read</span></${excluded}></div><span>4 min read</span>`);
+    assert(wrapped === 4, `Took the read time of a wrapped ${excluded}: ` + wrapped);
+  }
   const quoted = minutes('<article><span>7 min read</span></article>');
   assert(quoted === undefined, 'Took the read time of a quoted post: ' + quoted);
   const after = minutes('', '<div><span>9 min read</span></div>');
@@ -982,6 +986,8 @@ test('A blog post keeps the read time its publisher states, and gets none it can
   assert(untimed === undefined, 'Gave an untimed article the read time of a related one: ' + untimed);
   const elsewhere = minutes(`<script type="application/ld+json">${posting('/related', 'PT18M')}</script>`);
   assert(elsewhere === undefined, 'Took the read time of the one article the page declares for another page: ' + elsewhere);
+  const page = minutes('<script type="application/ld+json">{"@type": "BlogPosting", "mainEntityOfPage": {"@type": "WebPage", "url": "https://example.org/other"}, "timeRequired": "PT19M"}</script>');
+  assert(page === undefined, 'Took the read time of an article whose page object names another page: ' + page);
   const fragment = minutes('<script type="application/ld+json">[{"@type": "BlogPosting", "@id": "#related", "timeRequired": "PT14M"}, {"@type": "BlogPosting"}]</script>');
   assert(fragment === undefined, 'Took the read time of a related article that names only a fragment: ' + fragment);
   const sidebar = minutes('<aside><a href="/other">Other post</a><span class="byline-reading-time">6 min read</span></aside>');
