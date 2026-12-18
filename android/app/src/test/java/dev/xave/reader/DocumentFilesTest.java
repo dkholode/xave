@@ -44,6 +44,16 @@ public final class DocumentFilesTest {
         assertEquals(1, read(saved).getJSONArray("blocks").length());
     }
 
+    @Test public void aRowCachedBeforeReadTimesIsRebuiltWithOne() throws Exception {
+        File saved = new File(library, "sample.json");
+        DocumentFiles.writeAtomic(saved, doc.toString());
+        DocumentFiles.writeAtomic(new File(saved + ".meta"),
+            new JSONObject().put("title", "A saved article").put("detail", "@bob · Article").put("source", "https://x.com/bob/status/9").toString());
+        assertEquals("@bob · 1 min", DocumentFiles.summary(saved).getString("detail"));
+        Files.delete(saved.toPath());
+        assertEquals("@bob · 1 min", DocumentFiles.summary(saved).getString("detail"));
+    }
+
     @Test public void failedAtomicReplacementKeepsThePreviousCopyAndNoTemporaryFile() throws Exception {
         File saved = new File(library, "sample.json");
         DocumentFiles.writeAtomic(saved, doc.toString());

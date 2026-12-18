@@ -150,7 +150,7 @@ final class Highlights {
     /** A post's @handle, since a thread's title is its first post, or else the article's title. */
     private static String from(JSONObject group) {
         java.util.regex.Matcher thread = ReaderDocument.THREAD_TITLE.matcher(group.optString("detail"));
-        String title = thread.matches() ? "@" + thread.group(1) : group.optString("title");
+        String title = thread.lookingAt() ? "@" + thread.group(1) : group.optString("title");
         return title.length() > TITLE_LIMIT ? title.substring(0, TITLE_LIMIT - 1) + "…" : title;
     }
 

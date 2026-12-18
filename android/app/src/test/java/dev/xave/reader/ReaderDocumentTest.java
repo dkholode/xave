@@ -305,15 +305,61 @@ public final class ReaderDocumentTest {
         assertEquals("@alice · 2 posts", threadRow.getString("detail"));
         JSONObject articleRow = ReaderDocument.summary(new JSONObject().put("title", "Why e-ink finally works").put("source", "https://x.com/bob/status/9"));
         assertEquals("Why e-ink finally works", articleRow.getString("title"));
-        assertEquals("@bob · Article", articleRow.getString("detail"));
+        assertEquals("@bob", articleRow.getString("detail"));
         JSONObject blogRow = ReaderDocument.summary(new JSONObject().put("title", "Productive friction").put("source", "https://writer.substack.com/p/productive-friction"));
-        assertEquals("writer.substack.com · Article", blogRow.getString("detail"));
+        assertEquals("writer", blogRow.getString("detail"));
+        JSONObject siteRow = ReaderDocument.summary(new JSONObject().put("title", "Notes").put("source", "https://www.example.org/notes"));
+        assertEquals("example.org", siteRow.getString("detail"));
+        JSONObject localRow = ReaderDocument.summary(new JSONObject().put("title", "Scanned letter").put("source", ""));
+        assertEquals("", localRow.getString("detail"));
     }
 
-    @Test public void libraryRowsShowTheReadTimeAPublisherStates() throws Exception {
-        JSONObject post = new JSONObject().put("title", "Productive friction").put("source", "https://writer.substack.com/p/productive-friction");
-        assertEquals("writer.substack.com · Article · 5 min read", ReaderDocument.summary(new JSONObject(post.toString()).put("readMinutes", 5)).getString("detail"));
-        assertEquals("writer.substack.com · Article", ReaderDocument.summary(post).getString("detail"));
+    private static JSONArray words(int count, String word) throws Exception {
+        return new JSONArray().put(text(String.join(" ", Collections.nCopies(count, word))));
+    }
+
+    @Test public void libraryRowsShowTheReadTimeAPublisherStatesOverAnEstimate() throws Exception {
+        JSONObject post = new JSONObject().put("title", "Productive friction").put("source", "https://writer.substack.com/p/productive-friction")
+            .put("blocks", words(1000, "word"));
+        assertEquals("writer · 3 min", ReaderDocument.summary(new JSONObject(post.toString()).put("readMinutes", 3)).getString("detail"));
+    }
+
+    @Test public void libraryRowsEstimateAnUnstatedReadTimeAtTwoHundredWordsAMinute() throws Exception {
+        JSONObject post = new JSONObject().put("title", "Essay").put("source", "https://example.org/essay");
+        assertEquals("example.org · 5 min", ReaderDocument.summary(new JSONObject(post.toString()).put("blocks", words(1000, "word"))).getString("detail"));
+        assertEquals("example.org · 1 min", ReaderDocument.summary(new JSONObject(post.toString()).put("blocks", words(20, "word"))).getString("detail"));
+        JSONArray bulleted = words(400, "word").put(text(String.join(" ", Collections.nCopies(400, "•"))));
+        assertEquals("example.org · 2 min", ReaderDocument.summary(new JSONObject(post.toString()).put("blocks", bulleted)).getString("detail"));
+        assertEquals("example.org", ReaderDocument.summary(post).getString("detail"));
+    }
+
+    @Test public void threadRowsShowAReadTimeOnlyPastAMinute() throws Exception {
+        assertEquals("@alice · 2 posts", ReaderDocument.summary(thread()).getString("detail"));
+        JSONObject longThread = thread().put("blocks", thread().getJSONArray("blocks").put(text(String.join(" ", Collections.nCopies(600, "word")))));
+        assertEquals("@alice · 2 posts · 3 min", ReaderDocument.summary(longThread).getString("detail"));
+    }
+
+    @Test public void searchMatchesWhoARowIsByWithoutItsReadTime() throws Exception {
+        JSONObject post = new JSONObject().put("title", "Essay").put("source", "https://writer.substack.com/p/essay").put("readMinutes", 16);
+        assertEquals("writer", ReaderDocument.searchableDetail(ReaderDocument.summary(post)));
+        assertEquals("@alice · 2 posts", ReaderDocument.searchableDetail(ReaderDocument.summary(thread().put("readMinutes", 3))));
+        JSONObject older = new JSONObject().put("title", "Essay").put("detail", "writer.substack.com · Article · 16 min read")
+            .put("source", "https://writer.substack.com/p/essay").put("version", 1);
+        assertEquals("writer", ReaderDocument.searchableDetail(older));
+        JSONObject olderThread = new JSONObject().put("title", "First post").put("detail", "@alice · 2 posts · 3 min read").put("source", "https://x.com/alice/status/1");
+        assertEquals("@alice · 2 posts", ReaderDocument.searchableDetail(olderThread));
+        assertEquals("@bob", ReaderDocument.searchableDetail(new JSONObject().put("title", "Essay").put("detail", "@bob · Article")));
+        assertEquals("", ReaderDocument.searchableDetail(new JSONObject().put("title", "Essay").put("detail", "Article")));
+        JSONObject admin = new JSONObject().put("title", "Notes").put("source", "https://admin.example.org/notes");
+        assertEquals("admin.example.org", ReaderDocument.searchableDetail(ReaderDocument.summary(admin)));
+    }
+
+    @Test public void aTableCountsTowardTheReadTimeOnce() throws Exception {
+        String half = String.join(" ", Collections.nCopies(200, "cell"));
+        JSONObject table = new JSONObject().put("kind", "table").put("text", half + "\t" + half)
+            .put("rows", new JSONArray().put(new JSONArray().put(new JSONObject().put("text", half)).put(new JSONObject().put("text", half))));
+        JSONObject post = new JSONObject().put("title", "Tables").put("source", "https://example.org/tables").put("blocks", new JSONArray().put(table));
+        assertEquals("example.org · 2 min", ReaderDocument.summary(post).getString("detail"));
     }
 
     @Test public void libraryRowsKeepTheSourceLink() throws Exception {
