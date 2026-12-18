@@ -117,6 +117,7 @@ Open **⋮ > Settings** from the library or reader to change text size, theme, p
 - **⋮ > Import > Import PDF** opens a local PDF. You can also share a PDF or paste a direct HTTPS link ending in `.pdf`. Up to 250 pages and 64 MB are supported. Saved pages are images. Android 15 and later can also extract embedded text for **Flip pages**. Scans need a text layer.
 - Select text in another Android app and choose Xave in its text menu, or share plain text without a link.
 
+- The library shows the publisher's reading time when available. Otherwise, Xave estimates it at 200 words per minute. Threads show a time only when it exceeds one minute.
 - Each item shows how far you've read it: New, a percentage, or Read. **Show unread** hides finished items. A changed article shows **Updated** until you open it, even if only the last sentence changed.
 - **⋮ > Search** finds items by their first line or author, then by their saved text, with the words around the match. An item found by its text opens with **Find** on your search, and Back returns to the same results. Back closes the search.
 - To delete or export items, long-press one or use **⋮ > Select**, check the ones you want, then tap **Delete** or **Export**. The list stays where you scrolled it, including your search or **Show unread**.
@@ -152,6 +153,7 @@ Open **⋮ > Settings** from the library or reader to change text size, theme, p
 
 - Loaded images are saved within size and time limits. Missing images are marked, and the save message counts them.
 - **⋮ > Retry missing images** in the reader downloads them again without reloading the page.
+- Xave saves visible inline SVG charts and diagrams in articles as PNG images. If a figure uses HTML labels, you may see only the text.
 - GIFs are saved and play when you tap them.
 - A video keeps only its still frame, which links to the original.
 - Audio and interactive widgets are not downloaded and link to the original.
