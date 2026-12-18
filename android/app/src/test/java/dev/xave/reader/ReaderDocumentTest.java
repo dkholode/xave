@@ -348,6 +348,8 @@ public final class ReaderDocumentTest {
         assertEquals("writer", ReaderDocument.searchableDetail(older));
         JSONObject olderThread = new JSONObject().put("title", "First post").put("detail", "@alice · 2 posts · 3 min read").put("source", "https://x.com/alice/status/1");
         assertEquals("@alice · 2 posts", ReaderDocument.searchableDetail(olderThread));
+        assertEquals("@bob", ReaderDocument.searchableDetail(new JSONObject().put("title", "Essay").put("detail", "@bob · Article")));
+        assertEquals("", ReaderDocument.searchableDetail(new JSONObject().put("title", "Essay").put("detail", "Article")));
         JSONObject admin = new JSONObject().put("title", "Notes").put("source", "https://admin.example.org/notes");
         assertEquals("admin.example.org", ReaderDocument.searchableDetail(ReaderDocument.summary(admin)));
     }

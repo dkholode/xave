@@ -175,13 +175,15 @@ final class ReaderDocument {
     /**
      * What search matches in a library row besides its title: who it's by, and a thread's post count, without the read
      * time every row ends in. Search reads rows as cached, and one cached by an older summary() can still name a type or
-     * read time the row no longer shows, so its article goes by its source instead.
+     * read time the row no longer shows, so its article goes by its source instead, or, cached before rows kept their
+     * source, by its detail without them.
      */
     static String searchableDetail(JSONObject summary) {
         String detail = summary.optString("detail");
         Matcher thread = THREAD_TITLE.matcher(detail);
         if (thread.lookingAt()) return thread.group();
-        return currentSummary(summary) ? detail.replaceFirst("(^| · )\\d+ min$", "") : rowAuthor(summary.optString("source"));
+        if (currentSummary(summary)) return detail.replaceFirst("(^| · )\\d+ min$", "");
+        return summary.has("source") ? rowAuthor(summary.optString("source")) : detail.replaceFirst("(^| · )Article( · \\d+ min read)?$", "");
     }
 
     /** Whether a cached library row was built by this version of summary(), so an older one is rebuilt from its item. */
