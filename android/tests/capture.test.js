@@ -1237,10 +1237,11 @@ testAsync('An SVG chart saves once, in place, as a PNG in the colors the page sh
   assert(pixel(1 / 8, 1 / 4) === '255,255,255,255' && pixel(1 / 8, 3 / 4) === '255,255,255,255' && pixel(3 / 4, 1 / 20) === '255,255,255,255', 'Wrong background');
   f.close();
 });
-// Captures until the page's figures are drawn.
+// Captures, then asks again as the app does until the page's figures are drawn.
+function pause(ms) { return new Promise(done => setTimeout(done, ms)); }
 async function drawnCapture(f) {
   let doc = f.capture();
-  for (let i = 0; doc.pending && i < 50; i++) { await new Promise(done => setTimeout(done, 100)); doc = f.capture(); }
+  for (let i = 0; doc.pending && i < 50; i++) { await pause(100); doc = JSON.parse(f.doc.defaultView.__xaveCollector.capture(true)); }
   return doc;
 }
 async function firstPixel(url) {
@@ -1259,11 +1260,45 @@ test('An SVG of HTML labels saves its text, since only drawings become pictures'
   assert(!doc.pending && JSON.stringify(doc.blocks).includes('Requests per second'), 'Lost the labels: ' + JSON.stringify(doc).slice(0, 200));
   f.close();
 });
-testAsync('A post reads as long while loading as when saved, with a chart inside a paragraph', async () => {
-  const f = fixture(`${feed}<article><h1>Inline</h1><p>${paragraph}<svg width="300" height="100"><rect width="300" height="100"/></svg> tail.</p></article>`);
+testAsync('A post reads as long while loading as when saved, with a chart inside a paragraph or a list item', async () => {
+  const svg = '<svg width="300" height="100"><rect width="300" height="100"/></svg>';
+  const f = fixture(`${feed}<article><h1>Inline</h1><p>${paragraph}${svg} tail.</p><ul><li>First half.${svg}Second half.</li></ul></article>`);
   const doc = await drawnCapture(f);
-  const saved = doc.blocks.filter(b => b.runs).map(b => b.text).join('').length;
-  assert(doc.blocks.some(b => b.kind === 'image') && f.summary().articleLength === saved, 'Loading counted ' + f.summary().articleLength + ', saving ' + saved);
+  const texts = doc.blocks.filter(b => b.runs).map(b => b.text);
+  assert(JSON.stringify(texts) === JSON.stringify([paragraph.trim(), 'tail.', 'First half.', 'Second half.']) && doc.blocks.filter(b => b.kind === 'image').length === 2,
+    'Wrong blocks: ' + JSON.stringify(texts));
+  assert(f.summary().articleLength === texts.join('').length, 'Loading counted ' + f.summary().articleLength + ', saving ' + texts.join('').length);
+  f.close();
+});
+testAsync('A capture the app stopped waiting on leaves the next one to draw the chart as the page shows it then', async () => {
+  const f = charted();
+  assert(f.capture().pending, 'Did not wait for the chart');
+  await pause(300);
+  f.doc.documentElement.style.setProperty('--bar', 'rgb(0,0,200)');
+  const figure = (await drawnCapture(f)).blocks.find(b => b.kind === 'image');
+  assert(figure && await firstPixel(figure.url) === '0,0,200,255', 'Saved the chart the stopped capture drew');
+  f.close();
+});
+testAsync('Two placements of one shape keep their own colors', async () => {
+  const f = fixture(`${feed}<article><h1>Series</h1><p>${paragraph}</p><svg width="400" height="100" viewBox="0 0 400 100"><defs><rect id="bar" width="100" height="100"/></defs>`
+    + `<use href="#bar" x="100" fill="rgb(200,0,0)"/><use href="#bar" x="250" fill="rgb(0,0,200)"/></svg></article>`);
+  const figure = (await drawnCapture(f)).blocks.find(b => b.kind === 'image');
+  assert(figure, 'Lost the chart');
+  const png = new Image();
+  png.src = figure.url;
+  await png.decode();
+  const canvas = document.createElement('canvas');
+  canvas.width = png.width; canvas.height = png.height;
+  const pixels = canvas.getContext('2d');
+  pixels.drawImage(png, 0, 0);
+  const at = x => [...pixels.getImageData(Math.round(x * png.width), Math.round(png.height / 2), 1, 1).data].join();
+  assert(at(150 / 400) === '200,0,0,255' && at(300 / 400) === '0,0,200,255', 'Placements lost their colors: ' + at(150 / 400) + ' / ' + at(300 / 400));
+  f.close();
+});
+test('A collector reading part of a page, as on MDN, keeps an SVG\'s labels as text', () => {
+  const f = fixture('<main id="content"><div><h1>Charts</h1><section class="content-section"><p>' + paragraph + '</p>'
+    + '<svg width="300" height="100"><text x="10" y="50">Weekly total</text></svg></section></div></main>', 'https://developer.mozilla.org/en-US/docs/Web/SVG/Charts');
+  assert(JSON.stringify(f.capture().blocks).includes('Weekly total'), 'Lost the label');
   f.close();
 });
 testAsync('Capturing again draws a chart as the page shows it then', async () => {

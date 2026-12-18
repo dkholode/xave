@@ -308,10 +308,17 @@
       const unseen = [];
       parts.forEach((part, i) => {
         const style = getComputedStyle(part), out = copies[i];
-        if (style.display === 'none') { unseen.push(out); return; }
+        // A definition draws only where a <use> places it, inheriting that instance's colors, so it keeps only the
+        // styles it sets itself: what it inherits computes from <defs>, not from the instance.
+        const defined = part !== svg && part.closest('defs, symbol');
+        if (style.display === 'none' && !defined) { unseen.push(out); return; }
+        const from = defined && getComputedStyle(part.parentElement);
         [...out.attributes].forEach(a => { if (/^on/i.test(a.name)) out.removeAttribute(a.name); });
-        // A reference such as fill: url("#fade") computes to the page's address, which the copy can't reach.
-        drawStyles.forEach(name => out.style.setProperty(name, style.getPropertyValue(name).replace(/url\("[^"#]*#/g, 'url("#')));
+        drawStyles.forEach(name => {
+          const value = style.getPropertyValue(name);
+          // A reference such as fill: url("#fade") computes to the page's address, which the copy can't reach.
+          if (!from || value !== from.getPropertyValue(name)) out.style.setProperty(name, value.replace(/url\("[^"#]*#/g, 'url("#'));
+        });
       });
       unseen.forEach(out => out.remove());
       copy.querySelectorAll('script, style, foreignObject').forEach(out => out.remove());
@@ -622,9 +629,10 @@
       // A figure's labels aren't prose, so a figure SVG is a picture and nothing else, splitting the text around it alike
       // in summary() and capture(). Only a capture keeps it: figures collects those still to draw. A chart can hide from
       // screen readers behind a wrapper that speaks for it. HTML inside an SVG doesn't draw, so such an SVG stays text.
-      if (node.namespaceURI === svgSpace && node.localName === 'svg' && visible(node) && node.getBoundingClientRect().width >= 120
+      if (!part && node.namespaceURI === svgSpace && node.localName === 'svg' && visible(node) && node.getBoundingClientRect().width >= 120
           && !node.querySelector('foreignObject') && (!node.matches(excluded) || node.parentElement?.closest('[role="img"], figure'))) {
         flush();
+        lastListBlock = null;
         const done = figures && drawn.get(node);
         if (done) blocks.push({kind: 'image', url: done.url, text: describe(node), width: done.width, height: done.height});
         else if (figures && done === undefined) figures.push(node);
@@ -724,16 +732,11 @@
       paywall: !!post && !waiting && response < 400 && paid(post), httpStatus: response, below};
   }
 
-  // Figures still drawing hold a capture this long at most, then it saves without them. Any other answer ends the
-  // capture, so the next one draws its figures afresh, as the page shows them then.
+  // Figures still drawing hold a capture this long at most, then it saves without them. The app asks again while they
+  // draw; any other capture starts afresh, drawing its figures as the page shows them then.
   let drawUntil = 0;
-  const drawing = JSON.stringify({pending: true});
-  function capture() {
-    const answer = attempt();
-    if (answer !== drawing) { drawUntil = 0; drawn = new WeakMap(); }
-    return answer;
-  }
-  function attempt() {
+  function capture(again) {
+    if (!again) { drawUntil = 0; drawn = new WeakMap(); }
     if (pageKey(location.href) !== key) return JSON.stringify({error:'The page changed. Reload it, then tap Capture.'});
     if (httpStatus() >= 400) return JSON.stringify({error: 'This page returned error ' + httpStatus() + ' and has nothing to save.'});
     const site = sitePage();
@@ -761,7 +764,7 @@
       return JSON.stringify({error:'Not enough text to save. Wait for the page to load, then try again.'});
     if (figures.length) {
       drawUntil ||= Date.now() + 4000;
-      if (Date.now() < drawUntil) { figures.forEach(draw); return drawing; }
+      if (Date.now() < drawUntil) { figures.forEach(draw); return JSON.stringify({pending: true}); }
     }
     // A blog keeps no state between polls, so its source is the page as it is now, including a route in its fragment.
     return JSON.stringify(withQuotes({...result, source: isX ? source : location.href, ...(isX ? {} : {...feedOf(), ...readTime()})}));

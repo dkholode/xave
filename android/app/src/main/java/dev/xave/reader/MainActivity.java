@@ -88,6 +88,8 @@ import java.util.function.IntConsumer;
 public class MainActivity extends Activity {
     private LinearLayout screen;
     private WebView browser;
+    // The page a capture is drawing figures on. It outlives the capture screen, since a capture tapped there still saves.
+    private WebView capturing;
     private TextView status;
     private TextView tip;
     private static final String REVIEW_TIP = "Scroll and expand long posts first. Replies aren't saved.";
@@ -462,7 +464,8 @@ public class MainActivity extends Activity {
         if (browser != null) {
             browser.stopLoading();
             if (browser.getParent() != null) ((android.view.ViewGroup)browser.getParent()).removeView(browser);
-            browser.destroy(); browser = null;
+            if (browser != capturing) browser.destroy();
+            browser = null;
         }
         if (!"library".equals(nextMode)) endUndo();
         if (!"reader".equals(nextMode)) { trail.clear(); fromNotes = false; pendingHighlight = null; }
@@ -1335,7 +1338,9 @@ public class MainActivity extends Activity {
         status.setText("Capturing…");
         // evaluateJavascript returns data only; websites cannot call native app methods.
         WebView view = browser;
-        CapturePage.capture(view, () -> view == browser && !isDestroyed(), collector, encoded -> {
+        capturing = view;
+        CapturePage.capture(view, () -> view == capturing && !isDestroyed(), collector, encoded -> {
+            if (capturing == view) { capturing = null; if (view != browser) view.destroy(); }
             JSONObject doc = CapturePage.captured(encoded, page);
             if (doc.has("error")) { if (token == generation) { busy = false; error(doc.optString("error")); } return; }
             String source = doc.optString("source");
@@ -2373,7 +2378,8 @@ public class MainActivity extends Activity {
     /** Without this, a crashed or memory-killed page renderer would take the whole app down with it. */
     private boolean renderGone(WebView view) {
         if (view == sourceBrowser) { destroySource(); syncTimers(); return true; }
-        if (view != browser) return true;
+        if (view == capturing) capturing = null;
+        if (view != browser) { view.destroy(); return true; }
         ((android.view.ViewGroup)browser.getParent()).removeView(browser);
         browser.destroy(); browser = null;
         showLibrary();
@@ -4180,6 +4186,7 @@ public class MainActivity extends Activity {
         ui.removeCallbacks(undoTimer);
         if (imageViewer != null) imageViewer.dismiss();
         if (browser != null) browser.destroy();
+        if (capturing != null && capturing != browser) capturing.destroy();
         destroySource();
         if (onScreen.get() == this && !isChangingConfigurations()) allowBackgroundCapture();
         // Leaving for good ends Undo; recreated for a configuration change, the batch comes back from instance state.

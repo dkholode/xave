@@ -36,15 +36,16 @@ final class CapturePage {
      * the capture ends without an answer, as the caller would ignore one.
      */
     static void capture(WebView view, BooleanSupplier live, String collector, ValueCallback<String> done) {
-        capture(view, live, ReaderDocument.postKey(view.getUrl()), collector, done, SystemClock.uptimeMillis() + 10000);
+        capture(view, live, ReaderDocument.postKey(view.getUrl()), collector, done, SystemClock.uptimeMillis() + 10000, false);
     }
 
-    private static void capture(WebView view, BooleanSupplier live, String post, String collector, ValueCallback<String> done, long deadline) {
-        view.evaluateJavascript(collector + "\nwindow.__xaveCollector.capture();", encoded -> {
+    /** again asks the collector to keep the figures it has drawn, which a new capture otherwise draws afresh. */
+    private static void capture(WebView view, BooleanSupplier live, String post, String collector, ValueCallback<String> done, long deadline, boolean again) {
+        view.evaluateJavascript(collector + "\nwindow.__xaveCollector.capture(" + again + ");", encoded -> {
             if (!DRAWING.equals(encoded) || SystemClock.uptimeMillis() >= deadline) { done.onReceiveValue(encoded); return; }
             main.postDelayed(() -> {
                 if (!live.getAsBoolean()) return;
-                if (post != null && post.equals(ReaderDocument.postKey(view.getUrl()))) capture(view, live, post, collector, done, deadline);
+                if (post != null && post.equals(ReaderDocument.postKey(view.getUrl()))) capture(view, live, post, collector, done, deadline, true);
                 else done.onReceiveValue(encoded);
             }, 200);
         });
