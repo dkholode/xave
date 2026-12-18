@@ -56,8 +56,11 @@
     const articles = items.filter(item => [].concat(item?.['@type']).some(t => /^(Article|BlogPosting|NewsArticle)$/.test(t)));
     const canonical = document.querySelector('link[rel="canonical"][href]');
     const here = [location.href, canonical && safeLink(canonical.getAttribute('href'), pageBase())].filter(Boolean).map(route);
-    const names = item => [item.url, item['@id'], item.mainEntityOfPage, item.mainEntityOfPage?.['@id'], item.mainEntityOfPage?.url]
-      .map(name => typeof name === 'string' && safeLink(name, location.href)).filter(Boolean).map(route);
+    // A JSON-LD property can hold a list, and a link as a node with an @id or url. An @id starting _: names no page.
+    const links = value => [].concat(value ?? []).flatMap(v => typeof v === 'string' ? [v] : [v?.['@id'], v?.url])
+      .filter(name => typeof name === 'string' && !name.startsWith('_:'));
+    const names = item => [...links(item.url), ...links(item['@id']), ...links(item.mainEntityOfPage)]
+      .map(name => safeLink(name, location.href)).filter(Boolean).map(route);
     // An article that names another page is another post's, and one of two that name nothing may be either.
     const candidates = articles.filter(item => names(item).every(name => here.includes(name)));
     const own = candidates.length === 1 ? candidates[0] : null;

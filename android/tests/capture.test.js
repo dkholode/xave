@@ -988,6 +988,11 @@ test('A blog post keeps the read time its publisher states, and gets none it can
   assert(elsewhere === undefined, 'Took the read time of the one article the page declares for another page: ' + elsewhere);
   const page = minutes('<script type="application/ld+json">{"@type": "BlogPosting", "mainEntityOfPage": {"@type": "WebPage", "url": "https://example.org/other"}, "timeRequired": "PT19M"}</script>');
   assert(page === undefined, 'Took the read time of an article whose page object names another page: ' + page);
+  for (const shape of ['"url": ["/other"]', '"url": {"@id": "/other"}', '"mainEntityOfPage": [{"url": "/other"}]']) {
+    const listed = minutes(`<script type="application/ld+json">{"@type": "Article", ${shape}, "timeRequired": "PT18M"}</script>`);
+    assert(listed === undefined, `Took the read time of an article naming another page as ${shape}: ` + listed);
+  }
+  assert(minutes('<script type="application/ld+json">{"@type": "Article", "@id": "_:b0", "timeRequired": "PT2M"}</script>') === 2, 'Read a blank node as another page');
   const fragment = minutes('<script type="application/ld+json">[{"@type": "BlogPosting", "@id": "#related", "timeRequired": "PT14M"}, {"@type": "BlogPosting"}]</script>');
   assert(fragment === undefined, 'Took the read time of a related article that names only a fragment: ' + fragment);
   const sidebar = minutes('<aside><a href="/other">Other post</a><span class="byline-reading-time">6 min read</span></aside>');
