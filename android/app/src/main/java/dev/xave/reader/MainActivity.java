@@ -813,8 +813,10 @@ public class MainActivity extends Activity {
         try {
             JSONObject summary = new JSONObject(new String(Files.readAllBytes(new File(file + ".meta").toPath()), StandardCharsets.UTF_8));
             String q = query.toLowerCase(java.util.Locale.ROOT);
+            // Every row ends in its read time, so a search for "min" or "read" would find them all.
+            String detail = summary.optString("detail").replaceFirst(" · \\d+ min read$", "");
             return summary.optString("title").toLowerCase(java.util.Locale.ROOT).contains(q)
-                || summary.optString("detail").toLowerCase(java.util.Locale.ROOT).contains(q);
+                || detail.toLowerCase(java.util.Locale.ROOT).contains(q);
         } catch (Exception e) { return false; }
     }
 
@@ -910,26 +912,28 @@ public class MainActivity extends Activity {
             if (textCount > 0) header.setText(String.format(java.util.Locale.getDefault(), "IN THE TEXT · %d", textCount));
             quote.setVisibility(match == null ? GONE : VISIBLE);
             quote.setText(match);
+            JSONObject cached;
             try {
-                JSONObject cached = new JSONObject(new String(Files.readAllBytes(new File(file + ".meta").toPath()), StandardCharsets.UTF_8));
-                if (!ReaderDocument.currentSummary(cached)) throw new IllegalStateException("Summary is out of date");
-                title(cached);
+                cached = new JSONObject(new String(Files.readAllBytes(new File(file + ".meta").toPath()), StandardCharsets.UTF_8));
             } catch (Exception e) {
-                title(new JSONObject());
-                int token = generation;
-                io.execute(() -> {
-                    try {
-                        JSONObject fresh = DocumentFiles.summary(article);
-                        runOnUiThread(() -> {
-                            if (token == generation && article.equals(file) && !isFinishing()) title(fresh);
-                        });
-                    } catch (Exception failure) {
-                        runOnUiThread(() -> {
-                            if (token == generation && article.equals(file)) detail.setText("Couldn't load this item · tap to try again");
-                        });
-                    }
-                });
+                cached = null;
             }
+            // A row from an older summary() still shows its title while it is rebuilt.
+            title(cached == null ? new JSONObject() : cached);
+            if (ReaderDocument.currentSummary(cached)) return;
+            int token = generation;
+            io.execute(() -> {
+                try {
+                    JSONObject fresh = DocumentFiles.summary(article);
+                    runOnUiThread(() -> {
+                        if (token == generation && article.equals(file) && !isFinishing()) title(fresh);
+                    });
+                } catch (Exception failure) {
+                    runOnUiThread(() -> {
+                        if (token == generation && article.equals(file)) detail.setText("Couldn't load this item · tap to try again");
+                    });
+                }
+            });
         }
 
         private void title(JSONObject summary) {
