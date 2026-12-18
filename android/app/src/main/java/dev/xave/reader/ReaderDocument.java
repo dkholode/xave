@@ -31,6 +31,9 @@ import org.json.JSONObject;
 final class ReaderDocument {
     // capture.js titles every thread capture this way, so it identifies threads in old and new saves alike.
     static final Pattern THREAD_TITLE = Pattern.compile("@([A-Za-z0-9_]{1,15}) · (\\d+) posts?");
+    // Raised when summary() changes what a library row shows, so rows cached by an older version are rebuilt.
+    static final int SUMMARY_VERSION = 2;
+    private static final Pattern WORD = Pattern.compile("[\\p{L}\\p{N}]");
     private static final Pattern PLACEHOLDER = Pattern.compile("\\[(.+)\\]", Pattern.DOTALL);
     private static final Pattern STATUS_PATH = Pattern.compile("/(?:[^/]+|i/web)/status(?:es)?/(\\d+)");
     private static final Pattern ARTICLE_PATH = Pattern.compile("/(?:i|[^/]+)/article/(\\d+)");
@@ -140,23 +143,82 @@ final class ReaderDocument {
     }
 
     /**
-     * Library row text: the first post of a thread, or the title of an article and any read time its publisher states,
-     * plus the source link and the posts the article stands in for, so a new link can find its saved copy.
+     * Library row text: the first post of a thread, or the title of an article, with who it's by and its read time, plus
+     * the source link and the posts the article stands in for, so a new link can find its saved copy. A thread shows a
+     * read time only past a minute. A Substack or Medium blog goes by its name, without the platform's domain, so the row
+     * fits one line.
      */
     static JSONObject summary(JSONObject document) throws JSONException {
+        int minutes = readMinutes(document);
         Matcher thread = THREAD_TITLE.matcher(document.optString("title"));
         if (thread.matches()) {
-            return new JSONObject().put("title", firstPost(document)).put("detail", thread.group()).put("source", document.optString("source"));
+            String detail = thread.group() + (minutes > 1 ? " · " + minutes + " min" : "");
+            return new JSONObject().put("title", firstPost(document)).put("detail", detail).put("source", document.optString("source"))
+                .put("version", SUMMARY_VERSION);
         }
-        String author = author(document.optString("source"));
-        int minutes = document.optInt("readMinutes");
-        String detail = (author.isEmpty() ? "Article" : author + " · Article") + (minutes > 0 ? " · " + minutes + " min read" : "");
-        JSONObject summary = new JSONObject().put("title", document.optString("title")).put("detail", detail).put("source", document.optString("source"));
+        String author = rowAuthor(document.optString("source"));
+        String time = minutes > 0 ? minutes + " min" : "";
+        String detail = author.isEmpty() || time.isEmpty() ? author + time : author + " · " + time;
+        JSONObject summary = new JSONObject().put("title", document.optString("title")).put("detail", detail).put("source", document.optString("source"))
+            .put("version", SUMMARY_VERSION);
         String link = document.optString("linkedFrom");
         if (capturable(link) && "t.co".equalsIgnoreCase(URI.create(link).getHost())) summary.put("linkedFrom", link);
         JSONArray posts = document.optJSONArray("fromPosts");
         if (posts != null) summary.put("fromPosts", posts);
         return summary;
+    }
+
+    private static String rowAuthor(String source) {
+        return author(source).replaceFirst("(?<=.)\\.(substack|medium)\\.com$", "");
+    }
+
+    /**
+     * What search matches in a library row besides its title: who it's by, and a thread's post count, without the read
+     * time every row ends in. Search reads rows as cached, and one cached by an older summary() can still name a type or
+     * read time the row no longer shows, so its article goes by its source instead, or, cached before rows kept their
+     * source, by its detail without them.
+     */
+    static String searchableDetail(JSONObject summary) {
+        String detail = summary.optString("detail");
+        Matcher thread = THREAD_TITLE.matcher(detail);
+        if (thread.lookingAt()) return thread.group();
+        if (currentSummary(summary)) return detail.replaceFirst("(^| · )\\d+ min$", "");
+        return summary.has("source") ? rowAuthor(summary.optString("source")) : detail.replaceFirst("(^| · )Article( · \\d+ min read)?$", "");
+    }
+
+    /** Whether a cached library row was built by this version of summary(), so an older one is rebuilt from its item. */
+    static boolean currentSummary(JSONObject summary) {
+        return summary != null && summary.optInt("version") == SUMMARY_VERSION;
+    }
+
+    /**
+     * The read time the publisher states, or else one estimated from the saved text at 200 words a minute. A save with
+     * no text has none.
+     */
+    static int readMinutes(JSONObject document) {
+        int stated = document.optInt("readMinutes");
+        if (stated > 0) return stated;
+        int words = words(Passages.text(document));
+        // Passages repeats a table's cells after its text, which already holds them.
+        JSONArray blocks = document.optJSONArray("blocks");
+        for (int i = 0; blocks != null && i < blocks.length(); i++) {
+            JSONObject block = blocks.optJSONObject(i);
+            JSONArray rows = block == null || plainText(block).trim().isEmpty() ? null : block.optJSONArray("rows");
+            for (int r = 0; rows != null && r < rows.length(); r++) {
+                JSONArray row = rows.optJSONArray(r);
+                for (int c = 0; row != null && c < row.length(); c++) {
+                    JSONObject cell = row.optJSONObject(c);
+                    if (cell != null) words -= words(plainText(cell));
+                }
+            }
+        }
+        return words <= 0 ? 0 : Math.max(1, Math.round(words / 200f));
+    }
+
+    private static int words(String text) {
+        int words = 0;
+        for (String word : text.split("\\s+")) if (WORD.matcher(word).find()) words++;
+        return words;
     }
 
     /**

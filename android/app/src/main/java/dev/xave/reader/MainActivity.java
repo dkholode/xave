@@ -63,7 +63,6 @@ import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
-import java.text.DateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
@@ -816,8 +815,9 @@ public class MainActivity extends Activity {
         try {
             JSONObject summary = new JSONObject(new String(Files.readAllBytes(new File(file + ".meta").toPath()), StandardCharsets.UTF_8));
             String q = query.toLowerCase(java.util.Locale.ROOT);
+            String detail = ReaderDocument.searchableDetail(summary);
             return summary.optString("title").toLowerCase(java.util.Locale.ROOT).contains(q)
-                || summary.optString("detail").toLowerCase(java.util.Locale.ROOT).contains(q);
+                || detail.toLowerCase(java.util.Locale.ROOT).contains(q);
         } catch (Exception e) { return false; }
     }
 
@@ -896,6 +896,7 @@ public class MainActivity extends Activity {
             detail = label("", 14);
             detail.setPadding(0, dp(3), 0, 0);
             detail.setTextColor(muted());
+            detail.setSingleLine(true); detail.setEllipsize(TextUtils.TruncateAt.END);
             quote = label("", 14);
             quote.setPadding(0, dp(4), 0, 0);
             quote.setMaxLines(2);
@@ -913,38 +914,35 @@ public class MainActivity extends Activity {
             if (textCount > 0) header.setText(String.format(java.util.Locale.getDefault(), "IN THE TEXT · %d", textCount));
             quote.setVisibility(match == null ? GONE : VISIBLE);
             quote.setText(match);
+            JSONObject cached;
             try {
-                title(new JSONObject(new String(Files.readAllBytes(new File(file + ".meta").toPath()), StandardCharsets.UTF_8)));
+                cached = new JSONObject(new String(Files.readAllBytes(new File(file + ".meta").toPath()), StandardCharsets.UTF_8));
             } catch (Exception e) {
-                title(new JSONObject());
-                int token = generation;
-                io.execute(() -> {
-                    try {
-                        JSONObject doc = readSavedDocument(article);
-                        JSONObject fresh = ReaderDocument.summary(doc);
-                        try { writeSummary(article, doc); } catch (Exception ignored) { }
-                        runOnUiThread(() -> {
-                            if (token == generation && article.equals(file) && !isFinishing()) title(fresh);
-                        });
-                    } catch (Exception failure) {
-                        runOnUiThread(() -> {
-                            if (token == generation && article.equals(file)) detail.setText("Couldn't load this item · tap to try again");
-                        });
-                    }
-                });
+                cached = null;
             }
+            // A row from an older summary() still shows its title while it is rebuilt.
+            title(cached == null ? new JSONObject() : cached);
+            if (ReaderDocument.currentSummary(cached)) return;
+            int token = generation;
+            io.execute(() -> {
+                try {
+                    JSONObject fresh = DocumentFiles.summary(article);
+                    runOnUiThread(() -> {
+                        if (token == generation && article.equals(file) && !isFinishing()) title(fresh);
+                    });
+                } catch (Exception failure) {
+                    runOnUiThread(() -> {
+                        if (token == generation && article.equals(file)) detail.setText("Couldn't load this item · tap to try again");
+                    });
+                }
+            });
         }
 
         private void title(JSONObject summary) {
             item.setText(summary.optString("title", "Untitled"));
-            detail.setText(withDate(summary.optString("detail"), file) + " · " + readState(file));
+            String about = summary.optString("detail");
+            detail.setText((about.isEmpty() ? "" : about + " · ") + readState(file));
         }
-    }
-
-    /** The date a row was saved, from its file, so an older save is easy to tell from a newer one. */
-    private static String withDate(String detail, File file) {
-        String date = DateFormat.getDateInstance(DateFormat.MEDIUM).format(new Date(file.lastModified()));
-        return detail.isEmpty() ? date : detail + " · " + date;
     }
 
     /** first is a row you long-pressed, which starts out selected. */
@@ -1161,7 +1159,7 @@ public class MainActivity extends Activity {
     private File findSaved(String key, boolean includeShortLink) {
         for (File file : newestFirst(library())) {
             try {
-                if (ReaderDocument.keys(savedSummary(file), includeShortLink).contains(key)) return file;
+                if (ReaderDocument.keys(DocumentFiles.summary(file), includeShortLink).contains(key)) return file;
             } catch (Exception ignored) { }
         }
         return null;
@@ -1179,19 +1177,9 @@ public class MainActivity extends Activity {
     private Set<String> storedKeys() {
         Set<String> keys = new HashSet<>();
         for (File file : newestFirst(library())) {
-            try { keys.addAll(ReaderDocument.keys(savedSummary(file), true)); } catch (Exception ignored) { }
+            try { keys.addAll(ReaderDocument.keys(DocumentFiles.summary(file), true)); } catch (Exception ignored) { }
         }
         return keys;
-    }
-
-    private JSONObject savedSummary(File file) throws Exception {
-        File meta = new File(file + ".meta");
-        JSONObject summary = meta.isFile() ? new JSONObject(new String(Files.readAllBytes(meta.toPath()), StandardCharsets.UTF_8)) : null;
-        if (summary != null && summary.has("source")) return summary;
-        // Summaries written before they kept the source are rebuilt once from the saved article.
-        JSONObject doc = readSavedDocument(file);
-        try { writeSummary(file, doc); } catch (Exception ignored) { }
-        return ReaderDocument.summary(doc);
     }
 
     private void openOnline(String input) { openOnline(input, false); }
@@ -1806,7 +1794,7 @@ public class MainActivity extends Activity {
                 if (article == null) continue;
                 synchronized (deleting) {
                     try {
-                        if (ReaderDocument.article(savedSummary(article).optString("source"))) DocumentFiles.addFromPost(article, post);
+                        if (ReaderDocument.article(DocumentFiles.summary(article).optString("source"))) DocumentFiles.addFromPost(article, post);
                     } catch (Exception ignored) { }
                 }
             }
@@ -2183,7 +2171,7 @@ public class MainActivity extends Activity {
             File found = null;
             for (int i = 0; found == null && i < articles.size(); i++) {
                 File saved = findSaved(articles.get(i), true);
-                try { if (saved != null && ReaderDocument.article(savedSummary(saved).optString("source"))) found = saved; } catch (Exception ignored) { }
+                try { if (saved != null && ReaderDocument.article(DocumentFiles.summary(saved).optString("source"))) found = saved; } catch (Exception ignored) { }
             }
             if (found == null) found = article;
             File target = found != null ? found : postFile;
