@@ -86,15 +86,18 @@
   const severalPosts = () => document.querySelectorAll(substackBody).length > 1
     || !document.querySelector(substackBody) && postArticles().length > 1;
   // What a blog adds to a post: its comments, and the related posts and share buttons WordPress plugins put in the post's own body.
-  const extras = '.comments, #comments, .comment, .comment-list, .commentlist, .jp-relatedposts, .yarpp, .yarpp-related, .related-posts, .sharedaddy';
+  const extras = '.comments, #comments, .comment, .comment-list, .commentlist, '
+    + '[class*="relatedposts" i], [class*="related-posts" i], [class*="related_posts" i], .yarpp, .yarpp-related, .crp_related, .wp_rp_wrap, .sharedaddy';
   const heading = el => el.querySelector('h1, h2, h3, h4, h5, h6');
   // A card for another post: its heading links to another page of the site. Another query, as a live blog's updates have,
   // is still the same page.
   const card = article => {
-    const link = heading(article)?.closest('a[href]') || heading(article)?.querySelector('a[href]');
-    const to = link && safeLink(link.getAttribute('href'), pageBase());
+    const title = heading(article);
     const page = url => url.origin === location.origin ? url.pathname.replace(/\/+$/, '') : null;
-    return !!to && ![null, page(location)].includes(page(new URL(to)));
+    return !!title && [title.closest('a[href]'), ...title.querySelectorAll('a[href]')].some(link => {
+      const to = link && safeLink(link.getAttribute('href'), pageBase());
+      return !!to && ![null, page(location)].includes(page(new URL(to)));
+    });
   };
   // The post among a page's several <article>s, when the others are comments, sit beside the page's content, or are cards.
   // Anything else, such as a live blog's updates or a roundup's items, may be part of the post, so the page then holds none.
@@ -191,9 +194,10 @@
     const broken = [...new Set([...document.querySelectorAll('br + br')].map(br => br.closest('p, td') || br.parentElement))]
       .filter(el => !el.closest('pre, li, blockquote') && !el.querySelector('table, p, li, pre'));
     const essay = broken.length ? mostReadable(broken) : null;
-    // Formatting around the text has no class of its own, so its box is the nearest element with one.
+    // Formatting around the text doesn't tell its box, which is the nearest block with a class.
     const repeated = el => {
-      const box = el.closest('[class]');
+      let box = el;
+      while (box && (!box.classList.length || getComputedStyle(box).display === 'inline')) box = box.parentElement;
       return !!box && [...document.getElementsByClassName(box.className)].some(other => other !== box && !essay.contains(other));
     };
     return essay && clean(essay.innerText).length * 2 > clean(document.body.innerText).length

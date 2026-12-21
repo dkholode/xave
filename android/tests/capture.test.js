@@ -1398,6 +1398,13 @@ test('A post that holds cards for related posts saves', () => {
   assert(text.includes('The end.') && !text.includes('teaser') && !text.includes('Another post'), 'Wrong capture: ' + text.slice(-200));
   f.close();
 });
+test('A card a post holds is left out when its heading starts with a hidden link to itself', () => {
+  const card = '<article id="card"><h3><a href="#card" aria-hidden="true" hidden>#</a> <a href="/other">Another post</a></h3><p>A teaser.</p></article>';
+  const f = fixture(`${declared}<article><h1>The post</h1>${`<p>${paragraph}</p>`.repeat(5)}${card}<p>The end.</p></article>`);
+  const text = f.capture().blocks?.map(b => b.text).join('');
+  assert(text?.includes('The end.') && !text.includes('teaser') && !text.includes('Another post'), 'Wrong capture: ' + text?.slice(-200));
+  f.close();
+});
 test('A related card is not saved in place of a post that is no article itself', () => {
   const comment = `<article class="comment"><p>A reader's reply.</p></article>`;
   const body = `<h1>The post</h1>${`<p>${paragraph}</p>`.repeat(5)}`;
@@ -1413,7 +1420,7 @@ test('A related card is not saved in place of a post that is no article itself',
 });
 test('A post saves without the related posts a plugin adds to its body, and is not found through them', () => {
   const comment = `<div id="comments"><article class="comment"><p>A reader's reply.</p></article></div>`;
-  for (const plugin of ['jp-relatedposts', 'yarpp', 'related-posts', 'sharedaddy']) {
+  for (const plugin of ['jp-relatedposts', 'yarpp-related', 'related-posts', 'crp_related', 'wp_rp_wrap', 'sharedaddy']) {
     const page = text => `${feed}<title>The post</title><article><h1>The post</h1><div class="entry-content"><p>${text}</p><div class="${plugin}"><h3>Related</h3><div><h4><a href="/other">Another post</a></h4><p>A teaser. ${paragraph}</p></div></div></div></article>${comment}`;
     const f = fixture(page(paragraph + ' The end.')), text = f.capture().blocks?.map(b => b.text).join('');
     assert(text?.includes('The end.') && !text.includes('teaser') && !text.includes('Another post') && !text.includes('Related'), 'Wrong capture with ' + plugin + ': ' + text);
@@ -1503,7 +1510,7 @@ test('One reply is not saved as a forum thread', () => {
     f.close();
   }
   // Formatting around a whole post hides the class its box shares with the replies.
-  for (const [open, close] of [['<span style="color:red">', '</span>'], ['<span><b>', '</b></span>']]) {
+  for (const [open, close] of [['<span style="color:red">', '</span>'], ['<span><b>', '</b></span>'], ['<strong class="text-strong"><span style="font-size:150%">', '</span></strong>']]) {
     const f = fixture(`<title>Forums</title><main>${said(paragraph, 5).replace('"content">', '"content">' + open).replace('</div>', close + '</div>')}${said('A short reply.', 1)}</main>`);
     assert(!!f.capture().error, 'Saved a formatted post: ' + JSON.stringify(f.capture()).slice(0, 200));
     f.close();
