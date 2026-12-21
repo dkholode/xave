@@ -87,18 +87,23 @@
     || !document.querySelector(substackBody) && postArticles().length > 1 && !mainArticle();
   // The post among a page's several <article>s, when the rest are comments, or cards for other posts beside or inside a post
   // at least three times as long as any of them, and as all it holds. A front page can lead with one long post, so only a
-  // page that declares itself an article is judged by length.
+  // page that declares itself an article is judged by length. A post can also sit in no <article> at all, beside one card.
   const comments = '.comments, #comments, .comment, .comment-list, .commentlist';
+  let settled = null;
   function mainArticle() {
+    if (settled) return settled.main;
     const all = postArticles().filter(a => !a.closest(comments + ', aside, ' + pageChrome));
-    if (all.length < 2) return all[0] || null;
-    if (!declaresArticle()) return null;
     const sum = els => outermost(els).reduce((total, el) => total + clean(el.innerText).length, 0);
+    const outweighed = article => [...document.querySelectorAll(blogBody + ', .prose')]
+      .filter(el => !article.contains(el) && !el.closest(comments + ', aside, ' + pageChrome))
+      .some(el => sum([el]) - sum([article, ...el.querySelectorAll(comments)].filter(held => el.contains(held))) > sum([article]));
+    if (all.length < 2) return all[0] && !outweighed(all[0]) ? all[0] : null;
+    if (!declaresArticle()) return null;
     const [first, second] = all.map(el => {
       const held = all.filter(other => other !== el && el.contains(other));
       return {el, held: sum(held), length: sum([el]) - sum([...held, ...el.querySelectorAll(comments)])};
     }).sort((a, b) => b.length - a.length);
-    return first.length >= 1500 && first.length >= 3 * Math.max(second.length, first.held) ? first.el : null;
+    return first.length >= 1500 && first.length >= 3 * Math.max(second.length, first.held) && !outweighed(first.el) ? first.el : null;
   }
   // What a post chosen from several <article>s leaves out: its comments, and the cards for other posts it holds. A post can
   // itself sit in an outer <article>.
@@ -813,11 +818,14 @@
   }
 
   // Shows what the post keeps folded away in <details> while read runs, then folds it again. Opening one closes the others
-  // that share its name, so each goes without its name meanwhile.
+  // that share its name, so each goes without its name meanwhile. What unfolds could change which article looks like the
+  // post, so that is settled first.
   function unfolded(post, read) {
+    if (postArticles().length > 1) settled = {main: mainArticle()};
     const folded = [...post.querySelectorAll('details:not([open])')].map(el => ({el, name: el.getAttribute('name')}));
     folded.forEach(({el}) => { el.removeAttribute('name'); el.open = true; });
     try { return read(); } finally {
+      settled = null;
       folded.forEach(({el, name}) => { el.open = false; if (name !== null) el.setAttribute('name', name); });
     }
   }

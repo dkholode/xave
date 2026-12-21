@@ -1398,6 +1398,19 @@ test('A post that holds cards for related posts saves', () => {
   assert(text.includes('The end.') && !text.includes('teaser') && !text.includes('Another post'), 'Wrong capture: ' + text.slice(-200));
   f.close();
 });
+test('A related card is not saved in place of a post that is no article itself', () => {
+  const comment = `<article class="comment"><p>A reader's reply.</p></article>`;
+  const f = fixture(`${declared}<div class="entry-content"><h1>The post</h1>${`<p>${paragraph}</p>`.repeat(5)}</div><article><h3>Another post</h3><p>${paragraph}</p></article><div id="comments">${comment.repeat(2)}</div>`);
+  assert(!!f.capture().error && !f.summary().article, 'Saved ' + JSON.stringify(f.capture()).slice(0, 200));
+  f.close();
+});
+test('A long card folded away in a post does not change what the post saves', () => {
+  const card = `<details><summary>Related</summary><article><h3>Another post</h3><div class="entry-content">${`<p>A teaser. ${paragraph}</p>`.repeat(4)}</div></article></details>`;
+  const f = fixture(`${declared}<article><h1>The post</h1>${`<p>${paragraph}</p>`.repeat(3)}${card}<p>${paragraph}</p><p>${paragraph} The end.</p></article>`);
+  const text = f.capture().blocks.map(b => b.text).join('');
+  assert(text.includes('The end.') && !text.includes('teaser'), 'Wrong capture: ' + text.slice(-200));
+  f.close();
+});
 test('A roundup whose items are articles is refused, not saved without them', () => {
   const item = `<article><h3>An item</h3><p>${paragraph}</p></article>`;
   const f = fixture(`${declared}<article><h1>Roundup</h1>${`<p>${paragraph}</p>`.repeat(5)}${item.repeat(5)}</article>`);

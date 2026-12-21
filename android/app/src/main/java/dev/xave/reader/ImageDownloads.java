@@ -164,14 +164,20 @@ final class ImageDownloads {
      * limit and with a web link. saved tells whether a stored file of that name exists.
      */
     static int retryable(JSONObject doc, Predicate<String> saved) {
+        return missing(doc, saved).size();
+    }
+
+    /** The links of the files retryable counts. */
+    static List<String> missing(JSONObject doc, Predicate<String> saved) {
         JSONArray blocks = doc.optJSONArray("blocks");
-        int pictures = 0, missing = 0;
+        int pictures = 0;
+        List<String> missing = new ArrayList<>();
         for (int i=0; blocks != null && i<blocks.length() && pictures<MAX_IMAGES; i++) {
             JSONObject block = blocks.optJSONObject(i);
             if (block == null || !"image".equals(block.optString("kind"))) continue;
             pictures++;
-            if (!stored(block, "file", saved) && web(block.optString("url"))) missing++;
-            if (block.has("video") && !stored(block, "clip", saved) && web(block.optString("video"))) missing++;
+            if (!stored(block, "file", saved) && web(block.optString("url"))) missing.add(block.optString("url"));
+            if (block.has("video") && !stored(block, "clip", saved) && web(block.optString("video"))) missing.add(block.optString("video"));
         }
         return missing;
     }

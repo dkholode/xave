@@ -195,6 +195,9 @@ public final class ImageDownloadsTest {
         // The first image's file is named but absent, as in a backup missing it. The second GIF has its poster but not
         // its clip, and the third has neither.
         assertEquals(4, ImageDownloads.retryable(doc, Collections.singleton("1.jpg")::contains));
+        assertEquals(java.util.Arrays.asList("https://pbs.twimg.com/media/a.jpg", "https://video.twimg.com/tweet_video/b.mp4",
+            "https://pbs.twimg.com/media/c.jpg", "https://video.twimg.com/tweet_video/c.mp4"),
+            ImageDownloads.missing(doc, Collections.singleton("1.jpg")::contains));
     }
 
     @Test public void aFileTheSaveNamesButLacksIsDownloadedAgain() throws Exception {
