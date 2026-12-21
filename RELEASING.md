@@ -28,7 +28,8 @@ it as a GitHub release.
 
 1. Increase `versionCode` and update `versionName` in
    `android/app/build.gradle`, then merge the change to `main`. The workflow
-   refuses a tag that doesn't match `versionName` or doesn't raise `versionCode`.
+   refuses a tag that doesn't match `versionName` or doesn't raise `versionCode`,
+   and runs CI's build and tests before it signs anything.
 2. Tag the commit and push the tag:
 
    ```bash
