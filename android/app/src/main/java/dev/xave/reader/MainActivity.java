@@ -726,7 +726,7 @@ public class MainActivity extends Activity {
         List<File> shown = new ArrayList<>(), rest = new ArrayList<>();
         for (File file : files) {
             if (unread && "Read".equals(readState(file))) continue;
-            if (query.isEmpty() || matches(file, query)) shown.add(file); else rest.add(file);
+            if (query.isEmpty() || index.titled(file, query)) shown.add(file); else rest.add(file);
         }
         TextView title = heading(!query.isEmpty() ? "Matches · " + shown.size() + " of " + files.length
             : unread ? "Unread · " + shown.size() + " of " + files.length : "Saved · " + files.length, files.length > 0, unread);
@@ -819,15 +819,6 @@ public class MainActivity extends Activity {
         SharedPreferences prefs = getPreferences(0);
         return ReaderDocument.readState(prefs.contains(key) ? prefs.getFloat(key, 0) : null,
             prefs.getBoolean("updated:" + file.getName(), false));
-    }
-
-    /** Search reads each row's summary, so it finds titles, first posts, and authors without opening the articles. */
-    private static boolean matches(File file, String query) {
-        JSONObject summary = index.summary(file);
-        if (summary == null) return false;
-        String q = query.toLowerCase(java.util.Locale.ROOT);
-        return summary.optString("title").toLowerCase(java.util.Locale.ROOT).contains(q)
-            || ReaderDocument.searchableDetail(summary).toLowerCase(java.util.Locale.ROOT).contains(q);
     }
 
     private ListView articleList(LinearLayout header) {

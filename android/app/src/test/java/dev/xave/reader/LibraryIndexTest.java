@@ -1,7 +1,9 @@
 package dev.xave.reader;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 import java.io.File;
 import java.nio.file.Files;
@@ -33,10 +35,19 @@ public final class LibraryIndexTest {
         assertEquals("Cats and dogs", index.summary(article).getString("title"));
     }
 
+    @Test public void anItemMatchesByTitleOrSiteButNotAcrossThem() throws Exception {
+        File article = save("Why Cats Sleep", "Nine lives.");
+        assertTrue(index.titled(article, "cats sleep"));
+        assertTrue(index.titled(article, "Example.org"));
+        assertFalse(index.titled(article, "sleep example"));
+        assertFalse(index.titled(article, "nine lives"));
+    }
+
     @Test public void anItemWithNoSummaryYetHasNone() throws Exception {
         File article = save("Cats", "They sleep.");
         Files.delete(new File(article + ".meta").toPath());
         assertNull(index.summary(article));
+        assertFalse(index.titled(article, "cats"));
     }
 
     @Test public void textTooLongToKeepIsStillSearched() throws Exception {
