@@ -200,6 +200,19 @@ public final class ImageDownloadsTest {
             ImageDownloads.missing(doc, Collections.singleton("1.jpg")::contains));
     }
 
+    @Test public void anUpdateMayLackOnlyWhatTheSavedCopyLacked() throws Exception {
+        String photo = "https://example.org/photo.jpg", placeholder = "https://example.org/loading.gif";
+        JSONObject saved = new JSONObject().put("blocks", new JSONArray()
+            .put(new JSONObject().put("kind", "image").put("url", photo).put("file", "0.jpg"))
+            .put(new JSONObject().put("kind", "image").put("url", placeholder)));
+        List<String> before = ImageDownloads.missing(saved, "0.jpg"::equals);
+        assertTrue(ImageDownloads.lacksOnly(before, before));
+        assertTrue(ImageDownloads.lacksOnly(Collections.emptyList(), before));
+        assertFalse(ImageDownloads.lacksOnly(Collections.singletonList(photo), before));
+        // The photo's slot now shows the placeholder too.
+        assertFalse(ImageDownloads.lacksOnly(java.util.Arrays.asList(placeholder, placeholder), before));
+    }
+
     @Test public void aFileTheSaveNamesButLacksIsDownloadedAgain() throws Exception {
         JSONObject doc = capture("data:image/png;base64,iVBORw==");
         doc.getJSONArray("blocks").getJSONObject(1).put("file", "0.png");

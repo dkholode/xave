@@ -182,6 +182,13 @@ final class ImageDownloads {
         return missing;
     }
 
+    /** Whether each of the missing links was also missing before, a link that shows twice counting twice. */
+    static boolean lacksOnly(List<String> missing, List<String> before) {
+        List<String> left = new ArrayList<>(before);
+        for (String link : missing) if (!left.remove(link)) return false;
+        return true;
+    }
+
     private static boolean stored(JSONObject block, String field, Predicate<String> saved) {
         String name = block.optString(field);
         return ("file".equals(field) ? ReaderDocument.imageFile(name) : ReaderDocument.clipFile(name)) && saved.test(name);

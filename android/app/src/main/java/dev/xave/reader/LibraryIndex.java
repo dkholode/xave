@@ -12,11 +12,8 @@ import org.json.JSONObject;
 
 /** Saved items' rows and text, kept in memory so typing another letter of a search needn't read the library again. */
 final class LibraryIndex {
-    // Text past this is read from storage for each search, as all of it once was.
+    // Rows and text past this are read from storage for each search, as all of it once was.
     private static final long MAX_TEXT = 8_000_000;
-
-    // A page's title can be of any length, and a summary past this is read each time.
-    private static final long MAX_SUMMARY = 64_000;
 
     /** A file's contents, with the date and length it had before it was read, so one replaced meanwhile is read again. */
     private static final class Kept<T> {
@@ -62,7 +59,11 @@ final class LibraryIndex {
         try {
             Kept<Row> fresh = new Kept<>(file);
             fresh.value = new Row(new JSONObject(read(file)));
-            if (fresh.length <= MAX_SUMMARY) rows.put(article.getName(), fresh);
+            if (kept != null && rows.remove(article.getName(), kept)) held.addAndGet(-kept.length);
+            if (held.get() + fresh.length <= MAX_TEXT) {
+                Kept<Row> old = rows.put(article.getName(), fresh);
+                held.addAndGet(fresh.length - (old == null ? 0 : old.length));
+            }
             return fresh.value;
         } catch (Exception e) { return null; }
     }
@@ -82,7 +83,10 @@ final class LibraryIndex {
     }
 
     void clear() {
-        rows.clear();
+        for (String name : rows.keySet()) {
+            Kept<Row> gone = rows.remove(name);
+            if (gone != null) held.addAndGet(-gone.length);
+        }
         for (String name : texts.keySet()) {
             Kept<List<String>> gone = texts.remove(name);
             if (gone != null) held.addAndGet(-size(gone.value));

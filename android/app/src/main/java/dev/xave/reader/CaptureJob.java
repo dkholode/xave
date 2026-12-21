@@ -498,8 +498,8 @@ public final class CaptureJob extends JobService {
                     kept.addAll(reused);
                     kept.addAll(downloaded);
                     // An update that lacks an image the saved copy doesn't already lack waits for a later try.
-                    if (!ImageDownloads.missing(old, name -> new File(images, name).isFile())
-                        .containsAll(ImageDownloads.missing(doc, kept::contains))) return false;
+                    if (!ImageDownloads.lacksOnly(ImageDownloads.missing(doc, kept::contains),
+                        ImageDownloads.missing(old, name -> new File(images, name).isFile()))) return false;
                 }
                 staging.mkdirs();
                 File article = new File(staging, file.getName());

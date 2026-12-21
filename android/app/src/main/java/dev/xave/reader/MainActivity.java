@@ -122,8 +122,6 @@ public class MainActivity extends Activity {
     // Backups, restores and exports can take minutes, so they run apart from io, which opens and deletes items. Static so
     // one that outlives its screen finishes.
     private static final ExecutorService files = Executors.newSingleThreadExecutor();
-    // A finished copy of the library that waits to be sent, since Xave was in the background or showed another screen.
-    private static volatile File toSend;
     private static final LibraryIndex index = new LibraryIndex();
     // Held while deleting, restoring, or rewriting an article, so a deleted save never comes back and a retry never
     // publishes into the middle of a restore.
@@ -3867,7 +3865,8 @@ public class MainActivity extends Activity {
                     }
                     runOnUiThread(() -> {
                         if (token == generation && foreground) { chooseReceiver(file); return; }
-                        toSend = file;
+                        // Waits for you to return. Kept in storage, since Android can end the process while you're away.
+                        getPreferences(0).edit().putString("toSend", file.getPath()).apply();
                         MainActivity now = onScreen.get();
                         if (now != null && now.foreground) now.offerToSend();
                     });
@@ -3885,9 +3884,11 @@ public class MainActivity extends Activity {
     }
 
     private void offerToSend() {
-        File file = toSend;
-        toSend = null;
-        if (file == null || System.currentTimeMillis() - file.lastModified() >= LibraryShare.LIFETIME) return;
+        String path = getPreferences(0).getString("toSend", null);
+        if (path == null) return;
+        getPreferences(0).edit().remove("toSend").apply();
+        File file = new File(path);
+        if (!file.isFile() || System.currentTimeMillis() - file.lastModified() >= LibraryShare.LIFETIME) return;
         show(new AlertDialog.Builder(this).setMessage("Your library is ready to send.")
             .setNegativeButton("Cancel", (dialog, which) -> file.delete())
             .setPositiveButton("Choose where", (dialog, which) -> chooseReceiver(file)));
@@ -4090,7 +4091,9 @@ public class MainActivity extends Activity {
             bitmap = BitmapFactory.decodeFile(image.getPath());
             if (bitmap == null) return null;
             copy = File.createTempFile("export", ".png", getCacheDir());
-            try (OutputStream out = Files.newOutputStream(copy.toPath())) { bitmap.compress(Bitmap.CompressFormat.PNG, 100, out); }
+            try (OutputStream out = Files.newOutputStream(copy.toPath())) {
+                if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) throw new IOException("Couldn't convert an image");
+            }
             return copy;
         } catch (IOException | OutOfMemoryError e) {
             if (copy != null) copy.delete();
