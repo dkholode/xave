@@ -47,6 +47,8 @@ final class ReaderDocument {
     // Ghost adds the linking site to every link that leaves it, as ref=example.org. Other values can name a page, such as a branch.
     private static final Pattern REFERRER = Pattern.compile("ref=[a-z0-9-]+(\\.[a-z0-9-]+)*\\.[a-z]{2,}", Pattern.CASE_INSENSITIVE);
     private static final Pattern SUBSTACK_POST = Pattern.compile("/p/[^/]+/?");
+    // Marks a query as Substack's own, since a publication can have its own domain and other sites name posts /p/<slug> too.
+    private static final Pattern SUBSTACK_QUERY = Pattern.compile("(?:.*&)?(?:(?:publication_id|isFreemail|triedRedirect|showWelcomeOnShare)=|utm_campaign=post(?:&|$)).*");
     private static final Pattern SUBSTACK_PARAM = Pattern.compile("r|publication_id|post_id|isFreemail|triedRedirect|token|showWelcomeOnShare");
     private static final Pattern SUBSTACK_APP_PATH = Pattern.compile("/pub/([A-Za-z0-9-]+)(/p/[^/]+)/?");
     private static final Pattern MEDIUM_PARAM = Pattern.compile("source|sk");
@@ -537,7 +539,8 @@ final class ReaderDocument {
     /** A query's parameters other than tracking ones, in order, since off X the query can name the post, as in /?p=123. */
     private static String query(String raw, String host, String path) {
         if (raw == null) return "";
-        boolean substack = SUBSTACK_POST.matcher(path).matches(), medium = host.equals("medium.com") || host.endsWith(".medium.com");
+        boolean substack = SUBSTACK_POST.matcher(path).matches()
+            && (host.endsWith(".substack.com") || SUBSTACK_QUERY.matcher(raw).matches()), medium = host.equals("medium.com") || host.endsWith(".medium.com");
         List<String> kept = new ArrayList<>();
         for (String param : raw.split("&")) {
             String name = param.split("=", 2)[0];

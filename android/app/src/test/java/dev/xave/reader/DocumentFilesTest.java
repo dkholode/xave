@@ -220,12 +220,23 @@ public final class DocumentFilesTest {
             .put(image("https://example.org/b.png", null)).put(image("https://example.org/a.png", "999.png"))
             .put(image("https://example.org/gone.png", null))
             .put(image("https://example.org/gif.png", "998.png").put("video", "https://example.org/c.mp4")));
-        assertEquals(new java.util.HashSet<>(java.util.Arrays.asList("1.png", "2.mp4")), DocumentFiles.keepImages(old, fresh, root));
+        assertEquals(new java.util.HashSet<>(java.util.Arrays.asList("1.png", "2.mp4")), DocumentFiles.keepImages(old, fresh, root, 100));
         JSONArray blocks = fresh.getJSONArray("blocks");
         assertFalse(blocks.getJSONObject(0).has("file"));
         assertEquals("1.png", blocks.getJSONObject(1).getString("file"));
         assertEquals("999.png", blocks.getJSONObject(2).getString("file"));
         assertFalse(blocks.getJSONObject(3).has("file"));
         assertEquals("2.mp4", blocks.getJSONObject(4).getString("clip"));
+    }
+
+    @Test public void anUpdateKeepsOnlyTheSavedImagesThatFit() throws Exception {
+        for (String name : new String[]{"0.png", "1.png"}) Files.write(new File(root, name).toPath(), new byte[6]);
+        JSONObject old = new JSONObject().put("blocks", new JSONArray().put(image("https://example.org/a.png", "0.png"))
+            .put(image("https://example.org/b.png", "1.png")));
+        JSONObject fresh = new JSONObject().put("blocks", new JSONArray().put(image("https://example.org/a.png", null))
+            .put(image("https://example.org/a.png", null)).put(image("https://example.org/b.png", null)));
+        assertEquals(java.util.Collections.singleton("0.png"), DocumentFiles.keepImages(old, fresh, root, 10));
+        assertEquals("0.png", fresh.getJSONArray("blocks").getJSONObject(1).getString("file"));
+        assertFalse(fresh.getJSONArray("blocks").getJSONObject(2).has("file"));
     }
 }

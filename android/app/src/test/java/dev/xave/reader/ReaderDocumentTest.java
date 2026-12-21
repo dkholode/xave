@@ -721,12 +721,15 @@ public final class ReaderDocumentTest {
         samePost("https://example.org/a", "https://example.org/a?ref=weekly.example.com");
         samePost("https://writer.substack.com/p/essay", "https://writer.substack.com/p/essay?r=1a2b3&utm_campaign=post&triedRedirect=true");
         samePost("https://writer.substack.com/p/essay", "https://open.substack.com/pub/writer/p/essay?r=1a2b3");
+        samePost("https://writer.example.com/p/essay", "https://writer.example.com/p/essay?publication_id=12&post_id=34&isFreemail=true&r=1a2b3");
         samePost("https://medium.com/@bob/essay-1f2e", "https://medium.com/@bob/essay-1f2e?source=rss-1a2b------2");
     }
 
     @Test public void aParameterThatCanNameAPageStillTellsPostsApart() {
         otherPost("https://example.org/docs?ref=main", "https://example.org/docs?ref=next");
         otherPost("https://example.org/a?source=print", "https://example.org/a?source=web");
+        otherPost("https://example.org/p/item?post_id=1", "https://example.org/p/item?post_id=2");
+        otherPost("https://example.org/p/item?r=one", "https://example.org/p/item?r=two");
         otherPost("https://writer.substack.com/archive?r=one", "https://writer.substack.com/archive?r=two");
         otherPost("https://open.substack.com/pub/writer/p/essay", "https://open.substack.com/pub/other/p/essay");
     }

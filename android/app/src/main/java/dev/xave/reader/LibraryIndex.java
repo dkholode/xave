@@ -15,6 +15,9 @@ final class LibraryIndex {
     // Text past this is read from storage for each search, as all of it once was.
     private static final long MAX_TEXT = 8_000_000;
 
+    // A page's title can be of any length, and a summary past this is read each time.
+    private static final long MAX_SUMMARY = 64_000;
+
     /** A file's contents, with the date and length it had before it was read, so one replaced meanwhile is read again. */
     private static final class Kept<T> {
         final long modified, length;
@@ -59,7 +62,7 @@ final class LibraryIndex {
         try {
             Kept<Row> fresh = new Kept<>(file);
             fresh.value = new Row(new JSONObject(read(file)));
-            rows.put(article.getName(), fresh);
+            if (fresh.length <= MAX_SUMMARY) rows.put(article.getName(), fresh);
             return fresh.value;
         } catch (Exception e) { return null; }
     }

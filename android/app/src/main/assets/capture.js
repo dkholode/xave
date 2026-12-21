@@ -85,15 +85,17 @@
   const postArticles = () => [...document.querySelectorAll('article')].filter(a => [...a.children].some(child => child.tagName !== 'HEADER'));
   const severalPosts = () => document.querySelectorAll(substackBody).length > 1
     || !document.querySelector(substackBody) && postArticles().length > 1 && !mainArticle();
-  // The post among a page's several <article>s, when the rest are comments, or cards for other posts beside a post at least
-  // three times as long as any of them. A front page can lead with one long post, so only a page that declares itself an
-  // article is judged by length.
+  // The post among a page's several <article>s, when the rest are comments, or cards for other posts beside or inside a post
+  // at least three times as long as any of them, not counting the <article>s it holds. A front page can lead with one long
+  // post, so only a page that declares itself an article is judged by length.
   const comments = '.comments, #comments, .comment, .comment-list, .commentlist';
   function mainArticle() {
-    const all = outermost(postArticles().filter(a => !a.closest(comments + ', aside, ' + pageChrome)));
+    const all = postArticles().filter(a => !a.closest(comments + ', aside, ' + pageChrome));
     if (all.length < 2) return all[0] || null;
     if (!declaresArticle()) return null;
-    const [first, second] = all.map(el => ({el, length: clean(el.innerText).length})).sort((a, b) => b.length - a.length);
+    const lengths = new Map(all.map(el => [el, clean(el.innerText).length]));
+    const [first, second] = all.map(el => ({el, length: outermost(all.filter(other => other !== el && el.contains(other)))
+      .reduce((own, other) => own - lengths.get(other), lengths.get(el))})).sort((a, b) => b.length - a.length);
     return first.length >= 1500 && first.length >= 3 * second.length ? first.el : null;
   }
   // A page off X that answered with an error status holds no post while it still shows the address that answered, since a
@@ -160,10 +162,11 @@
   // cell or box, so blank lines there break it into paragraphs.
   function readablePost() {
     if (isX || severalPosts()) return null;
+    const main = postArticles().length > 1 && mainArticle();
     const broken = new Set([...document.querySelectorAll('br + br')].map(br => br.parentElement)
       .filter(el => !el.closest('p, pre, li, blockquote, td') && !el.querySelector('table, p, li, pre')));
     const parts = [...document.querySelectorAll('p, pre, li, blockquote, td'), ...broken].filter(el => !(el.matches('td') && el.querySelector('table, p, li, pre'))
-        && !el.closest(pageChrome + ', aside, form, header') && visible(el))
+        && !el.closest(pageChrome + ', aside, form, header') && (!main || main.contains(el) && !el.closest(comments)) && visible(el))
       .map(el => ({el, length: clean(el.innerText).length, paragraphs: (broken.has(el) || el.matches('td') ? el.innerText.split(/\n\s*\n/) : [el.innerText]).map(text => clean(text).length).filter(n => n >= 25), linked: [...el.querySelectorAll('a')].reduce((sum, a) => sum + clean(a.innerText).length, 0)}))
       .filter(({length, linked}) => length >= 25 && linked <= length / 2);
     const scores = new Map();
@@ -616,7 +619,7 @@
     const blocks = [];
     // Starlight docs put their notes, tips, and cautions in an <aside> inside the page body.
     const excluded = 'nav,footer,aside:not(.starlight-aside),.sl-heading-wrapper > .sl-anchor-link,script,style,noscript,form,button,[role="navigation"],[hidden],[aria-hidden="true"]'
-      + (isX ? '' : ',' + signupWidgets) + (!isX && !part && root !== blogPost() ? ',' + meteredGate : '') + (substack ? ',.subscription-widget-wrap,.button-wrapper' : '');
+      + (isX ? '' : ',' + signupWidgets) + (!isX && !part && postArticles().length > 1 && root === mainArticle() ? ',' + comments : '') + (!isX && !part && root !== blogPost() ? ',' + meteredGate : '') + (substack ? ',.subscription-widget-wrap,.button-wrapper' : '');
     // A hidden or empty match is a theme's leftover.
     const shown = el => { const hidden = el.closest(excluded); return !(hidden && root.contains(hidden)) && visible(el) && el.innerText.trim(); };
     // A root that is itself the marked body, on a page without <article>, holds only the post, so none of it is cut.

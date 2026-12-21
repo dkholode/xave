@@ -30,8 +30,8 @@ untrusted:
 - Images are downloaded over HTTPS only, through at most five redirects. Site
   cookies are sent only to images on the captured page's own host, and never on
   to where one redirects. SVG images are shown only as images, which can't run
-  scripts or load anything. Cookies are never saved in
-  articles or exports.
+  scripts or load anything, and are not sent to another app when you share a
+  figure. Cookies are never saved in articles or exports.
 - The library and browser sessions are stored in the app's private storage.
   Cloud backup is off. Device-to-device transfer on Android 12 and later copies
   only the library, reading settings, what you follow, and links waiting to

@@ -39,7 +39,7 @@ final class ImageDownloads {
     private static final int FIRST_ROUND_BYTES = 4 * 1024 * 1024;
     // X accepts GIFs of up to 15 MB, so any GIF shared there fits.
     static final int MAX_IMAGE_BYTES = 15 * 1024 * 1024;
-    private static final int MAX_TOTAL_BYTES = 32 * 1024 * 1024;
+    static final int MAX_TOTAL_BYTES = 32 * 1024 * 1024;
     private static final long TIME_LIMIT_SECONDS = 45;
     private static final int MAX_REDIRECTS = 5;
 

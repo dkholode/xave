@@ -103,6 +103,42 @@ public final class LibraryBackupTest {
         assertArrayEquals(new byte[]{6}, Files.readAllBytes(new File(restoredImages, "1.mp4").toPath()));
     }
 
+    @Test public void anArticleUpdatedDuringABackupIsBackedUpWithTheImagesItNames() throws Exception {
+        File library = folder.newFolder("source", "library");
+        File article = new File(library, A + ".json");
+        JSONObject before = doc("Article");
+        before.getJSONArray("blocks").put(new JSONObject().put("kind", "image").put("file", "0.png"));
+        DocumentFiles.writeAtomic(article, before.toString());
+        File images = DocumentFiles.images(article);
+        images.mkdirs();
+        Files.write(new File(images, "0.png").toPath(), new byte[]{1, 2, 3});
+
+        ByteArrayOutputStream backup = new ByteArrayOutputStream() {
+            private boolean updated;
+
+            @Override public synchronized void write(byte[] bytes, int offset, int length) {
+                super.write(bytes, offset, length);
+                if (updated) return;
+                updated = true;
+                // The backup has begun writing the article, and an update replaces it.
+                try {
+                    JSONObject after = doc("Article");
+                    after.getJSONArray("blocks").put(new JSONObject().put("kind", "image").put("file", "999.png"));
+                    Files.write(new File(images, "999.png").toPath(), new byte[]{4});
+                    DocumentFiles.writeAtomic(article, after.toString());
+                    Files.delete(new File(images, "0.png").toPath());
+                } catch (Exception e) { throw new AssertionError(e); }
+            }
+        };
+        LibraryBackup.write(library.getParentFile(), backup);
+
+        File restored = folder.newFolder("restored");
+        assertEquals(1, LibraryBackup.read(asInput(backup), restored));
+        File copy = new File(restored, "library/" + A + ".json");
+        assertEquals(before.toString(), text(copy));
+        assertArrayEquals(new byte[]{1, 2, 3}, Files.readAllBytes(new File(DocumentFiles.images(copy), "0.png").toPath()));
+    }
+
     @Test public void aBackupRestoresHighlightsIntoAnEmptyLibrary() throws Exception {
         File library = folder.newFolder("source", "library");
         DocumentFiles.writeAtomic(new File(library, A + ".json"), doc("Article").toString());

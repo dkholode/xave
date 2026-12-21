@@ -84,10 +84,10 @@ final class DocumentFiles {
     }
 
     /**
-     * Gives fresh's images that have no file the one old stored for the same address, when images still holds it. Returns
-     * the names it reused.
+     * Gives fresh's images that have no file the one old stored for the same address, when images still holds it and those
+     * reused fit in room bytes. Returns the names it reused.
      */
-    static Set<String> keepImages(JSONObject old, JSONObject fresh, File images) throws JSONException {
+    static Set<String> keepImages(JSONObject old, JSONObject fresh, File images, long room) throws JSONException {
         Set<String> kept = new HashSet<>();
         for (String[] field : new String[][]{{"url", "file"}, {"video", "clip"}}) {
             Map<String, String> stored = new HashMap<>();
@@ -103,8 +103,13 @@ final class DocumentFiles {
                 JSONObject block = after.optJSONObject(i);
                 String name = block == null || block.has(field[1]) ? null : stored.get(block.optString(field[0]));
                 if (name == null) continue;
+                if (!kept.contains(name)) {
+                    long size = new File(images, name).length();
+                    if (size > room) continue;
+                    room -= size;
+                    kept.add(name);
+                }
                 block.put(field[1], name);
-                kept.add(name);
             }
         }
         return kept;

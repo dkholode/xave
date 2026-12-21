@@ -1385,9 +1385,37 @@ test('A blog post saves when its page also lists related posts as articles', () 
   assert(doc.title === 'The post' && !JSON.stringify(doc.blocks).includes('teaser'), 'Saved a related post: ' + JSON.stringify(doc).slice(0, 200));
   f.close();
 });
+test('A feed that wraps its posts in an outer article is not saved as one post', () => {
+  const post = `<article><h2>A post</h2>${`<p>${paragraph}</p>`.repeat(5)}</article>`;
+  const f = fixture(`${feed}${declared}<article><h1>Latest</h1>${post.repeat(2)}</article>`);
+  assert(!!f.capture().error && f.summary().refused, 'Saved a feed as one post');
+  f.close();
+});
+test('A post that holds cards for related posts saves', () => {
+  const card = '<article><h3><a href="/other">Another post</a></h3><p>A teaser.</p></article>';
+  const f = fixture(`${declared}<article><h1>The post</h1>${`<p>${paragraph}</p>`.repeat(5)}${card.repeat(3)}</article>`);
+  assert(f.capture().title === 'The post', 'Refused the post');
+  f.close();
+});
+test('Comments longer than a short post are not saved in its place', () => {
+  const comment = `<article class="comment">${`<p>${paragraph}</p>`.repeat(3)}</article>`;
+  const post = '<h1>A short post</h1><p>Two words.</p>', list = `<div id="comments">${comment.repeat(2)}</div>`;
+  for (const page of [`<article>${post}</article>${list}`, `<article>${post}${list}</article>`]) {
+    const f = fixture(page);
+    assert(!f.summary().article && !!f.capture().error, 'Saved the comments: ' + JSON.stringify(f.capture()).slice(0, 200));
+    f.close();
+  }
+});
 test('A blog post saves without the comments its page marks up as articles', () => {
   const comment = `<li class="comment"><article class="comment-body"><p>${paragraph.repeat(6)}</p></article></li>`;
   const f = fixture(`${feed}<article><h1>The post</h1><p>${paragraph}</p></article><div id="comments"><ol class="comment-list">${comment.repeat(2)}</ol></div>`);
+  const doc = f.capture();
+  assert(doc.title === 'The post' && doc.blocks.length === 1, 'Wrong capture: ' + JSON.stringify(doc).slice(0, 200));
+  f.close();
+});
+test('A blog post saves without the comments its own article holds', () => {
+  const comment = `<article class="comment"><p>A reader's reply.</p></article>`;
+  const f = fixture(`${feed}<article><h1>The post</h1><p>${paragraph}</p><div class="comments">${comment.repeat(2)}</div></article>`);
   const doc = f.capture();
   assert(doc.title === 'The post' && doc.blocks.length === 1, 'Wrong capture: ' + JSON.stringify(doc).slice(0, 200));
   f.close();

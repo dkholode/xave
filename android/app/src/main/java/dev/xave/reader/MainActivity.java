@@ -3287,11 +3287,14 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** summary gives the title and link the shared text ends with. A figure goes with its image. */
+    /**
+     * summary gives the title and link the shared text ends with. A figure goes with its image, but not an SVG, whose
+     * scripts another app might run.
+     */
     private void shareHighlight(JSONObject summary, String group, JSONObject mark) {
         String text = Highlights.shareText(summary, mark);
         File image = Highlights.image(notes(), group, mark);
-        if (image == null) { share(text); return; }
+        if (image == null || image.getName().endsWith(".svg")) { share(text); return; }
         io.execute(() -> {
             try {
                 Uri uri = LibraryShare.image(this, image);
