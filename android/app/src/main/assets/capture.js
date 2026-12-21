@@ -85,6 +85,41 @@
   const postArticles = () => [...document.querySelectorAll('article')].filter(a => [...a.children].some(child => child.tagName !== 'HEADER'));
   const severalPosts = () => document.querySelectorAll(substackBody).length > 1
     || !document.querySelector(substackBody) && postArticles().length > 1;
+  const comments = '.comments, #comments, .comment, .comment-list, .commentlist';
+  const heading = el => el.querySelector('h1, h2, h3, h4, h5, h6');
+  // A card for another post: its heading links to another page of the site. Another query, as a live blog's updates have,
+  // is still the same page.
+  const card = article => {
+    const link = heading(article)?.closest('a[href]') || heading(article)?.querySelector('a[href]');
+    const to = link && safeLink(link.getAttribute('href'), pageBase());
+    const page = url => url.origin === location.origin ? url.pathname.replace(/\/+$/, '') : null;
+    return !!to && ![null, page(location)].includes(page(new URL(to)));
+  };
+  // The post among a page's several <article>s, when the others are comments, sit beside the page's content, or are cards.
+  // Anything else, such as a live blog's updates or a roundup's items, may be part of the post, so the page then holds none.
+  function mainArticle() {
+    const aside = comments + ', aside, ' + pageChrome;
+    const all = postArticles().filter(a => !a.closest(aside));
+    const outer = outermost(all), candidates = outer.filter(a => !card(a)), post = candidates[0];
+    if (candidates.length !== 1) return null;
+    // What a post keeps folded away counts too.
+    const length = els => outermost(els).reduce((sum, el) => sum + clean(el.textContent).length, 0);
+    const within = (el, others) => others.filter(other => other !== el && el.contains(other));
+    const nested = within(post, all);
+    const own = length([post]) - length([...nested, ...post.querySelectorAll(comments)]);
+    // A post that mostly holds other articles is a list of them.
+    if (own < 3 * length(nested) || own < 10 * length(nested.filter(a => !card(a)))) return null;
+    // One with more text around it than in it is only part of the page's post, or a card beside it.
+    const around = outermost([...document.querySelectorAll('p, pre, blockquote, ' + blogBody + ', .prose')]
+      .filter(el => !all.some(a => a.contains(el)) && !el.closest(aside) && visible(el)))
+      .reduce((sum, el) => sum + length([el]) - length(within(el, [...all, ...el.querySelectorAll(comments)])), 0);
+    if (own <= around) return null;
+    const plain = text => clean(text).toLowerCase().replace(/\s+/g, ' ').replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"');
+    const name = plain(heading(post)?.textContent);
+    const titled = !!name && [document.title, document.querySelector('meta[property="og:title"]')?.content].some(title => plain(title).includes(name));
+    // The title can sit outside the post. A lone card can look the same, but isn't this long.
+    return titled || outer.length === 1 && own >= 1500 ? post : null;
+  }
   // A page off X that answered with an error status holds no post while it still shows the address that answered, since a
   // blog can route to another post in place. A site's check of the browser answers 403, 429, or 503, then loads the page
   // in its place, so that page may still lead to one.
@@ -108,7 +143,7 @@
     const articles = postArticles();
     const bodies = document.querySelectorAll(substackBody);
     if (bodies.length) return bodies.length === 1 ? bodies[0] : null;
-    if (articles.length || !declaresArticle()) return articles.length === 1 ? articles[0] : null;
+    if (articles.length || !declaresArticle()) return articles.length === 1 ? articles[0] : mainArticle();
     const marked = outermost([...document.querySelectorAll(blogBody + ', .prose')].filter(el => visible(el) && el.innerText.trim() && !el.closest(pageChrome)));
     return marked.length === 1 ? marked[0] : null;
   }
@@ -146,15 +181,28 @@
   // A page with neither a feed nor an article declaration can still hold one article: the element whose paragraphs, list
   // items, and code hold the most text, as Readability scores it, with its <article> if it has one. Too little text, or
   // headings that link to other pages, as an index's do, mean it holds none.
+  // An old page can hold its whole text in one table cell or box, so when that finds nothing, blank lines there break it
+  // into paragraphs. A forum's posts look the same, so the box must hold most of the page and be the only one of its class.
   function readablePost() {
     if (isX || severalPosts()) return null;
-    const parts = [...document.querySelectorAll('p, pre, li, blockquote, td')].filter(el => !(el.matches('td') && el.querySelector('table, p, li, pre'))
+    const post = mostReadable([]);
+    if (post) return post;
+    const broken = [...new Set([...document.querySelectorAll('br + br')].map(br => br.closest('p, td') || br.parentElement))]
+      .filter(el => !el.closest('pre, li, blockquote') && !el.querySelector('table, p, li, pre'));
+    const essay = broken.length ? mostReadable(broken) : null;
+    const repeated = el => el.classList.length && [...document.getElementsByClassName(el.className)].some(other => !essay.contains(other));
+    return essay && clean(essay.innerText).length * 2 > clean(document.body.innerText).length
+      && !broken.some(el => essay.contains(el) && repeated(el)) ? essay : null;
+  }
+  function mostReadable(broken) {
+    const paragraphs = el => (broken.includes(el) ? el.innerText.split(/\n\s*\n/) : [el.innerText]).map(text => clean(text).length).filter(n => n >= 25);
+    const parts = [...new Set([...document.querySelectorAll('p, pre, li, blockquote, td'), ...broken])].filter(el => !(el.matches('td') && el.querySelector('table, p, li, pre'))
         && !el.closest(pageChrome + ', aside, form, header') && visible(el))
-      .map(el => ({el, length: clean(el.innerText).length, linked: [...el.querySelectorAll('a')].reduce((sum, a) => sum + clean(a.innerText).length, 0)}))
+      .map(el => ({el, length: clean(el.innerText).length, paragraphs: paragraphs(el), linked: [...el.querySelectorAll('a')].reduce((sum, a) => sum + clean(a.innerText).length, 0)}))
       .filter(({length, linked}) => length >= 25 && linked <= length / 2);
     const scores = new Map();
-    parts.forEach(({el, length}) => {
-      const score = 1 + Math.min(length / 100, 3);
+    parts.forEach(({el, paragraphs}) => {
+      const score = paragraphs.reduce((sum, length) => sum + 1 + Math.min(length / 100, 3), 0);
       [el.parentElement, el.parentElement?.parentElement].forEach((up, i) => {
         if (up && up !== document.body && up !== document.documentElement) scores.set(up, (scores.get(up) || 0) + score / (i + 1));
       });
@@ -163,7 +211,7 @@
     scores.forEach((score, el) => { if (!best || score > scores.get(best)) best = el; });
     const root = best && (best.closest('article') || best);
     const inside = root ? parts.filter(({el}) => root.contains(el)) : [];
-    if (inside.length < 3 || inside.reduce((sum, {length}) => sum + length, 0) < 500) return null;
+    if (inside.reduce((sum, {paragraphs}) => sum + paragraphs.length, 0) < 3 || inside.reduce((sum, {length}) => sum + length, 0) < 500) return null;
     const here = location.href.split('#')[0];
     const elsewhere = [...root.querySelectorAll('h1 a[href], h2 a[href], h3 a[href], h4 a[href]')]
       .filter(a => (safeLink(a.getAttribute('href'), pageBase()) || here).split('#')[0] !== here);
@@ -600,13 +648,16 @@
     // Relative links resolve as the page resolves them, which a <base> element changes.
     const base = document.querySelector('base[href]') ? document.baseURI : here;
     const blocks = [];
+    // The post among several <article>s leaves out its comments and the cards it holds.
+    const several = !isX && !part && postArticles().length > 1 && root === mainArticle();
+    const cards = several ? [...root.querySelectorAll('article')].filter(card) : [];
     // Starlight docs put their notes, tips, and cautions in an <aside> inside the page body.
     const excluded = 'nav,footer,aside:not(.starlight-aside),.sl-heading-wrapper > .sl-anchor-link,script,style,noscript,form,button,[role="navigation"],[hidden],[aria-hidden="true"]'
-      + (isX ? '' : ',' + signupWidgets) + (!isX && !part && root !== blogPost() ? ',' + meteredGate : '') + (substack ? ',.subscription-widget-wrap,.button-wrapper' : '');
+      + (isX ? '' : ',' + signupWidgets) + (several ? ',' + comments : '') + (!isX && !part && root !== blogPost() ? ',' + meteredGate : '') + (substack ? ',.subscription-widget-wrap,.button-wrapper' : '');
     // A hidden or empty match is a theme's leftover.
     const shown = el => { const hidden = el.closest(excluded); return !(hidden && root.contains(hidden)) && visible(el) && el.innerText.trim(); };
     // A root that is itself the marked body, on a page without <article>, holds only the post, so none of it is cut.
-    const bodies = outermost(part || isX || substack || root.tagName !== 'ARTICLE' ? [] : [...root.querySelectorAll(blogBody)].filter(shown));
+    const bodies = outermost(part || isX || substack || root.tagName !== 'ARTICLE' ? [] : [...root.querySelectorAll(blogBody)].filter(el => shown(el) && (!several || el.closest('article') === root)));
     const body = bodies.length === 1 ? bodies[0] : null;
     let pending = [], pendingContext = {}, skippedTitle = false;
     let lastListBlock = null, lastListContext = null;
@@ -691,7 +742,7 @@
         if (figures) { const block = {kind: 'image', text: describe(node)}; blocks.push(block); figures.push({node, block}); }
         return;
       }
-      if (node.nodeType !== Node.ELEMENT_NODE || node.matches(excluded) || !visible(node)) return;
+      if (node.nodeType !== Node.ELEMENT_NODE || node.matches(excluded) || cards.includes(node) || !visible(node)) return;
       if (xArticle && (node.matches('[data-testid="twitter-article-title"]')
           || node.getAttribute('role') === 'group' && !xBody?.contains(node))) return;
       if (isX && !part && node !== root && !node.contains(xBody) && node.matches('article, [data-testid="tweet"], [data-testid="quoteTweet"]')) { flush(); blocks.push(quotePlaceholder(node)); return; }
@@ -709,7 +760,8 @@
       if (tag === 'BR') { append('\n', marks, context); return; }
       const pre = tag === 'PRE' ? node : tag === 'MDN-CODE-EXAMPLE' && node.shadowRoot?.querySelector('pre');
       if (pre) {
-        flush(); blocks.push({kind:'code', text:pre.innerText.replace(/^\n|\n$/g, '')}); return;
+        // Code folded away in a closed <details> has no innerText.
+        flush(); blocks.push({kind:'code', text:(pre.innerText || (pre.closest('details:not([open])') ? pre.textContent : '')).replace(/^\n|\n$/g, '')}); return;
       }
       if (tag === 'TABLE' && dataTable(node)) { flush(); blocks.push(table(node)); return; }
       if (tag === 'UL' || tag === 'OL') {
@@ -727,7 +779,7 @@
       let next = context;
       if (/^H[1-6]$/.test(tag)) next = {kind:'heading', level:Math.max(2,Number(tag[1]))};
       if (tag === 'BLOCKQUOTE') next = {kind:'quote'};
-      const boundary = /^(P|DIV|SECTION|ARTICLE|MAIN|BLOCKQUOTE|LI|H[1-6]|TR|TD|TH)$/.test(tag)
+      const boundary = /^(P|DIV|SECTION|ARTICLE|MAIN|BLOCKQUOTE|LI|H[1-6]|TR|TD|TH|SUMMARY)$/.test(tag)
         || /^(block|flex|grid|table-row)$/.test(getComputedStyle(node).display);
       if (boundary) flush();
       const style = {...marks};
