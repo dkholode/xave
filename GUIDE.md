@@ -147,7 +147,6 @@ Open **⋮ > Settings** from the library or reader to change text size, theme, p
 - GitHub issues, pull requests and discussions, Hacker News and Reddit save loaded comments. Site layout changes can prevent capture.
 - To save a YouTube transcript, open the video link directly in Xave. In the desktop layout, expand the description, choose **Show transcript**, then tap **Capture**. **Xave later** cannot open the transcript for you. Only videos with an available transcript work. The video stays online.
 - Xave leaves out subscribe boxes and a closing subscribe link. When the site marks its post body, it also leaves out whatever follows it, such as related posts.
-- Collapsed sections in a post save opened.
 - Other text a site adds after every post may be saved with it.
 
 ### Images and media
