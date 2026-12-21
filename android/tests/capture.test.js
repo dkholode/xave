@@ -1411,6 +1411,18 @@ test('A related card is not saved in place of a post that is no article itself',
     f.close();
   }
 });
+test('A post saves without the related posts a plugin adds to its body, and is not found through them', () => {
+  const comment = `<div id="comments"><article class="comment"><p>A reader's reply.</p></article></div>`;
+  for (const plugin of ['jp-relatedposts', 'yarpp', 'related-posts', 'sharedaddy']) {
+    const page = text => `${feed}<title>The post</title><article><h1>The post</h1><div class="entry-content"><p>${text}</p><div class="${plugin}"><h3>Related</h3><div><h4><a href="/other">Another post</a></h4><p>A teaser. ${paragraph}</p></div></div></div></article>${comment}`;
+    const f = fixture(page(paragraph + ' The end.')), text = f.capture().blocks?.map(b => b.text).join('');
+    assert(text?.includes('The end.') && !text.includes('teaser') && !text.includes('Another post') && !text.includes('Related'), 'Wrong capture with ' + plugin + ': ' + text);
+    f.close();
+    const short = fixture(page('A caption.'));
+    assert(!!short.capture().error && !short.summary().article, 'Saved a caption with ' + plugin + ': ' + JSON.stringify(short.capture()).slice(0, 200));
+    short.close();
+  }
+});
 test('A long card folded away in a post does not change what the post saves', () => {
   const card = `<details><summary>Related</summary><article><h3><a href="/other">Another post</a></h3><div class="entry-content">${`<p>A teaser. ${paragraph}</p>`.repeat(4)}</div></article></details>`;
   const f = fixture(`${declared}<article><h1>The post</h1>${`<p>${paragraph}</p>`.repeat(13)}${card}<p>${paragraph}</p><p>${paragraph} The end.</p></article>`);
@@ -1488,6 +1500,12 @@ test('One reply is not saved as a forum thread', () => {
   for (const replies of [said('A short reply to the thread.', 1).repeat(4), said('A short reply.', 1)]) {
     const f = fixture(`<title>Forums</title><main>${said('The announcement.', 2)}${said(paragraph, 5)}${replies}</main>`);
     assert(!!f.capture().error, 'Saved a reply: ' + JSON.stringify(f.capture()).slice(0, 200));
+    f.close();
+  }
+  // Formatting around a whole post hides the class its box shares with the replies.
+  for (const [open, close] of [['<span style="color:red">', '</span>'], ['<span><b>', '</b></span>']]) {
+    const f = fixture(`<title>Forums</title><main>${said(paragraph, 5).replace('"content">', '"content">' + open).replace('</div>', close + '</div>')}${said('A short reply.', 1)}</main>`);
+    assert(!!f.capture().error, 'Saved a formatted post: ' + JSON.stringify(f.capture()).slice(0, 200));
     f.close();
   }
   // Without a class to tell posts apart, one that holds less than half the page's text isn't the page's.

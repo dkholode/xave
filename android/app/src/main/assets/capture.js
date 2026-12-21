@@ -85,7 +85,8 @@
   const postArticles = () => [...document.querySelectorAll('article')].filter(a => [...a.children].some(child => child.tagName !== 'HEADER'));
   const severalPosts = () => document.querySelectorAll(substackBody).length > 1
     || !document.querySelector(substackBody) && postArticles().length > 1;
-  const comments = '.comments, #comments, .comment, .comment-list, .commentlist';
+  // What a blog adds to a post: its comments, and the related posts and share buttons WordPress plugins put in the post's own body.
+  const extras = '.comments, #comments, .comment, .comment-list, .commentlist, .jp-relatedposts, .yarpp, .yarpp-related, .related-posts, .sharedaddy';
   const heading = el => el.querySelector('h1, h2, h3, h4, h5, h6');
   // A card for another post: its heading links to another page of the site. Another query, as a live blog's updates have,
   // is still the same page.
@@ -98,7 +99,7 @@
   // The post among a page's several <article>s, when the others are comments, sit beside the page's content, or are cards.
   // Anything else, such as a live blog's updates or a roundup's items, may be part of the post, so the page then holds none.
   function mainArticle() {
-    const aside = comments + ', aside, ' + pageChrome;
+    const aside = extras + ', aside, ' + pageChrome;
     const all = postArticles().filter(a => !a.closest(aside));
     const outer = outermost(all), candidates = outer.filter(a => !card(a)), post = candidates[0];
     if (candidates.length !== 1) return null;
@@ -106,13 +107,13 @@
     const length = els => outermost(els).reduce((sum, el) => sum + clean(el.textContent).length, 0);
     const within = (el, others) => others.filter(other => other !== el && el.contains(other));
     const nested = within(post, all);
-    const own = length([post]) - length([...nested, ...post.querySelectorAll(comments)]);
+    const own = length([post]) - length([...nested, ...post.querySelectorAll(extras)]);
     // A post that mostly holds other articles is a list of them.
     if (own < 3 * length(nested) || own < 10 * length(nested.filter(a => !card(a)))) return null;
     // One with more text around it than in it is only part of the page's post, or a card beside it.
     const around = outermost([...document.querySelectorAll('p, pre, blockquote, ' + blogBody + ', .prose')]
       .filter(el => !all.some(a => a.contains(el)) && !el.closest(aside) && visible(el)))
-      .reduce((sum, el) => sum + length([el]) - length(within(el, [...all, ...el.querySelectorAll(comments)])), 0);
+      .reduce((sum, el) => sum + length([el]) - length(within(el, [...all, ...el.querySelectorAll(extras)])), 0);
     if (own <= around) return null;
     const plain = text => clean(text).toLowerCase().replace(/\s+/g, ' ').replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"');
     const name = plain(heading(post)?.textContent);
@@ -190,9 +191,13 @@
     const broken = [...new Set([...document.querySelectorAll('br + br')].map(br => br.closest('p, td') || br.parentElement))]
       .filter(el => !el.closest('pre, li, blockquote') && !el.querySelector('table, p, li, pre'));
     const essay = broken.length ? mostReadable(broken) : null;
-    const repeated = el => el.classList.length && [...document.getElementsByClassName(el.className)].some(other => !essay.contains(other));
+    // Formatting around the text has no class of its own, so its box is the nearest element with one.
+    const repeated = el => {
+      const box = el.closest('[class]');
+      return !!box && [...document.getElementsByClassName(box.className)].some(other => other !== box && !essay.contains(other));
+    };
     return essay && clean(essay.innerText).length * 2 > clean(document.body.innerText).length
-      && !broken.some(el => essay.contains(el) && repeated(el)) ? essay : null;
+      && ![essay, ...broken.filter(el => essay.contains(el))].some(repeated) ? essay : null;
   }
   function mostReadable(broken) {
     const paragraphs = el => (broken.includes(el) ? el.innerText.split(/\n\s*\n/) : [el.innerText]).map(text => clean(text).length).filter(n => n >= 25);
@@ -648,12 +653,12 @@
     // Relative links resolve as the page resolves them, which a <base> element changes.
     const base = document.querySelector('base[href]') ? document.baseURI : here;
     const blocks = [];
-    // The post among several <article>s leaves out its comments and the cards it holds.
+    // The post among several <article>s leaves out these extras and the cards it holds.
     const several = !isX && !part && postArticles().length > 1 && root === mainArticle();
     const cards = several ? [...root.querySelectorAll('article')].filter(card) : [];
     // Starlight docs put their notes, tips, and cautions in an <aside> inside the page body.
     const excluded = 'nav,footer,aside:not(.starlight-aside),.sl-heading-wrapper > .sl-anchor-link,script,style,noscript,form,button,[role="navigation"],[hidden],[aria-hidden="true"]'
-      + (isX ? '' : ',' + signupWidgets) + (several ? ',' + comments : '') + (!isX && !part && root !== blogPost() ? ',' + meteredGate : '') + (substack ? ',.subscription-widget-wrap,.button-wrapper' : '');
+      + (isX ? '' : ',' + signupWidgets) + (several ? ',' + extras : '') + (!isX && !part && root !== blogPost() ? ',' + meteredGate : '') + (substack ? ',.subscription-widget-wrap,.button-wrapper' : '');
     // A hidden or empty match is a theme's leftover.
     const shown = el => { const hidden = el.closest(excluded); return !(hidden && root.contains(hidden)) && visible(el) && el.innerText.trim(); };
     // A root that is itself the marked body, on a page without <article>, holds only the post, so none of it is cut.
