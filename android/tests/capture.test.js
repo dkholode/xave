@@ -1392,9 +1392,22 @@ test('A feed that wraps its posts in an outer article is not saved as one post',
   f.close();
 });
 test('A post that holds cards for related posts saves', () => {
-  const card = '<article><h3><a href="/other">Another post</a></h3><p>A teaser.</p></article>';
-  const f = fixture(`${declared}<article><h1>The post</h1>${`<p>${paragraph}</p>`.repeat(5)}${card.repeat(3)}</article>`);
-  assert(f.capture().title === 'The post', 'Refused the post');
+  const card = '<article><h3><a href="/other">Another post</a></h3><div class="entry-content"><p>A teaser.</p></div></article>';
+  const f = fixture(`${declared}<article><h1>The post</h1>${`<p>${paragraph}</p>`.repeat(2)}${card}${`<p>${paragraph}</p>`.repeat(2)}<p>${paragraph} The end.</p></article>`);
+  const text = f.capture().blocks.map(b => b.text).join('');
+  assert(text.includes('The end.') && !text.includes('teaser') && !text.includes('Another post'), 'Wrong capture: ' + text.slice(-200));
+  f.close();
+});
+test('A roundup whose items are articles is refused, not saved without them', () => {
+  const item = `<article><h3>An item</h3><p>${paragraph}</p></article>`;
+  const f = fixture(`${declared}<article><h1>Roundup</h1>${`<p>${paragraph}</p>`.repeat(5)}${item.repeat(5)}</article>`);
+  assert(!!f.capture().error, 'Saved part of the roundup');
+  f.close();
+});
+test('A short post is not saved as a card its article holds beside long comments', () => {
+  const comment = `<article class="comment"><p>${paragraph.repeat(6)}</p></article>`;
+  const f = fixture(`${declared}<article><h1>A short post</h1><p>Two words.</p><div id="comments">${comment.repeat(3)}</div><article><div class="entry-content"><p>A teaser.</p></div></article></article>`);
+  assert(!!f.capture().error, 'Saved ' + JSON.stringify(f.capture()).slice(0, 200));
   f.close();
 });
 test('Comments longer than a short post are not saved in its place', () => {
