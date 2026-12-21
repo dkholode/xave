@@ -298,10 +298,24 @@ final class ReaderDocument {
             JSONObject block = blocks.optJSONObject(i);
             if (block == null || "image".equals(block.optString("kind")) || "link".equals(block.optString("kind"))) continue;
             String quote = quotation(document, block);
-            String text = (quote.isEmpty() ? plainText(block) : quote).replaceAll("\\s+", " ").trim();
+            String text = oneLine(quote.isEmpty() ? plainText(block) : quote);
             if (!text.isEmpty()) texts.add(text);
         }
         return texts;
+    }
+
+    /** text with each run of whitespace as one space. A regex takes seconds to do this to a whole library. */
+    private static String oneLine(String text) {
+        StringBuilder line = new StringBuilder(text.length());
+        boolean gap = false;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (Character.isWhitespace(c)) { gap = true; continue; }
+            if (gap && line.length() > 0) line.append(' ');
+            gap = false;
+            line.append(c);
+        }
+        return line.toString();
     }
 
     static String findText(List<String> texts, String query) {

@@ -98,7 +98,7 @@ Open **⋮ > Settings** from the library or reader to change text size, theme, p
 
 - Select text and tap **Highlight** in the text menu. **Note**, **Share** and **Undo** show for a few seconds where the page controls were. Highlighting the same passage again shows **Already highlighted** instead of saving a copy. In **Scroll**, a selection longer than 1,000 characters is cut off at that length.
 - In **Scroll**, tap a figure and tap **Highlight** at the top to keep it. Sharing a figure sends its image with its caption, title and link.
-- Highlighted text is underlined in both reading modes. A highlighted figure has a rule beside it.
+- Highlighted text is underlined in both reading modes. A highlighted figure has a rule beside it. In Notes, an SVG figure shows as its caption.
 - **⋮ > Notes** in the library lists the articles you've highlighted, most recent first. Tap one to see its highlights in the order they appear in it. In an article, **⋮ > Highlights** opens the same page, and Back returns to where you were reading.
 - Tap a highlight for **Open in article**, **Share**, **Note** and **Delete**. Sharing sends the passage, your note, and the article's title and link. **Open article** under the title opens it where you left off.
 - **Share** at the top of an article's page sends all of its highlights at once as text, with any notes, under the title and above the link. Figures appear as their captions.

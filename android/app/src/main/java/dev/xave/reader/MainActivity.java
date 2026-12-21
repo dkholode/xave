@@ -2859,7 +2859,7 @@ public class MainActivity extends Activity {
         });
         // min-height lets an image taller than the screen grow the page instead of centering its top out of reach.
         view.loadDataWithBaseURL("https://offline.xave.invalid/", "<!doctype html><meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=5'>"
-            + "<style>html{height:100%}body{margin:0;min-height:100%;display:flex;align-items:center}img{width:100%;height:auto}</style>"
+            + "<style>html{height:100%}body{margin:0;min-height:100%;display:flex;align-items:center}img{width:100%;height:auto" + (name.endsWith(".svg") ? ";background:#fff" : "") + "}</style>"
             + "<img src=\"images/" + name + "\"" + (lift > 1 ? " style=\"filter:brightness(" + String.format(java.util.Locale.ROOT, "%.3f", lift) + ")\"" : "") + ">",
             "text/html", "UTF-8", null);
         viewer.show();
@@ -3629,8 +3629,10 @@ public class MainActivity extends Activity {
             figure.setContentDescription(mark.optString("quote").isEmpty() ? "Figure" : mark.optString("quote"));
             text.addView(figure);
         }
-        if (!mark.optString("quote").isEmpty()) {
-            TextView quote = label(mark.optString("quote"), entry[3] != null ? 14 : 16);
+        // An SVG has no thumbnail, since BitmapFactory can't draw one, so its caption stands for it.
+        String words = mark.optString("quote").isEmpty() && entry[3] == null ? "Figure" : mark.optString("quote");
+        if (!words.isEmpty()) {
+            TextView quote = label(words, entry[3] != null ? 14 : 16);
             quote.setPadding(0, entry[3] != null ? dp(4) : 0, 0, 0); quote.setMaxLines(8); quote.setEllipsize(TextUtils.TruncateAt.END);
             text.addView(quote);
         }
