@@ -34,13 +34,14 @@ import org.json.JSONObject;
 
 /** Downloads a capture's images, and the clips of its GIFs, into a folder its save moves them in from, so it reads offline. */
 final class ImageDownloads {
-    private static final int MAX_IMAGES = 40;
+    private static final int MAX_IMAGES = 200;
     // Nearly every image is far smaller. A larger one waits for a second round, so it can't take room the others need.
     private static final int FIRST_ROUND_BYTES = 4 * 1024 * 1024;
     // X accepts GIFs of up to 15 MB, so any GIF shared there fits.
     static final int MAX_IMAGE_BYTES = 15 * 1024 * 1024;
     private static final int MAX_TOTAL_BYTES = 32 * 1024 * 1024;
     private static final long TIME_LIMIT_SECONDS = 45;
+    private static final int MAX_REDIRECTS = 5;
 
     /**
      * Saves each image in the folder; image blocks then refer to it by file name, and a GIF's block refers to its
@@ -188,7 +189,7 @@ final class ImageDownloads {
      */
     private static String download(String link, String cookie, String userAgent, File base, Map<String, Long> stored,
                                    AtomicLong total, long deadline, int limit, Function<String, String> extensionFor) throws Exception {
-        Matcher inline = Pattern.compile("data:(image/[a-z]+);base64,([A-Za-z0-9+/=]+)").matcher(link);
+        Matcher inline = Pattern.compile("data:(image/[a-z+]+);base64,([A-Za-z0-9+/=]+)").matcher(link);
         if (inline.matches()) {
             String encoded = inline.group(2);
             fits((encoded.length() - (encoded.endsWith("==") ? 2 : encoded.endsWith("=") ? 1 : 0)) * 6L / 8, limit);
@@ -198,13 +199,15 @@ final class ImageDownloads {
             return write(new ByteArrayInputStream(bytes), base, extension, stored, total, deadline, limit);
         }
         if (!ReaderDocument.webUrl(link) || !link.startsWith("https://")) throw new Exception("Unsupported image URL");
-        HttpURLConnection connection = (HttpURLConnection)new URL(link).openConnection();
+        HttpURLConnection connection = open(link, cookie, userAgent);
         try {
-            connection.setConnectTimeout(7000); connection.setReadTimeout(7000);
-            // Redirects fail visibly rather than forwarding site cookies to another host.
-            connection.setInstanceFollowRedirects(false);
-            connection.setRequestProperty("User-Agent", userAgent);
-            if (cookie != null) connection.setRequestProperty("Cookie", cookie);
+            // Followed here rather than by the connection, which would send the site's cookie on to another host.
+            for (int hops = 0; connection.getResponseCode() / 100 == 3 && hops < MAX_REDIRECTS; hops++) {
+                link = redirected(link, connection.getHeaderField("Location"));
+                connection.disconnect();
+                if (link == null) throw new Exception("Unsupported image redirect");
+                connection = open(link, null, userAgent);
+            }
             if (connection.getResponseCode() != 200) throw new Exception("Image HTTP error");
             String extension = extensionFor.apply(connection.getContentType());
             if (extension == null) throw new Exception("Unsupported image format");
@@ -212,6 +215,24 @@ final class ImageDownloads {
             fits(connection.getContentLengthLong(), limit);
             try (InputStream in = connection.getInputStream()) { return write(in, base, extension, stored, total, deadline, limit); }
         } finally { connection.disconnect(); }
+    }
+
+    private static HttpURLConnection open(String link, String cookie, String userAgent) throws Exception {
+        HttpURLConnection connection = (HttpURLConnection)new URL(link).openConnection();
+        connection.setConnectTimeout(7000); connection.setReadTimeout(7000);
+        connection.setInstanceFollowRedirects(false);
+        connection.setRequestProperty("User-Agent", userAgent);
+        if (cookie != null) connection.setRequestProperty("Cookie", cookie);
+        return connection;
+    }
+
+    /** Where a redirect from link leads, or null unless that is a web link an image may load from. */
+    static String redirected(String link, String location) {
+        if (location == null) return null;
+        try {
+            String next = new URL(new URL(link), location.trim()).toString();
+            return web(next) ? next : null;
+        } catch (java.net.MalformedURLException e) { return null; }
     }
 
     /** Fails for a file over the image limit, and throws TooLarge for one only over this round's limit. */

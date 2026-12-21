@@ -16,7 +16,7 @@ import java.util.UUID;
 
 /** Only the app chosen in Android's share sheet gets a temporary read grant for this copy. */
 public final class LibraryShare extends ContentProvider {
-    private static final long LIFETIME = 60 * 60 * 1000L;
+    static final long LIFETIME = 60 * 60 * 1000L;
 
     static File create(Context context) {
         return create(context, "zip");
@@ -46,7 +46,7 @@ public final class LibraryShare extends ContentProvider {
 
     private File resolve(Uri uri) {
         String name = uri.getLastPathSegment();
-        if (name == null || !name.matches("[0-9a-f-]{36}\\.(zip|png|jpg|gif|webp)")) return null;
+        if (name == null || !name.matches("[0-9a-f-]{36}\\.(zip|" + ReaderDocument.IMAGE_TYPES + ")")) return null;
         File file = new File(new File(getContext().getCacheDir(), "transfers"), name);
         if (!uri.equals(uri(getContext(), file)) || !file.isFile()
                 || System.currentTimeMillis() - file.lastModified() >= LIFETIME) return null;
@@ -56,7 +56,7 @@ public final class LibraryShare extends ContentProvider {
     @Override public boolean onCreate() { return true; }
     @Override public String getType(Uri uri) {
         String name = uri.getLastPathSegment();
-        return name != null && name.matches("[0-9a-f-]{36}\\.(png|jpg|gif|webp)") ? ReaderDocument.fileType(name) : "application/zip";
+        return name != null && name.matches("[0-9a-f-]{36}\\.(" + ReaderDocument.IMAGE_TYPES + ")") ? ReaderDocument.fileType(name) : "application/zip";
     }
 
     @Override public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {

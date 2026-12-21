@@ -25,7 +25,8 @@ final class Subscriptions {
      * tracking parameters don't count as new. With none seen, the first check, only the newest.
      */
     static List<String> fresh(List<String> seen, List<String> posts) {
-        Set<String> known = new HashSet<>(seen);
+        Set<String> known = new HashSet<>();
+        for (String key : seen) known.add(current(key));
         List<String> queue = new ArrayList<>();
         for (String post : posts) {
             if (known.add(ReaderDocument.postKey(post))) queue.add(0, post);
@@ -47,12 +48,19 @@ final class Subscriptions {
             if (!failed.contains(key)) kept.add(key);
         }
         int limit = Math.max(SEEN_LIMIT, kept.size());
-        for (int i = 0; i < seen.size() && kept.size() < limit; i++) kept.add(seen.get(i));
+        for (int i = 0; i < seen.size() && kept.size() < limit; i++) kept.add(current(seen.get(i)));
         return new ArrayList<>(kept);
     }
 
+    /** A remembered post key as postKey() makes it now, since an older version kept parameters this one drops. */
+    private static String current(String key) {
+        String now = key.matches("(status|article):.*") ? null : ReaderDocument.postKey("https://" + key);
+        return now == null ? key : now;
+    }
+
     static List<String> entries(byte[] bytes, String url) throws Exception {
-        String xml = new String(bytes, StandardCharsets.UTF_8);
+        // A document type that only names one, as older RSS has, goes unread. One with declarations of its own is refused.
+        String xml = new String(bytes, StandardCharsets.UTF_8).replaceFirst("<!DOCTYPE[^<>\\[\\]]*>", "");
         if (xml.contains("<!DOCTYPE")) throw new SAXException("No DTDs in feeds");
         URI base = URI.create(url);
         Set<String> stories = new LinkedHashSet<>();

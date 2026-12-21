@@ -5,12 +5,14 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.zip.Deflater;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
@@ -20,7 +22,8 @@ import org.json.JSONObject;
 /** Backs the library up to one zip and restores it. The zip comes from outside the app, so it is untrusted. */
 final class LibraryBackup {
     private static final int ARTICLE_BYTES = 8 * 1024 * 1024;
-    static final long TOTAL_BYTES = 1024L * 1024 * 1024;
+    // Short of 4 GiB, past which some zip tools can't open the file.
+    static final long TOTAL_BYTES = 4_000_000_000L;
     static final int MAX_ENTRIES = 50_000;
     // A capture nests about 5 levels deep; rendering and summaries recurse through every level.
     private static final int MAX_DEPTH = 32;
@@ -31,9 +34,16 @@ final class LibraryBackup {
     // Whole-name matching is the zip-slip guard: a name with ".." or a leading "/" fails the match and is never written.
     private static final Pattern ARTICLE = Pattern.compile("library/([0-9a-f-]{36})\\.json");
     private static final Pattern POSITION = Pattern.compile("position/([0-9a-f-]{36})\\.json");
-    private static final Pattern IMAGE = Pattern.compile("images/([0-9a-f-]{36})/(\\d{1,3}\\.(png|jpg|gif|webp|mp4))");
+    private static final Pattern IMAGE = Pattern.compile("images/([0-9a-f-]{36})/(\\d{1,3}\\.(mp4|" + ReaderDocument.IMAGE_TYPES + "))");
     private static final Pattern NOTES = Pattern.compile("notes/([0-9a-f-]{36})\\.json");
-    private static final Pattern FIGURE = Pattern.compile("notes/([0-9a-f-]{36})/(\\d{1,3}\\.(png|jpg|gif|webp))");
+    private static final Pattern FIGURE = Pattern.compile("notes/([0-9a-f-]{36})/(\\d{1,3}\\.(" + ReaderDocument.IMAGE_TYPES + "))");
+    // Already compressed, so compressing them again only takes time.
+    private static final Pattern COMPRESSED = Pattern.compile(".*\\.(png|jpg|gif|webp|avif|mp4)");
+
+    /** Something past a limit read() holds a backup to. The message says what, for the person backing up. */
+    static final class TooBig extends Exception {
+        TooBig(String message) { super(message); }
+    }
 
     /**
      * Writes each article read() would accept, with its images, then the highlights with their figure images. Summaries are left out because read()
@@ -52,8 +62,10 @@ final class LibraryBackup {
         File[] articles = new File(root, "library").listFiles();
         if (articles != null) for (File article : articles) {
             if (!article.isFile() || !ARTICLE.matcher("library/" + article.getName()).matches()) continue;
-            byte[] bytes = Files.readAllBytes(article.toPath());
-            if (bytes.length > ARTICLE_BYTES) throw new Exception("An article is too large to back up");
+            byte[] bytes;
+            // One you delete while the backup runs is left out.
+            try { bytes = Files.readAllBytes(article.toPath()); } catch (NoSuchFileException gone) { continue; }
+            if (bytes.length > ARTICLE_BYTES) throw new TooBig("An article is too large to back up.");
             if (parse(new String(bytes, StandardCharsets.UTF_8)) == null) continue;
             total = count(total, bytes.length, TOTAL_BYTES);
             entries = count(entries);
@@ -69,9 +81,11 @@ final class LibraryBackup {
             File[] files = images.listFiles();
             if (files != null) for (File image : files) {
                 if (!image.isFile() || !ReaderDocument.imageFile(image.getName()) && !ReaderDocument.clipFile(image.getName())) continue;
+                byte[] picture;
+                try { picture = Files.readAllBytes(image.toPath()); }
+                catch (NoSuchFileException gone) { if (article.exists()) throw gone; break; }
+                if (picture.length > ImageDownloads.MAX_IMAGE_BYTES) throw new TooBig("An image is too large to back up.");
                 entries = count(entries);
-                byte[] picture = Files.readAllBytes(image.toPath());
-                if (picture.length > ImageDownloads.MAX_IMAGE_BYTES) throw new Exception("An image is too large to back up");
                 total = count(total, picture.length, TOTAL_BYTES);
                 put(zip, "images/" + images.getName() + "/" + image.getName(), picture, 0);
             }
@@ -83,7 +97,7 @@ final class LibraryBackup {
             if (notes != null) for (File note : notes) {
                 if (!note.isFile() || !NOTES.matcher("notes/" + note.getName()).matches()) continue;
                 byte[] bytes = Files.readAllBytes(note.toPath());
-                if (bytes.length > ARTICLE_BYTES) throw new Exception("An article's highlights are too large to back up");
+                if (bytes.length > ARTICLE_BYTES) throw new TooBig("An article's highlights are too large to back up.");
                 if (parse(new String(bytes, StandardCharsets.UTF_8)) == null) continue;
                 total = count(total, bytes.length, TOTAL_BYTES);
                 entries = count(entries);
@@ -94,7 +108,7 @@ final class LibraryBackup {
                     if (!image.isFile() || !ReaderDocument.imageFile(image.getName())) continue;
                     entries = count(entries);
                     byte[] picture = Files.readAllBytes(image.toPath());
-                    if (picture.length > ImageDownloads.MAX_IMAGE_BYTES) throw new Exception("An image is too large to back up");
+                    if (picture.length > ImageDownloads.MAX_IMAGE_BYTES) throw new TooBig("An image is too large to back up.");
                     total = count(total, picture.length, TOTAL_BYTES);
                     put(zip, "notes/" + figures.getName() + "/" + image.getName(), picture, 0);
                 }
@@ -234,7 +248,7 @@ final class LibraryBackup {
         byte[] buffer = new byte[8192];
         long size = 0;
         for (int n = in.read(buffer); n != -1; n = in.read(buffer)) {
-            if ((size += n) > limit) throw new Exception("Backup exceeds size limit");
+            if ((size += n) > limit) throw new TooBig("A backup holds up to 4 GB.");
         }
         return size;
     }
@@ -288,18 +302,19 @@ final class LibraryBackup {
     }
 
     private static int count(int entries) throws Exception {
-        if (entries + 1 > MAX_ENTRIES) throw new Exception("Backup has too many files");
+        if (entries + 1 > MAX_ENTRIES) throw new TooBig("A backup holds up to 50,000 files.");
         return entries + 1;
     }
 
     private static long count(long total, long bytes, long max) throws Exception {
-        if (total + bytes > max) throw new Exception("Backup exceeds size limit");
+        if (total + bytes > max) throw new TooBig("A backup holds up to 4 GB.");
         return total + bytes;
     }
 
     private static void put(ZipOutputStream zip, String name, byte[] bytes, long time) throws Exception {
         ZipEntry entry = new ZipEntry(name);
         if (time > 0) entry.setTime(time);
+        zip.setLevel(COMPRESSED.matcher(name).matches() ? Deflater.NO_COMPRESSION : Deflater.DEFAULT_COMPRESSION);
         zip.putNextEntry(entry);
         zip.write(bytes);
         zip.closeEntry();

@@ -94,7 +94,7 @@ final class PaperReader extends Dialog {
         };
         body.setTypeface(Typeface.SERIF);
         body.setTextColor(dark ? Color.WHITE : Color.BLACK);
-        body.setTextSize(prefs.getFloat("paperSize", 19f * zoom / 100));
+        body.setTextSize(prefs.getFloat("paperSize", size(zoom)));
         body.setLineSpacing(0, 1.26f);
         body.setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE);
         body.setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE);
@@ -135,6 +135,14 @@ final class PaperReader extends Dialog {
         float x = touchX / Math.max(1, width);
         if (x > .33f && x < .67f) fullScreen(!hidden);
         else turn((x < .33f) == prefs.getBoolean("reverseTaps", false) ? 1 : -1);
+    }
+
+    private static float size(int zoom) { return 19f * zoom / 100; }
+
+    /** Follows the text size in Settings, on the page that shows the same words. */
+    void zoom(int zoom) {
+        body.setTextSize(size(zoom));
+        paginate();
     }
 
     /** Underlines these ranges of the text, on this page and the ones you turn to. */
@@ -218,8 +226,12 @@ final class PaperReader extends Dialog {
     // Lay out once at the actual column width. A page break always falls at a complete line.
     private void paginate() {
         if (width < 1 || height < 1) return;
-        StaticLayout layout = StaticLayout.Builder.obtain(text, 0, text.length(), new TextPaint(body.getPaint()), width)
-            .setIncludePad(false).setLineSpacing(0, 1.26f).build();
+        StaticLayout.Builder builder = StaticLayout.Builder.obtain(text, 0, text.length(), new TextPaint(body.getPaint()), width)
+            .setIncludePad(false).setLineSpacing(0, 1.26f);
+        // As the TextView that shows the page does, or lines with emoji or other scripts measure shorter here than they
+        // draw and a page's last lines fall off the screen.
+        if (Build.VERSION.SDK_INT >= 28) builder.setUseLineSpacingFromFallbacks(true);
+        StaticLayout layout = builder.build();
         pages.clear();
         int first = 0;
         for (int i = 0; i < layout.getLineCount(); i++) {

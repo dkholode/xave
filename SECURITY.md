@@ -27,12 +27,15 @@ untrusted:
   own stored images.
 - Captured text is escaped, and only `http`/`https` links without embedded
   credentials are kept.
-- Images are downloaded without following redirects, and site cookies are sent
-  only to images on the captured page's own host. Cookies are never saved in
+- Images are downloaded over HTTPS only, through at most five redirects. Site
+  cookies are sent only to images on the captured page's own host, and never on
+  to where one redirects. SVG images are shown only as images, which can't run
+  scripts or load anything. Cookies are never saved in
   articles or exports.
 - The library and browser sessions are stored in the app's private storage.
   Cloud backup is off. Device-to-device transfer on Android 12 and later copies
-  only the library and reading settings, never browser data such as cookies.
+  only the library, reading settings, what you follow, and links waiting to
+  save, never browser data such as cookies.
   On Android 11 and earlier, nothing is backed up or transferred.
 - A library backup holds only saved articles and their images. Restoring one
   treats it as untrusted: only article and image entries with the expected

@@ -73,7 +73,9 @@ public final class DocumentFilesTest {
         Files.write(stored.toPath(), new byte[]{(byte)0x89, 'P', 'N', 'G'});
         DocumentFiles.writeAtomic(article, doc.toString());
         DocumentFiles.writeSummary(article, doc);
-        assertEquals("data:image/png;base64,iVBORw==", DocumentFiles.dataUrl(stored));
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        DocumentFiles.writeHtml("<p>Fig. 0.png ü</p><img src=\"token/0.png\"><p>End</p>", "token/", stored.getParentFile(), out);
+        assertEquals("<p>Fig. 0.png ü</p><img src=\"data:image/png;base64,iVBORw==\"><p>End</p>", out.toString("UTF-8"));
         DocumentFiles.delete(article);
         assertFalse(article.exists());
         assertFalse(new File(article + ".meta").exists());
@@ -191,5 +193,39 @@ public final class DocumentFilesTest {
         } catch (java.nio.file.FileAlreadyExistsException expected) { }
         assertEquals("Saved since", read(article).getString("title"));
         assertTrue(trashed.isFile());
+    }
+
+    @Test public void anExportHoldsTheWholeOfALargeImage() throws Exception {
+        byte[] picture = new byte[200_000];
+        new java.util.Random(7).nextBytes(picture);
+        Files.write(new File(root, "0.jpg").toPath(), picture);
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        DocumentFiles.writeHtml("token/0.jpg", "token/", root, out);
+        String url = out.toString("UTF-8");
+        assertTrue(url.startsWith("data:image/jpeg;base64,"));
+        assertArrayEquals(picture, java.util.Base64.getDecoder().decode(url.substring("data:image/jpeg;base64,".length())));
+    }
+
+    private static JSONObject image(String url, String file) throws Exception {
+        JSONObject block = new JSONObject().put("kind", "image").put("url", url);
+        return file == null ? block : block.put("file", file);
+    }
+
+    @Test public void anUpdateKeepsTheSavedCopyOfAnImageThatDidNotDownloadAgain() throws Exception {
+        for (String name : new String[]{"0.png", "1.png", "2.mp4"}) Files.write(new File(root, name).toPath(), new byte[]{1});
+        JSONObject old = new JSONObject().put("blocks", new JSONArray().put(image("https://example.org/a.png", "0.png"))
+            .put(image("https://example.org/b.png", "1.png")).put(image("https://example.org/gone.png", "7.png"))
+            .put(image("https://example.org/gif.png", "8.png").put("video", "https://example.org/c.mp4").put("clip", "2.mp4")));
+        JSONObject fresh = new JSONObject().put("blocks", new JSONArray().put(image("https://example.org/new.png", null))
+            .put(image("https://example.org/b.png", null)).put(image("https://example.org/a.png", "999.png"))
+            .put(image("https://example.org/gone.png", null))
+            .put(image("https://example.org/gif.png", "998.png").put("video", "https://example.org/c.mp4")));
+        assertEquals(new java.util.HashSet<>(java.util.Arrays.asList("1.png", "2.mp4")), DocumentFiles.keepImages(old, fresh, root));
+        JSONArray blocks = fresh.getJSONArray("blocks");
+        assertFalse(blocks.getJSONObject(0).has("file"));
+        assertEquals("1.png", blocks.getJSONObject(1).getString("file"));
+        assertEquals("999.png", blocks.getJSONObject(2).getString("file"));
+        assertFalse(blocks.getJSONObject(3).has("file"));
+        assertEquals("2.mp4", blocks.getJSONObject(4).getString("clip"));
     }
 }

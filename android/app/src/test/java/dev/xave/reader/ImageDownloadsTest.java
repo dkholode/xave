@@ -248,4 +248,28 @@ public final class ImageDownloadsTest {
             fail("Read past the size limit");
         } catch (Exception expected) { }
     }
+
+    @Test public void anInlineSvgSavesAsAFile() throws Exception {
+        JSONObject doc = capture("data:image/svg+xml;base64,PHN2Zy8+");
+        File images = new File(folder.getRoot(), "images");
+        ImageDownloads.save(doc, Collections.emptyMap(), "test", Collections.emptyMap(), images, (done, count) -> { });
+        assertEquals("0.svg", doc.getJSONArray("blocks").getJSONObject(1).getString("file"));
+        assertArrayEquals("<svg/>".getBytes("UTF-8"), Files.readAllBytes(new File(images, "0.svg").toPath()));
+    }
+
+    @Test public void anArticleSavesItsHundredthImage() throws Exception {
+        JSONArray blocks = new JSONArray();
+        for (int i = 0; i < 100; i++) blocks.put(new JSONObject().put("kind", "image").put("url", "data:image/png;base64,iVBORw=="));
+        ImageDownloads.save(new JSONObject().put("blocks", blocks), Collections.emptyMap(), "test", Collections.emptyMap(),
+            new File(folder.getRoot(), "images"), (done, count) -> { });
+        assertEquals("99.png", blocks.getJSONObject(99).getString("file"));
+    }
+
+    @Test public void anImageRedirectLeadsOnlyToAnotherSecureWebAddress() {
+        String link = "https://example.org/images/a.png";
+        assertEquals("https://cdn.example.net/a.png", ImageDownloads.redirected(link, "https://cdn.example.net/a.png"));
+        assertEquals("https://example.org/b.png", ImageDownloads.redirected(link, "/b.png"));
+        for (String refused : new String[]{null, "http://example.org/b.png", "file:///data/a.png", "https://bob:secret@example.org/b.png"})
+            assertEquals(refused, null, ImageDownloads.redirected(link, refused));
+    }
 }

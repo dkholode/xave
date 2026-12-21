@@ -471,4 +471,20 @@ public final class LibraryBackupTest {
         long restoredAt = new File(root, "library/" + A + ".json").lastModified();
         assertTrue("Restored with time " + restoredAt, Math.abs(restoredAt - savedAt) <= 2000);
     }
+
+    @Test public void aBackupRestoresEveryImageFormatASaveCanHold() throws Exception {
+        File library = folder.newFolder("source", "library");
+        File article = new File(library, A + ".json");
+        DocumentFiles.writeAtomic(article, doc("Pictured").toString());
+        File images = DocumentFiles.images(article);
+        images.mkdirs();
+        String[] names = {"0.png", "1.jpg", "2.gif", "3.webp", "4.avif", "5.svg", "6.mp4"};
+        for (String name : names) Files.write(new File(images, name).toPath(), name.getBytes(StandardCharsets.UTF_8));
+        ByteArrayOutputStream backup = new ByteArrayOutputStream();
+        LibraryBackup.write(library.getParentFile(), backup);
+
+        File root = folder.newFolder("restored");
+        LibraryBackup.read(asInput(backup), root);
+        for (String name : names) assertEquals(name, text(new File(root, "images/" + A + "/" + name)));
+    }
 }

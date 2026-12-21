@@ -25,6 +25,8 @@ import java.util.concurrent.Executors;
 
 public final class UpdateJob extends JobService {
     private static final int ID = 32;
+    private static final long PERIOD = 4 * 60 * 60 * 1000L;
+    private static final String CHECKED = "checked-at";
     private static final String SEEN = "seen-posts:";
     private static final ExecutorService worker = Executors.newSingleThreadExecutor();
     private volatile boolean stopped;
@@ -69,9 +71,23 @@ public final class UpdateJob extends JobService {
             JobInfo pending = jobs.getPendingJob(ID);
             // Jobs scheduled by older builds were not persisted, so replace them once to survive reboots.
             if (pending == null || !pending.isPersisted()) jobs.schedule(new JobInfo.Builder(ID, new ComponentName(context, UpdateJob.class))
-                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPeriodic(4 * 60 * 60 * 1000L).setPersisted(true).build());
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPeriodic(PERIOD).setPersisted(true).build());
         }
     }
+
+    /** Checks what you follow when the last check is a period old, since some devices hold jobs back for days. */
+    static void catchUp(Context context) {
+        Context app = context.getApplicationContext();
+        worker.execute(() -> {
+            if (!due(prefs(app).getLong(CHECKED, 0), System.currentTimeMillis())) return;
+            if (urls(app, "feeds").isEmpty() && urls(app, "pages").isEmpty()) return;
+            update(app);
+            new android.os.Handler(app.getMainLooper()).post(() -> CaptureJob.schedule(app));
+        });
+    }
+
+    /** A last check in the future means the clock was set back since. */
+    static boolean due(long last, long now) { return last > now || now - last >= PERIOD; }
 
     static void manage(Activity activity) {
         List<String> feeds = new ArrayList<>(urls(activity, "feeds"));
@@ -124,14 +140,17 @@ public final class UpdateJob extends JobService {
 
     private static int update(Context context) {
         int failed = 0;
+        Set<String> feeds = urls(context, "feeds");
         for (String url : urls(context, "pages")) change(context, "pending", url, true);
-        for (String feed : urls(context, "feeds")) {
+        for (String feed : feeds) {
             try {
                 List<String> posts = fetch(feed);
                 if (posts.isEmpty()) throw new java.io.IOException();
                 if (!queueNew(context, feed, posts)) failed++;
             } catch (Exception e) { failed++; }
         }
+        // With every feed failing there was likely no connection, so the next opening tries again.
+        if (feeds.isEmpty() || failed < feeds.size()) prefs(context).edit().putLong(CHECKED, System.currentTimeMillis()).apply();
         return failed;
     }
 

@@ -87,7 +87,7 @@ Page Up and Page Down turn one screen at a time. Turn on **⋮ > Settings > Use 
 Open **⋮ > Settings** from the library or reader to change text size, theme, page controls and saving. **Find**, **Share link**, **Export**, **Open original** and **Delete** stay in the reader menu. **Retry missing images** appears when a save is missing some.
 
 - Your reading position is saved.
-- Text starts at your system font size.
+- Text starts at your system font size. **A−** and **A+** in Settings change it in both reading modes. **Options > Smaller text** and **Larger text** in **Flip pages** change it there only, until you next use Settings.
 - Tap an image to open it full screen, where you can pinch to zoom.
 - A table keeps its rows and columns. Swipe a wide one sideways.
 - After **Find**, **Previous / Next** step through the matches. Tap the match count to stop.
@@ -109,15 +109,15 @@ Open **⋮ > Settings** from the library or reader to change text size, theme, p
 ## Follow new posts and changes
 
 - Choose **⋮ > Follow feed** in an article that declares an RSS or Atom feed. You can also paste a feed address in **⋮ > Following > Add feed**. Xave queues the first entry initially and new entries on later checks. Adding the same address again keeps your subscription and its history.
-- Choose **⋮ > Follow updates** to check an individual page or thread. **What changed** shows the first edited passage. Xave keeps the old copy when the new capture looks incomplete. Xave waits until you close the article to replace its text and images. An update can still miss edits.
-- Open **⋮ > Following** to check now or tap an entry to stop following it. Android schedules checks about every four hours. Leave Xave so queued captures can run. Android keeps the schedule across restarts.
+- Choose **⋮ > Follow updates** to check an individual page or thread. **What changed** shows the first edited passage. Xave keeps the old copy when the new capture looks incomplete, and an image's old copy when it doesn't download again. Xave waits until you close the article to replace its text and images. An update can still miss edits.
+- Open **⋮ > Following** to check now or tap an entry to stop following it. Android schedules checks about every four hours, and Xave checks when you open it if the last one is older than that. Leave Xave so queued captures can run. Android keeps the schedule across restarts.
 
 ## Manage your library
 
 - **⋮ > Import > Import PDF** opens a local PDF. You can also share a PDF or paste a direct HTTPS link ending in `.pdf`. Up to 250 pages and 64 MB are supported. Saved pages are images. Android 15 and later can also extract embedded text for **Flip pages**. Scans need a text layer.
 - Select text in another Android app and choose Xave in its text menu, or share plain text without a link.
 
-- The library shows the publisher's reading time when available. Otherwise, Xave estimates it at 200 words per minute. Threads show a time only when it exceeds one minute.
+- The library shows the publisher's reading time when available. Otherwise, Xave estimates it at 200 words per minute, or 500 characters of Chinese or Japanese. Threads show a time only when it exceeds one minute.
 - Each item shows how far you've read it: New, a percentage, or Read. **Show unread** hides finished items. A changed article shows **Updated** until you open it, even if only the last sentence changed.
 - **⋮ > Search** finds items by their first line or author, then by their saved text, with the words around the match. An item found by its text opens with **Find** on your search, and Back returns to the same results. Back closes the search.
 - To delete or export items, long-press one or use **⋮ > Select**, check the ones you want, then tap **Delete** or **Export**. The list stays where you scrolled it, including your search or **Show unread**.
@@ -126,11 +126,11 @@ Open **⋮ > Settings** from the library or reader to change text size, theme, p
 
 ## Back up, restore, and sign out
 
-- **⋮ > Library files > Back up library** saves articles, images, highlights and reading progress to one ZIP file.
-- **⋮ > Library files > Send library** opens Android's share sheet with the same kind of ZIP. Send it only to a destination you trust. Anyone with the file can read it. Sign-ins stay on this device.
+- **⋮ > Library files > Back up library** saves articles, images, highlights and reading progress to one ZIP file of up to 4 GB. You can keep reading while it runs.
+- **⋮ > Library files > Send library** opens Android's share sheet with the same kind of ZIP. If you leave Xave while it prepares one, Xave offers to send it when you come back within the hour. Send it only to a destination you trust. Anyone with the file can read it. Sign-ins stay on this device.
 - On the receiving device, choose **⋮ > Library files > Restore from backup** and select the ZIP. Xave adds missing items. For the same saved copy, it keeps the furthest reading position. Repeat the transfer to bring over later saves.
 - Uninstalling the app or clearing its data deletes the library.
-- Xave doesn't use cloud backup. On Android 12 and later, Android's transfer to a new phone copies your library but not your sign-in.
+- Xave doesn't use cloud backup. On Android 12 and later, Android's transfer to a new phone copies your library, your reading settings, what you follow and links waiting to save, but not your sign-in.
 - **⋮ > Settings > Sign out of all sites** removes every sign-in, including X and Substack, and keeps the library.
 
 ## Capture limits
@@ -147,11 +147,12 @@ Open **⋮ > Settings** from the library or reader to change text size, theme, p
 - GitHub issues, pull requests and discussions, Hacker News and Reddit save loaded comments. Site layout changes can prevent capture.
 - To save a YouTube transcript, open the video link directly in Xave. In the desktop layout, expand the description, choose **Show transcript**, then tap **Capture**. **Xave later** cannot open the transcript for you. Only videos with an available transcript work. The video stays online.
 - Xave leaves out subscribe boxes and a closing subscribe link. When the site marks its post body, it also leaves out whatever follows it, such as related posts.
+- Collapsed sections in a post save opened.
 - Other text a site adds after every post may be saved with it.
 
 ### Images and media
 
-- Loaded images are saved within size and time limits. Missing images are marked, and the save message counts them.
+- Up to 200 loaded images per article are saved, within size and time limits: PNG, JPEG, GIF, WebP, AVIF and SVG. An EPUB holds AVIF images as PNG and leaves out any your Android version can't convert. Missing images are marked, and the save message counts them.
 - **⋮ > Retry missing images** in the reader downloads them again without reloading the page.
 - Xave saves visible inline SVG charts and diagrams in articles as PNG images. If a figure uses HTML labels, you may see only the text.
 - GIFs are saved and play when you tap them.

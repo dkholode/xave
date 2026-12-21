@@ -305,4 +305,13 @@ public final class HighlightsTest {
         assertEquals(Arrays.asList("z", "x", "w", "y"), quotes(groups.get(0)));
         assertEquals("second.json", groups.get(1).getString("name"));
     }
+
+    @Test public void highlightsFollowAPostSavedFromAnotherLinkToIt() throws Exception {
+        File dir = Highlights.dir(folder.getRoot());
+        String name = Highlights.add(dir, doc("On cats", "https://example.com/cats"), "a.json", highlight("a", 2));
+        JSONObject again = doc("On cats", "https://example.com/cats?utm_source=mail");
+        assertEquals(name, Highlights.group(dir, again, "b.json").getString("name"));
+        assertEquals(name, Highlights.add(dir, again, "b.json", highlight("b", 10)));
+        assertNull(Highlights.group(dir, doc("On dogs", "https://example.com/dogs"), "c.json"));
+    }
 }

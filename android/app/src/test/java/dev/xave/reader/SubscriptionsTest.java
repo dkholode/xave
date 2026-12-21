@@ -1,6 +1,8 @@
 package dev.xave.reader;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -68,5 +70,36 @@ public final class SubscriptionsTest {
         assertEquals(Collections.emptyList(), Subscriptions.fresh(seen, Collections.singletonList("https://example.org/2")));
         assertEquals(Collections.singletonList("https://example.org/1"),
             Subscriptions.fresh(seen, Collections.singletonList("https://example.org/1")));
+    }
+
+    @Test public void aFeedRememberedByAnOlderVersionIsNotQueuedAgain() {
+        // As versions up to 0.7 stored them, with parameters postKey now drops.
+        List<String> seen = Arrays.asList("medium.com/@bob/new-1a?source=rss-9f------2", "status:42");
+        List<String> feed = Arrays.asList("https://medium.com/@bob/new-1a?source=rss-9f------2", "https://x.com/bob/status/42");
+        assertEquals(Collections.emptyList(), Subscriptions.fresh(seen, feed));
+        List<String> remembered = Subscriptions.remember(seen, Collections.singletonList("https://medium.com/@bob/newer-2b"), Collections.emptyList());
+        assertEquals(Collections.emptyList(), Subscriptions.fresh(remembered, feed));
+    }
+
+    private static List<String> feed(String doctype) throws Exception {
+        return Subscriptions.entries(("<?xml version='1.0'?>" + doctype + "<rss><channel><item><link>https://example.org/a</link></item></channel></rss>")
+            .getBytes(StandardCharsets.UTF_8), "https://example.org/feed");
+    }
+
+    @Test public void aFeedMayNameItsDocumentTypeButNotDeclareEntities() throws Exception {
+        assertEquals(Collections.singletonList("https://example.org/a"),
+            feed("<!DOCTYPE rss PUBLIC \"-//Netscape Communications//DTD RSS 0.91//EN\" \"http://my.netscape.com/publish/formats/rss-0.91.dtd\">"));
+        for (String refused : new String[]{"<!DOCTYPE rss [<!ENTITY a 'b'>]>", "<!DOCTYPE rss><!DOCTYPE rss [<!ENTITY a 'b'>]>"}) {
+            try { feed(refused); } catch (org.xml.sax.SAXException expected) { continue; }
+            org.junit.Assert.fail("Read " + refused);
+        }
+    }
+
+    @Test public void whatYouFollowIsDueFourHoursAfterTheLastCheck() {
+        long hour = 60 * 60 * 1000L, now = 1_800_000_000_000L;
+        assertTrue(UpdateJob.due(0, now));
+        assertTrue(UpdateJob.due(now - 4 * hour, now));
+        assertFalse(UpdateJob.due(now - 3 * hour, now));
+        assertTrue("The clock was set back", UpdateJob.due(now + hour, now));
     }
 }
