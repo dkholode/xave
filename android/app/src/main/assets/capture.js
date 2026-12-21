@@ -84,7 +84,18 @@
   // A theme can give a post's header an <article> of its own, which holds no post.
   const postArticles = () => [...document.querySelectorAll('article')].filter(a => [...a.children].some(child => child.tagName !== 'HEADER'));
   const severalPosts = () => document.querySelectorAll(substackBody).length > 1
-    || !document.querySelector(substackBody) && postArticles().length > 1;
+    || !document.querySelector(substackBody) && postArticles().length > 1 && !mainArticle();
+  // The post among a page's several <article>s, when the rest are comments, or cards for other posts beside a post at least
+  // three times as long as any of them. A front page can lead with one long post, so only a page that declares itself an
+  // article is judged by length.
+  const comments = '.comments, #comments, .comment, .comment-list, .commentlist';
+  function mainArticle() {
+    const all = outermost(postArticles().filter(a => !a.closest(comments + ', aside, ' + pageChrome)));
+    if (all.length < 2) return all[0] || null;
+    if (!declaresArticle()) return null;
+    const [first, second] = all.map(el => ({el, length: clean(el.innerText).length})).sort((a, b) => b.length - a.length);
+    return first.length >= 1500 && first.length >= 3 * second.length ? first.el : null;
+  }
   // A page off X that answered with an error status holds no post while it still shows the address that answered, since a
   // blog can route to another post in place. A site's check of the browser answers 403, 429, or 503, then loads the page
   // in its place, so that page may still lead to one.
@@ -108,7 +119,7 @@
     const articles = postArticles();
     const bodies = document.querySelectorAll(substackBody);
     if (bodies.length) return bodies.length === 1 ? bodies[0] : null;
-    if (articles.length || !declaresArticle()) return articles.length === 1 ? articles[0] : null;
+    if (articles.length || !declaresArticle()) return articles.length === 1 ? articles[0] : mainArticle();
     const marked = outermost([...document.querySelectorAll(blogBody + ', .prose')].filter(el => visible(el) && el.innerText.trim() && !el.closest(pageChrome)));
     return marked.length === 1 ? marked[0] : null;
   }
@@ -145,16 +156,19 @@
       || [...document.querySelectorAll(meteredGate)].some(gate => !gate.closest(pageChrome) && !gate.parentElement?.closest('aside') && shownGate(gate)));
   // A page with neither a feed nor an article declaration can still hold one article: the element whose paragraphs, list
   // items, and code hold the most text, as Readability scores it, with its <article> if it has one. Too little text, or
-  // headings that link to other pages, as an index's do, mean it holds none.
+  // headings that link to other pages, as an index's do, mean it holds none. An old page can hold its whole text in one table
+  // cell or box, so blank lines there break it into paragraphs.
   function readablePost() {
     if (isX || severalPosts()) return null;
-    const parts = [...document.querySelectorAll('p, pre, li, blockquote, td')].filter(el => !(el.matches('td') && el.querySelector('table, p, li, pre'))
+    const broken = new Set([...document.querySelectorAll('br + br')].map(br => br.parentElement)
+      .filter(el => !el.closest('p, pre, li, blockquote, td') && !el.querySelector('table, p, li, pre')));
+    const parts = [...document.querySelectorAll('p, pre, li, blockquote, td'), ...broken].filter(el => !(el.matches('td') && el.querySelector('table, p, li, pre'))
         && !el.closest(pageChrome + ', aside, form, header') && visible(el))
-      .map(el => ({el, length: clean(el.innerText).length, linked: [...el.querySelectorAll('a')].reduce((sum, a) => sum + clean(a.innerText).length, 0)}))
+      .map(el => ({el, length: clean(el.innerText).length, paragraphs: (broken.has(el) || el.matches('td') ? el.innerText.split(/\n\s*\n/) : [el.innerText]).map(text => clean(text).length).filter(n => n >= 25), linked: [...el.querySelectorAll('a')].reduce((sum, a) => sum + clean(a.innerText).length, 0)}))
       .filter(({length, linked}) => length >= 25 && linked <= length / 2);
     const scores = new Map();
-    parts.forEach(({el, length}) => {
-      const score = 1 + Math.min(length / 100, 3);
+    parts.forEach(({el, paragraphs}) => {
+      const score = paragraphs.reduce((sum, length) => sum + 1 + Math.min(length / 100, 3), 0);
       [el.parentElement, el.parentElement?.parentElement].forEach((up, i) => {
         if (up && up !== document.body && up !== document.documentElement) scores.set(up, (scores.get(up) || 0) + score / (i + 1));
       });
@@ -163,7 +177,7 @@
     scores.forEach((score, el) => { if (!best || score > scores.get(best)) best = el; });
     const root = best && (best.closest('article') || best);
     const inside = root ? parts.filter(({el}) => root.contains(el)) : [];
-    if (inside.length < 3 || inside.reduce((sum, {length}) => sum + length, 0) < 500) return null;
+    if (inside.reduce((sum, {paragraphs}) => sum + paragraphs.length, 0) < 3 || inside.reduce((sum, {length}) => sum + length, 0) < 500) return null;
     const here = location.href.split('#')[0];
     const elsewhere = [...root.querySelectorAll('h1 a[href], h2 a[href], h3 a[href], h4 a[href]')]
       .filter(a => (safeLink(a.getAttribute('href'), pageBase()) || here).split('#')[0] !== here);
@@ -727,7 +741,7 @@
       let next = context;
       if (/^H[1-6]$/.test(tag)) next = {kind:'heading', level:Math.max(2,Number(tag[1]))};
       if (tag === 'BLOCKQUOTE') next = {kind:'quote'};
-      const boundary = /^(P|DIV|SECTION|ARTICLE|MAIN|BLOCKQUOTE|LI|H[1-6]|TR|TD|TH)$/.test(tag)
+      const boundary = /^(P|DIV|SECTION|ARTICLE|MAIN|BLOCKQUOTE|LI|H[1-6]|TR|TD|TH|SUMMARY)$/.test(tag)
         || /^(block|flex|grid|table-row)$/.test(getComputedStyle(node).display);
       if (boundary) flush();
       const style = {...marks};
@@ -785,6 +799,16 @@
       paywall: !!post && !waiting && response < 400 && paid(post), httpStatus: response, below};
   }
 
+  // Shows what the post keeps folded away in <details> while read runs, then folds it again. Opening one closes the others
+  // that share its name, so each goes without its name meanwhile.
+  function unfolded(post, read) {
+    const folded = [...post.querySelectorAll('details:not([open])')].map(el => ({el, name: el.getAttribute('name')}));
+    folded.forEach(({el}) => { el.removeAttribute('name'); el.open = true; });
+    try { return read(); } finally {
+      folded.forEach(({el, name}) => { el.open = false; if (name !== null) el.setAttribute('name', name); });
+    }
+  }
+
   // Figures still drawing hold a capture this long at most, then it saves without them. The app asks again while they
   // draw and gets the document read when the capture started, so its text and pictures show the page at one moment;
   // any other capture starts afresh, drawing its figures as the page shows them then.
@@ -812,8 +836,12 @@
         source, blocks: ordered.flatMap((p,i) => i ? [{kind:'divider'}, ...p.blocks] : p.blocks)}));
     }
     if (isX && !document.querySelector(articleView)) return JSON.stringify({error:'Open a post or an X Article, then try again.'});
+    if (post) return unfolded(post, () => captureArticle(post));
+    return captureArticle(null);
+  }
+  function captureArticle(post) {
     const figures = [];
-    const result = article(post || null, {figures});
+    const result = article(post, {figures});
     if (readable(result) < 100 && !isX && paid(post))
       return JSON.stringify({error:'Subscribers only. Sign in on the page, then tap Capture.'});
     if (readable(result) < 100)

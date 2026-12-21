@@ -1376,6 +1376,47 @@ testAsync('A shape sized by the stylesheet keeps its size', async () => {
   assert(figure && await colorAt(figure, 150 / 400, 1 / 2) === '200,0,0,255' && await colorAt(figure, 50 / 400, 1 / 2) === '255,255,255,255', 'Lost the bar\'s size');
   f.close();
 });
+const declared = '<meta property="og:type" content="article">';
+test('A blog post saves when its page also lists related posts as articles', () => {
+  const card = '<article><h3><a href="/other">Another post</a></h3><p>A teaser for another post.</p></article>';
+  const f = fixture(`${declared}<article><h1>The post</h1>${`<p>${paragraph}</p>`.repeat(5)}</article><section>${card.repeat(3)}</section>`);
+  assert(f.summary().article && !f.summary().refused, 'Refused the post');
+  const doc = f.capture();
+  assert(doc.title === 'The post' && !JSON.stringify(doc.blocks).includes('teaser'), 'Saved a related post: ' + JSON.stringify(doc).slice(0, 200));
+  f.close();
+});
+test('A blog post saves without the comments its page marks up as articles', () => {
+  const comment = `<li class="comment"><article class="comment-body"><p>${paragraph.repeat(6)}</p></article></li>`;
+  const f = fixture(`${feed}<article><h1>The post</h1><p>${paragraph}</p></article><div id="comments"><ol class="comment-list">${comment.repeat(2)}</ol></div>`);
+  const doc = f.capture();
+  assert(doc.title === 'The post' && doc.blocks.length === 1, 'Wrong capture: ' + JSON.stringify(doc).slice(0, 200));
+  f.close();
+});
+test('A blog\'s front page is refused even when its newest post is far longer than the rest', () => {
+  const f = fixture(`${feed}<meta property="og:type" content="website"><article><h2>Newest</h2>${`<p>${paragraph}</p>`.repeat(6)}</article><article><h2>Older</h2><p>Short.</p></article>`);
+  assert(!!f.capture().error && f.summary().refused, 'Saved the front page');
+  f.close();
+});
+test('A page of two full articles is refused though it declares itself one', () => {
+  const full = `<article>${`<p>${paragraph}</p>`.repeat(5)}</article>`;
+  const f = fixture(declared + full + full);
+  assert(!!f.capture().error, 'Picked one of two articles');
+  f.close();
+});
+for (const [where, before, after] of [['a table cell', '<table><tr><td><font>', '</font></td></tr></table>'], ['a box', '<main><h1>Essay</h1><div><div>', '</div></div></main>']])
+  test('An essay in ' + where + ' whose paragraphs are only line breaks saves', () => {
+    const f = fixture(before + Array(4).fill(paragraph).join('<br><br>') + `<blockquote>${paragraph}</blockquote>` + after);
+    assert(f.summary().article, 'Did not find the essay');
+    assert(f.capture().blocks.map(b => b.text).join('').split('An article should remain').length - 1 === 25, 'Lost part of the essay');
+    f.close();
+  });
+test('Text in a closed details element saves, and the page keeps it closed', () => {
+  const f = fixture(`${feed}<article><h1>The post</h1><p>${paragraph}</p><details><summary>Show the proof</summary>The hidden proof.</details></article>`);
+  const text = f.capture().blocks.map(b => b.text);
+  assert(text.includes('Show the proof') && text.includes('The hidden proof.'), 'Lost it: ' + JSON.stringify(text));
+  assert(!f.doc.querySelector('details').open, 'Left the page changed');
+  f.close();
+});
 testAsync('A chart that changes while it draws saves its picture and description from the same moment', async () => {
   const f = charted();
   assert(f.capture().pending, 'Did not wait for the chart');
