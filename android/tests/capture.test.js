@@ -1400,9 +1400,16 @@ test('A post that holds cards for related posts saves', () => {
 });
 test('A related card is not saved in place of a post that is no article itself', () => {
   const comment = `<article class="comment"><p>A reader's reply.</p></article>`;
-  const f = fixture(`${declared}<div class="entry-content"><h1>The post</h1>${`<p>${paragraph}</p>`.repeat(5)}</div><article><h3>Another post</h3><p>${paragraph}</p></article><div id="comments">${comment.repeat(2)}</div>`);
-  assert(!!f.capture().error && !f.summary().article, 'Saved ' + JSON.stringify(f.capture()).slice(0, 200));
-  f.close();
+  const body = `<h1>The post</h1>${`<p>${paragraph}</p>`.repeat(5)}`;
+  for (const [post, card] of [[`<div class="entry-content">${body}</div>`, `<h3>Another post</h3><p>${paragraph}</p>`],
+      [`<main><div class="story-body">${body}</div></main>`, `<h3>Another post</h3><p>${paragraph}</p>`],
+      [`<main>${body}</main>`, `<h3>Another post</h3><p>${paragraph}</p>`],
+      ['<div class="entry-content"><h1>The post</h1><p>Two words.</p></div>', `<h3><a href="/other">Another post</a></h3><p>${paragraph}</p>`],
+      ['<main><h1>The post</h1><p>Two words.</p></main>', `<a href="/other"><h3>Another post</h3></a><p>${paragraph}</p>`]]) {
+    const f = fixture(`${declared}${post}<article>${card}</article><div id="comments">${comment}</div>`);
+    assert(!!f.capture().error && !f.summary().article, 'Saved the card beside ' + post.slice(0, 40) + ': ' + JSON.stringify(f.capture()).slice(0, 200));
+    f.close();
+  }
 });
 test('A long card folded away in a post does not change what the post saves', () => {
   const card = `<details><summary>Related</summary><article><h3>Another post</h3><div class="entry-content">${`<p>A teaser. ${paragraph}</p>`.repeat(4)}</div></article></details>`;

@@ -87,23 +87,33 @@
     || !document.querySelector(substackBody) && postArticles().length > 1 && !mainArticle();
   // The post among a page's several <article>s, when the rest are comments, or cards for other posts beside or inside a post
   // at least three times as long as any of them, and as all it holds. A front page can lead with one long post, so only a
-  // page that declares itself an article is judged by length. A post can also sit in no <article> at all, beside one card.
+  // page that declares itself an article is judged by length. A post can also sit in no <article> at all, beside one card,
+  // which shows by its heading linking to another page of the site, or by holding less than the text around it.
   const comments = '.comments, #comments, .comment, .comment-list, .commentlist';
   let settled = null;
   function mainArticle() {
     if (settled) return settled.main;
     const all = postArticles().filter(a => !a.closest(comments + ', aside, ' + pageChrome));
     const sum = els => outermost(els).reduce((total, el) => total + clean(el.innerText).length, 0);
-    const outweighed = article => [...document.querySelectorAll(blogBody + ', .prose')]
-      .filter(el => !article.contains(el) && !el.closest(comments + ', aside, ' + pageChrome))
-      .some(el => sum([el]) - sum([article, ...el.querySelectorAll(comments)].filter(held => el.contains(held))) > sum([article]));
-    if (all.length < 2) return all[0] && !outweighed(all[0]) ? all[0] : null;
+    const card = article => {
+      const heading = article.querySelector('h1, h2, h3, h4'), link = heading?.closest('a[href]') || heading?.querySelector('a[href]');
+      const to = link && safeLink(link.getAttribute('href'), pageBase());
+      return !!to && new URL(to).origin === location.origin && route(to) !== route(location.href);
+    };
+    const outweighed = article => {
+      const outside = outermost([...document.querySelectorAll('p, pre, blockquote, ' + blogBody + ', .prose')]
+        .filter(el => !all.some(a => a.contains(el)) && !el.closest(comments + ', aside, ' + pageChrome) && visible(el)));
+      return outside.reduce((total, el) => total + sum([el])
+        - sum([...all, ...el.querySelectorAll(comments)].filter(held => el.contains(held))), 0) > sum([article]);
+    };
+    const post = article => article && !card(article) && !outweighed(article) ? article : null;
+    if (all.length < 2) return post(all[0]);
     if (!declaresArticle()) return null;
     const [first, second] = all.map(el => {
       const held = all.filter(other => other !== el && el.contains(other));
       return {el, held: sum(held), length: sum([el]) - sum([...held, ...el.querySelectorAll(comments)])};
     }).sort((a, b) => b.length - a.length);
-    return first.length >= 1500 && first.length >= 3 * Math.max(second.length, first.held) && !outweighed(first.el) ? first.el : null;
+    return first.length >= 1500 && first.length >= 3 * Math.max(second.length, first.held) ? post(first.el) : null;
   }
   // What a post chosen from several <article>s leaves out: its comments, and the cards for other posts it holds. A post can
   // itself sit in an outer <article>.

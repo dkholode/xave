@@ -84,8 +84,8 @@ final class DocumentFiles {
     }
 
     /**
-     * Gives fresh's images that have no file the one old stored for the same address, when images still holds it and those
-     * reused fit in room bytes. Returns the names it reused.
+     * Gives fresh's images that have no file the one old stored for the same address, when images still holds it. Returns
+     * the names it reused, or null when they don't fit in room bytes.
      */
     static Set<String> keepImages(JSONObject old, JSONObject fresh, File images, long room) throws JSONException {
         Set<String> kept = new HashSet<>();
@@ -105,7 +105,7 @@ final class DocumentFiles {
                 if (name == null) continue;
                 if (!kept.contains(name)) {
                     long size = new File(images, name).length();
-                    if (size > room) continue;
+                    if (size > room) return null;
                     room -= size;
                     kept.add(name);
                 }

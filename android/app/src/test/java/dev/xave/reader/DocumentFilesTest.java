@@ -3,6 +3,7 @@ package dev.xave.reader;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -229,14 +230,14 @@ public final class DocumentFilesTest {
         assertEquals("2.mp4", blocks.getJSONObject(4).getString("clip"));
     }
 
-    @Test public void anUpdateKeepsOnlyTheSavedImagesThatFit() throws Exception {
+    @Test public void anUpdateIsRefusedWhenTheSavedImagesItKeepsDoNotFit() throws Exception {
         for (String name : new String[]{"0.png", "1.png"}) Files.write(new File(root, name).toPath(), new byte[6]);
         JSONObject old = new JSONObject().put("blocks", new JSONArray().put(image("https://example.org/a.png", "0.png"))
             .put(image("https://example.org/b.png", "1.png")));
         JSONObject fresh = new JSONObject().put("blocks", new JSONArray().put(image("https://example.org/a.png", null))
             .put(image("https://example.org/a.png", null)).put(image("https://example.org/b.png", null)));
-        assertEquals(java.util.Collections.singleton("0.png"), DocumentFiles.keepImages(old, fresh, root, 10));
-        assertEquals("0.png", fresh.getJSONArray("blocks").getJSONObject(1).getString("file"));
-        assertFalse(fresh.getJSONArray("blocks").getJSONObject(2).has("file"));
+        // The first image shows twice and is stored once.
+        assertEquals(2, DocumentFiles.keepImages(old, new JSONObject(fresh.toString()), root, 12).size());
+        assertNull(DocumentFiles.keepImages(old, fresh, root, 11));
     }
 }
