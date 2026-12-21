@@ -144,6 +144,7 @@ Open **⋮ > Settings** from the library or reader to change text size, theme, p
 ### Blog posts
 
 - Xave looks for a single post body. On unmarked pages it uses clusters of longer paragraphs, lists or code. Short pages and indexes may be skipped.
+- When a page lists other posts or comments beside its post, Xave saves the post alone. It skips a page where it can't tell which one that is, such as a live blog or a forum thread.
 - GitHub issues, pull requests and discussions, Hacker News and Reddit save loaded comments. Site layout changes can prevent capture.
 - To save a YouTube transcript, open the video link directly in Xave. In the desktop layout, expand the description, choose **Show transcript**, then tap **Capture**. **Xave later** cannot open the transcript for you. Only videos with an available transcript work. The video stays online.
 - Xave leaves out subscribe boxes and a closing subscribe link. When the site marks its post body, it also leaves out whatever follows it, such as related posts.
