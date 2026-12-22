@@ -158,15 +158,13 @@
       return !whole ? [] : whole.length ? whole : [a];
     });
   }
-  // Medium's signup box: its email field under "Get <author>'s stories in your inbox". Other wording can be a tutorial's.
-  const invites = /^get .{1,100}['\u2019]s? stories in your inbox$/i;
+  // Medium's signup box, by its whole text. Other wording can be a tutorial's, and other text in the box the author's.
+  const mediumBox = /^get .{1,100}['\u2019]s? stories in your inbox\s*join medium for free to get updates from this writer\.\s*(subscribe\s*)*(remember me for faster sign in)?$/i;
   function signupBoxes(root) {
-    return [...root.querySelectorAll('h2, h3, h4')].filter(line => invites.test(clean(line.textContent))).flatMap(line => {
-      const field = [...root.querySelectorAll('input[type="email"], input[placeholder*="email" i]')]
-        .find(input => line.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING) || null;
-      let box = line;
-      while (box !== root && !box.contains(field)) box = box.parentNode;
-      return box !== root && clean(box.textContent).length <= 300 && !box.querySelector('pre, table, figure, blockquote') && box.querySelectorAll('h2, h3, h4').length < 2 ? [box] : [];
+    return [...root.querySelectorAll('input[placeholder*="email" i]')].flatMap(field => {
+      let box = field.parentNode;
+      while (box !== root && !/inbox/.test(box.textContent)) box = box.parentNode;
+      return box !== root && mediumBox.test(clean(box.textContent)) ? [box] : [];
     });
   }
   // One page of a post split over several links to its other pages. The first page may have no number, so on a numbered
@@ -497,7 +495,7 @@
     && !['hidden', 'collapse'].includes(getComputedStyle(el).visibility);
   // A note that only a screen reader gets, clipped to nothing: that a link opens a new tab, how to enlarge a Medium image, or
   // a recipe's checkbox. Other clipped text can be all that says what a graphic shows, such as "4 out of 5 stars".
-  const readerNote = /^(\W*(this |external )?(link )?((will )?opens? )?(in )?(an? )?new (browser )?(tab|window)\W*|press enter or click to view image in full size|[\u25a2\u2610])$/i;
+  const readerNote = /^([\s\p{P}\p{S}]*(this |external )?(link )?((will )?opens? )?(in )?(an? )?new (browser )?(tab|window)[\s\p{P}\p{S}]*|press enter or click to view image in full size|[\u25a2\u2610])$/iu;
   const clipped = el => {
     if (el.childElementCount || !readerNote.test(clean(el.textContent))) return false;
     const style = getComputedStyle(el), box = el.getBoundingClientRect(), sides = (style.clip.match(/-?[\d.]+px/g) || []).map(parseFloat);
@@ -808,7 +806,9 @@
     const cards = several || widened ? [...root.querySelectorAll('article')].filter(card).concat(otherStories(root)) : [];
     // A post the page declares leaves out the boxes a plugin adds to it, too. A class such as "related-articles" can be the
     // author's own.
-    const site = isX || !final ? [] : siteTags(root).concat(signupBoxes(root), several || byText ? [] : [...root.querySelectorAll(plugins)].filter(widget));
+    // The site's own text goes only from the final save, since which post readablePost() picks must not depend on it.
+    const site = new Set(isX || !final ? [] : siteTags(root).concat(signupBoxes(root), several || byText ? [] : [...root.querySelectorAll(plugins)].filter(widget)));
+    const defined = new Set();
     let removedAfter = false, noted = -1;
     if (widened) cards.push(...[...root.querySelectorAll(widgets)].filter(widget));
     // Starlight docs put their notes, tips, and cautions in an <aside> inside the page body. Tom's Hardware hides most of an
@@ -910,7 +910,7 @@
         return;
       }
       if (node.nodeType !== Node.ELEMENT_NODE || node.matches(excluded) && !questions.includes(node) || cards.includes(node) && !(widened && core.contains(node)) || !visible(node)) return;
-      if (site.includes(node)) { removedAfter = true; return; }
+      if (site.has(node)) { removedAfter = true; return; }
       if (final && !isX && clipped(node)) { noted = blocks.length; return; }
       if (xArticle && (node.matches('[data-testid="twitter-article-title"]')
           || node.getAttribute('role') === 'group' && !xBody?.contains(node))) return;
@@ -953,6 +953,7 @@
       const boundary = /^(P|DIV|SECTION|ARTICLE|MAIN|BLOCKQUOTE|LI|H[1-6]|TR|TD|TH|SUMMARY)$/.test(tag)
         || /^(block|flex|grid|table-row)$/.test(getComputedStyle(node).display);
       if (boundary) flush();
+      const start = blocks.length;
       const style = {...marks};
       const computed = getComputedStyle(node);
       if (Number(computed.fontWeight) >= 600 || computed.fontWeight === 'bold') style.bold = true;
@@ -966,6 +967,7 @@
       } catch (_) { }
       node.childNodes.forEach(child => walk(child, next, style));
       if (boundary) flush();
+      if (tag === 'DT' || tag === 'DD') blocks.slice(start).forEach(block => defined.add(block));
     }
     if (isX && !part && !xArticle) {
       const cover = document.querySelector('[data-article-part="cover"] img');
@@ -974,22 +976,15 @@
     walk(root); flush();
     // A blog post often ends with the author asking you to subscribe, as a paragraph whose link starts with the invitation,
     // as in "Subscribe to my newsletter". "Subscriber growth" and code such as PushManager.subscribe() don't count.
-    // Nor does a paragraph that only reads so because the site's text after it, or a note inside it, went.
-    while (!isX && !part && !removedAfter && noted !== blocks.length - 1 && blocks[blocks.length-1]?.kind === 'text'
+    // Nor does a paragraph that only reads so because the site's text after it, or a note in or after it, went.
+    while (!isX && !part && !removedAfter && noted < blocks.length - 1 && blocks[blocks.length-1]?.kind === 'text'
         && blocks[blocks.length-1].runs?.some(r => r.url && !r.code && /^subscrib(e|ing)\b/i.test(r.text.trim()))) blocks.pop();
-    return {title, blocks};
+    return {title, blocks: final && !isX ? withoutLabels(blocks, defined) : blocks};
   }
-  // What a post saves. The site's own text goes only here, since what readablePost() compares to choose the post must not
-  // depend on it.
-  function labelless(post, options) {
-    const result = article(post, {...options, final: true});
-    return isX ? result : {...result, blocks: withoutLabels(result.blocks, [...(post?.querySelectorAll('dt, dd') || [])].map(line => clean(line.textContent).replace(/\s+/g, ' ')))};
-  }
-
   // A line that is nothing but a site's own label. Only an ad's can sit inside the post. The others come before its second
-  // paragraph, since the first can be a subtitle, or after its last. A label is the whole line, since an author can end on
+  // paragraph, since the first can be a subtitle, or, if not a time to read it, after its last. A label is the whole line, since an author can end on
   // "Listen to your users". "Share on X" or a bare "Comments" can be a command or a term the author explains, so it stays.
-  const adLabel = /^advertisement$/i;
+  const adLabel = /^advertisement$/i, timeLabel = /\b(read|listen)$/i;
   const siteLabel = new RegExp('^(' + ['\\d+ ?min(ute)?s? (read|listen)', '(top |view |no )?\\d+ comments', 'no comments( yet)?', '(top )?comments \\(\\d+\\)', '(view )?1 comment',
     'listen to (this )?(article|essay|story)'].join('|') + ')$', 'i');
   function withoutLabels(blocks, defined) {
@@ -1003,8 +998,8 @@
       const introduced = after, label = b.kind === 'text' && !!b.runs && (adLabel.test(b.text) || siteLabel.test(b.text));
       if (b.runs && !label) after = b.kind === 'heading' || b.kind !== 'listItem' && /[:\uff1a?\uff1f]$/.test(b.text);
       // A definition, or a line of code or in bold, is the author's.
-      if (!label || introduced || defined.includes(b.text) || b.runs.every(r => r.code || r.bold)) return true;
-      return !adLabel.test(b.text) && i >= first && i <= last;
+      if (!label || introduced || defined.has(b) || b.runs.every(r => r.code || r.bold || !r.text.trim())) return true;
+      return !adLabel.test(b.text) && i >= first && (i <= last || timeLabel.test(b.text));
     });
   }
 
@@ -1023,7 +1018,7 @@
     // A blog post counts once it holds the text capture() needs, so auto-save waits for text that loads after the page.
     const site = sitePage();
     const post = !isX && site === undefined && (blogPost() || readablePost());
-    const found = site?.blocks ? site : post ? labelless(post) : null;
+    const found = site?.blocks ? site : post ? article(post, {final: true}) : null;
     const blogText = found ? readable(found) : 0;
     // A post taller than the screen can hide the start of the next one, which X loads only once it scrolls into view.
     const below = !!last && last.isConnected && last.getBoundingClientRect().bottom > window.innerHeight;
@@ -1065,7 +1060,7 @@
     }
     if (isX && !document.querySelector(articleView)) return JSON.stringify({error:'Open a post or an X Article, then try again.'});
     const figures = [];
-    const result = labelless(post || null, {figures});
+    const result = article(post || null, {figures, final: true});
     if (readable(result) < 100 && !isX && paid(post))
       return JSON.stringify({error:'Subscribers only. Sign in on the page, then tap Capture.'});
     if (readable(result) < 100)
