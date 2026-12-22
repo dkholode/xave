@@ -1169,9 +1169,16 @@ test('Widening an article keeps a section on comments that the page already save
   f.close();
 });
 test('An article whose longest section is on comments is not replaced by the section before it', () => {
-  const f = fixture(`<main><h1>SQL syntax</h1>${section('Strings', 3)}<section id="comments"><h2>Comments</h2>${Array.from({length: 5}, (_, i) => `<p>Dashes ${i + 1}. ${paragraph}</p>`).join('')}<pre><code><span class="token comment">-- one</span></code></pre></section></main>`, 'https://docs.example.org/sql/syntax');
-  const text = JSON.stringify(f.capture().blocks);
-  assert(text.includes('Dashes 1.') && text.includes('Dashes 5.'), 'Lost the section on comments: ' + text.slice(0, 120));
+  for (const example of ['<pre><code><span class="token comment">-- one</span></code></pre>', '<p>Start one with <span class="comment">--</span>, on any line.</p>', '<form><textarea>SELECT 1 -- one</textarea></form>']) {
+    const f = fixture(`<main><h1>SQL syntax</h1>${section('Strings', 3)}<section id="comments"><h2>Comments</h2>${Array.from({length: 5}, (_, i) => `<p>Dashes ${i + 1}. ${paragraph}</p>`).join('')}${example}</section></main>`, 'https://docs.example.org/sql/syntax');
+    const text = JSON.stringify(f.capture().blocks);
+    assert(text.includes('Dashes 1.') && text.includes('Dashes 5.'), 'Lost the section on comments beside ' + example + ': ' + text.slice(0, 120));
+    f.close();
+  }
+});
+test('An article whose text is a table caption still saves beside other text', () => {
+  const f = fixture(`<main><h1>Results</h1><blockquote><table><caption>${`<p>Caption. ${paragraph}</p>`.repeat(3)}</caption><tr><td>1</td><td>2</td></tr></table></blockquote><div class="note"><p>${paragraph}</p></div></main>`, 'https://example.org/results');
+  assert(!f.capture().error, 'Refused a page that was saved');
   f.close();
 });
 test('Image descriptions that repeat an article\'s text do not stand in for it', () => {

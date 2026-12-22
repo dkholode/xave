@@ -244,10 +244,6 @@
   const widgets = extras + ', .related-content, [class*="__related-content"]';
   const widget = el => el.matches(widgets) && !el.closest('pre, code') && !(el.id && el.querySelector(`a[href="#${CSS.escape(el.id)}"]`));
   const inWidget = el => { const near = el.closest(widgets); return !!near && widget(near); };
-  // An article can have a section of its own named "comments". Readers' comments name their parts too, or come
-  // with a form to reply.
-  const discussion = box => widget(box) && (!box.matches('.comments, #comments')
-    || [...box.querySelectorAll('[class*="comment" i], form textarea')].some(el => !el.closest('pre, code')));
   // The best element readablePost() found, and the one it widened to the whole article: the same, unless the best held only
   // comments.
   let firstPick = null, core = null;
@@ -284,7 +280,12 @@
     if (readable(saved) < 100) return core;
     // Comments can hold more text than the post above them.
     const box = root.closest(comments);
-    if (box && discussion(box)) {
+    // An article can have a section of its own named "comments". Readers' comments name the parts that hold them too, or
+    // come with an empty box to reply in. A syntax example or a filled-in editor is neither.
+    const discussion = () => !box.matches('.comments, #comments')
+      || [...box.querySelectorAll('[class*="comment" i]')].some(el => parts.some(part => el.contains(part.el)))
+      || [...box.querySelectorAll('form textarea')].some(field => !field.value.trim());
+    if (box && widget(box) && discussion()) {
       const others = parts.filter(({el}) => !inWidget(el)), post = pick(others);
       if (!holds(post, others) || !(post.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING)) return core;
       core = post;
@@ -294,9 +295,9 @@
     const own = parts.filter(({el}) => core.contains(el) || !inWidget(el));
     // article() skips some elements, such as buttons and hidden ones, which can sit between the core and one around it.
     const keeps = el => {
-      const text = article(el).blocks.filter(b => b.kind !== 'image').map(b => b.text).join('\n');
+      const whole = article(el), text = whole.blocks.filter(b => b.kind !== 'image').map(b => b.text).join('\n');
       let from = 0;
-      return saved.blocks.every(b => {
+      return readable(whole) >= 100 && saved.blocks.every(b => {
         if (b.kind === 'image') return true;
         const at = text.indexOf(b.text, from);
         if (at >= 0) from = at + b.text.length;
