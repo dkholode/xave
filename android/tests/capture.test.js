@@ -117,36 +117,20 @@ test('Sections of the author\'s named like related stories or comments are kept'
   has(texts, 'My other walks', 'Tracking herons', 'It grows with its text');
 });
 test('An author\'s own topic links are kept', () => {
-  const texts = saved(queuesPost(`<div><a rel="tag" href="/category/coast">Coast</a></div><div><a href="/category/birds">Bird surveys</a></div><p>${paragraph}</p><p>I file these under <a rel="tag" href="/tag/birds">birds</a> now.</p><div>See <span style="display:inline-block"><a rel="tag" href="/tag/bugs">bugs</a></span> first, <span style="display:contents"><a rel="tag" href="/tag/jobs">jobs</a></span> later.</div><ul><li><a href="https://example.com/guide">Field guide</a></li><li><a rel="tag" href="/category/ducks">Duck surveys</a></li></ul><h2><a rel="tag" href="/category/hills">Hills</a></h2><section><audio controls></audio><a rel="tag" href="/tag/talk">Talk</a></section><div class="tags-i-use"><h2>Where I walk</h2><p><a href="/category/dunes">Dunes</a></p></div><div><a rel="tag" href="https://github.com/topics/queues">Projects I follow</a></div><h2>Topics</h2><ul class="post-tags"><li><a href="/topics/python">Python</a></li></ul>`));
-  assert(texts.some(t => t.includes('bugs')) && texts.some(t => t.includes('jobs')), 'Lost a tag inside a sentence');
+  const texts = saved(queuesPost(`<div><a rel="tag" href="/category/coast">Coast</a></div><div><a href="/category/birds">Bird surveys</a></div><p>${paragraph}</p><p>I file these under <a rel="tag" href="/tag/birds">birds</a> now.</p><div>See <span style="display:inline-block"><a rel="tag" href="/tag/bugs">bugs</a></span> first, <span style="display:contents"><a rel="tag" href="/tag/jobs">jobs</a></span> later.</div><div style="display:flex">Read <span><a rel="tag" href="/tag/tides">tides</a></span> now.</div><dl><dt>Habitat</dt><dd><a rel="tag" href="/tag/marsh">Salt marsh</a></dd></dl><div><a rel="tag" href="/tag/coves"><h2>Coves</h2></a></div><ul><li><a href="https://example.com/guide">Field guide</a></li><li><a rel="tag" href="/category/ducks">Duck surveys</a></li></ul><h2><a rel="tag" href="/category/hills">Hills</a></h2><section><audio controls></audio><a rel="tag" href="/tag/talk">Talk</a></section><div class="tags-i-use"><h2>Where I walk</h2><p><a href="/category/dunes">Dunes</a></p></div><div><a rel="tag" href="https://github.com/topics/queues">Projects I follow</a></div><h2>Topics</h2><ul class="post-tags"><li><a href="/topics/python">Python</a></li></ul>`));
+  assert(texts.some(t => t.includes('bugs')) && texts.some(t => t.includes('jobs')) && texts.some(t => t.includes('tides')), 'Lost a tag inside a sentence');
   assert(texts.some(t => t.includes('not saved offline')), 'Lost a player beside a tag');
-  has(texts, 'Bird surveys', 'I file these under birds now.', 'Duck surveys', 'Hills', 'Dunes', 'Projects I follow');
+  has(texts, 'Bird surveys', 'I file these under birds now.', 'Duck surveys', 'Hills', 'Salt marsh', 'Coves', 'Dunes', 'Projects I follow');
   lacks(texts, 'Python', 'Coast');
 });
-test('A short line of the author\'s that reads like a site label is kept', () => {
-  const texts = saved(queuesPost(`<p>Share</p><p>${paragraph}</p><p><strong>Comments</strong></p><p>${paragraph}</p><ul><li>Advertisement</li></ul><p><strong>Advertisement</strong></p><p><a href="https://example.com/more">More on this</a></p><p>8 min read</p><p>Listen to this essay</p>`));
-  has(texts, 'Share', 'Comments', '8 min read', 'Listen to this essay');
-  const around = (before, between = '') => saved(queuesPost(`${before}<p>${paragraph}</p><p>${paragraph}</p>${between}<p>${paragraph}</p>`));
-  has(around('<dl><dt>Limit</dt><dd><p>12 comments</p><p>On the basic plan.</p></dd></dl>'), '12 comments');
-  has(around('<dl><dt style="display:inline-block">12 comments</dt><dd>The limit.</dd></dl>'), '12 comments');
-  has(around('', '<p>3 comments</p>'), '3 comments');
-  has(around('<p>It prints this.</p><p><code>2 comments</code></p>'), '2 comments');
-  has(around('<p><strong>9</strong> <strong>comments</strong></p>'), '9 comments');
-  has(around('<p>How many wrote back?</p><p>5 comments</p>'), '5 comments');
-  has(around('<p>Tides</p><p>4 min read</p><p>Herons</p><p>7 min read</p>'), '4 min read', '7 min read');
-  has(saved(queuesPost(`<p>Tides came first.</p><p>4 min read</p><p>${'Short lines only. '.repeat(5)}</p><p>${'Short lines again. '.repeat(5)}</p>`)), '4 min read');
-  assert(texts.filter(text => text === 'Advertisement').length === 2, 'Lost a listed or a bold "Advertisement"');
+test('A line of the author\'s that reads like a site label is kept', () => {
+  const texts = saved(queuesPost(`<p>${paragraph}</p><p>Share</p><p>5 min read</p><p>3 comments</p><p>Advertisement</p><p>There are <a href="#comments">12 comments</a> below.</p><p><a href="#comments">What readers wrote back</a></p><p class="read-time-note">Read time is a guess</p><figure><img width="300" height="200"><figcaption><a href="#comments">9 comments</a></figcaption></figure><p>${paragraph}</p>`));
+  has(texts, 'Share', '5 min read', '3 comments', 'Advertisement', 'There are 12 comments below.', 'What readers wrote back', 'Read time is a guess', '9 comments');
 });
 test('Clipped text that says what a graphic shows is kept', () => {
   const hidden = text => `<span style="${clippedStyle}">${text}</span>`;
   const texts = saved(queuesPost(`<p>${paragraph}</p><p>Mine: <i aria-hidden="true">★★</i>${hidden('2 out of 5 stars (opens in a new tab)')}</p><p>Gate: <i aria-hidden="true">●</i>${hidden('Open')}</p><p><a href="https://example.com/t"><svg width="16" height="16"></svg>${hidden('東京都 (opens in a new tab)')}</a></p><p>Step one</p><div>▢</div>`));
   has(texts, '2 out of 5 stars (opens in a new tab)', '東京都 (opens in a new tab)', 'Open', '▢');
-});
-test('A site label beside unmarked sections does not cost the post one of them', () => {
-  const short = Array.from({length: 8}, (_, i) => `<p>Short paragraph ${i} says one more thing about the queue and its workers.</p>`).join('');
-  const texts = saved(fixture(`<meta property="og:type" content="article"><main><h1>Queues</h1><section><p>7 min read</p><div class="post-tags"><a href="/tag/queues">Queues</a>, <a href="/tag/workers">Workers</a></div>${short}</section><section><p>Correction: the limit is ten.</p><p>${paragraph.repeat(2)}</p></section></main>`, 'https://example.org/blog/queues'));
-  has(texts, 'Correction: the limit is ten.');
-  lacks(texts, '7 min read', 'Workers');
 });
 test('A closing sentence with a "subscribe" link is kept when the tags after it, or a note in it, go', () => {
   const texts = saved(queuesPost(`<p>${paragraph}</p><p>Call <a href="/api/subscribe">subscribe</a> before the worker starts.</p><div class="post-tags"><a href="/tag/api">API</a></div>`));
@@ -166,11 +150,10 @@ test('Only Medium\'s own signup box goes, not a tutorial\'s or the text around o
   const texts = saved(queuesPost(`<p>${paragraph}</p><section><h2>Join our newsletter</h2><p>Paste the token.</p>${form}</section><section><p>Get it here.</p>${medium}${form}</section><section>${medium}${form}<h5>Correction</h5></section><section>${medium.replace('Get Ada\'s stories in', 'Write to')}${form}</section>`));
   has(texts, 'Join our newsletter', 'Paste the token.', 'Get it here.', 'Correction', 'Write to your inbox');
 });
-test('A site\'s labels around a post are left out, but not an author\'s short lines', () => {
-  const texts = saved(queuesPost(`<div><a href="/tag/python?source=post_page---header_tags--1">Python</a></div><div>7 min read</div><p>${paragraph}</p><p>${paragraph}</p><div>Advertisement</div><p>Comments</p><p>${paragraph}</p><p>詳しくは<a href="/t/42">こちら</a>をご覧ください。</p><ol><li>Follow us</li></ol><p>Listen to your users.</p><div class="post-tags"><a href="/tag/lists">Lists</a>, <a href="/tag/maps">Maps</a></div><div>12 Comments</div>`));
+test('Tags, a reading time, a comment count and an ad\'s label that the page marks are left out', () => {
+  const texts = saved(queuesPost(`<div><a href="/tag/python?source=post_page---header_tags--1">Python</a></div><div><span data-testid="storyReadTime">7 min read</span></div><div class="reading-time">8 minute read</div><p>${paragraph}</p><div class="adUnit"><span>Advertisement</span></div><p>${paragraph}</p><div class="post-tags"><a href="/tag/lists">Lists</a>, <a href="/tag/maps">Maps</a></div><div><a href="/blog/queues#comments">12 Comments</a></div><div><a href="#respond">1 comment</a></div>`));
   assert(!texts.includes(','), 'Left the comma between two tags');
-  lacks(texts, 'Python', '7 min read', 'Advertisement', '12 Comments');
-  has(texts, 'Comments', '詳しくはこちらをご覧ください。', 'Follow us', 'Listen to your users.');
+  lacks(texts, 'Python', '7 min read', '8 minute read', 'Advertisement', 'Lists', 'Maps', '12 Comments', '1 comment');
 });
 test('Substack widget rules do not remove text from other blogs', () => {
   const f = fixture(`${feed}<article><h1>Course notes</h1><p>${paragraph}</p><p class="button-wrapper">Download the course notes.</p></article>`);

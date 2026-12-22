@@ -126,36 +126,49 @@
     });
     return lists;
   }
-  // Links to the post's topics, on lines that hold nothing else. An author can link to a topic too, so the page has to mark
-  // these as tags: with rel="tag", in a box named for them, or in the address, as Medium does.
+  // The site's own lines: links to the post's topics, its reading time, its comment count and an ad's label. An author can
+  // write any of these too, so the page has to mark them, and they have to fill a line outside the text's own structures.
   const topicPath = /\/(t|tags?|topics?|categor(y|ies))\/[^/?#]+\/?([?#]|$)/i;
-  function siteTags(root) {
+  const labels = [
+    ['[data-testid="storyReadTime"], [class*="read-time" i], [class*="readtime" i], [class*="reading-time" i], [class*="readingtime" i]', /^\d+[ -]min(ute)?s? read$/i],
+    ['a[href*="#comment" i], a[href*="#respond" i]', /^\d+ comments?$/i],
+    ['[data-testid="ad-label"], [class*="adunit" i] *', /^advertisement$/i],
+  ];
+  function siteLines(root) {
     const words = /[\p{L}\p{N}]/u, base = pageBase(), boxes = new Map();
-    const marked = a => {
+    const tagged = a => {
       const box = a.closest('[class*="tags" i]');
       if (box && !boxes.has(box)) boxes.set(box, box !== root && root.contains(box) && clean(box.textContent).length < 400
         && !box.querySelector('h2, h3, h4, p, dl, pre, table, blockquote, form'));
       return a.matches('[rel~="tag"], [href*="source=post_page---header_tags"], [href*="source=post_page---footer_tags"]') || !!box && boxes.get(box);
     };
     // A blog can sit on a subdomain of the site that holds its topics.
-    const tags = new Set([...root.querySelectorAll('a[href]')].filter(a => {
-      const to = topicPath.test(a.getAttribute('href')) && words.test(a.textContent) && !a.querySelector('img') && !a.closest('h1, h2, h3, h4, h5, h6, dt') && marked(a) && safeLink(a.getAttribute('href'), base);
+    const topic = a => {
+      const to = topicPath.test(a.getAttribute('href')) && words.test(a.textContent) && tagged(a) && safeLink(a.getAttribute('href'), base);
       return !!to && ('.' + location.hostname).endsWith('.' + new URL(to).hostname);
-    }));
+    };
+    const structures = 'h1, h2, h3, h4, h5, h6, dl, figure, blockquote, table, pre';
+    const marks = new Set([...root.querySelectorAll('a[href]')].filter(topic)
+      .concat(...labels.map(([selector, text]) => [...root.querySelectorAll(selector)].filter(el => text.test(clean(el.textContent)))))
+      .filter(el => !el.closest(structures) && !el.querySelector(structures + ', img')));
+    const marked = el => { while (el && el !== root && !marks.has(el)) el = el.parentElement; return marks.has(el); };
     const only = el => {
       const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-      while (texts.nextNode()) if (words.test(texts.currentNode.data) && !tags.has(texts.currentNode.parentElement.closest('a'))) return false;
+      while (texts.nextNode()) if (words.test(texts.currentNode.data) && !marked(texts.currentNode.parentElement)) return false;
       return true;
     };
+    // An inline element shares its line, as does one in a row that has words of its own.
+    const shares = el => /^(inline|contents)/.test(getComputedStyle(el).display) || /flex|grid/.test(getComputedStyle(el.parentElement).display)
+      && [...el.parentElement.childNodes].some(node => node.nodeType === Node.TEXT_NODE && words.test(node.data));
     // The whole line goes, with the commas between its links, unless it holds a picture or a player.
     const lines = new Map();
-    return [...tags].flatMap(a => {
-      let line = a.closest('ul, ol') || a.closest('p, dt, dd, td, h2, h3, h4, blockquote') || a.parentElement;
-      if (!root.contains(line)) line = a.parentElement;
-      while (line !== root && /^(inline|contents)/.test(getComputedStyle(line).display)) line = line.parentElement;
+    return [...marks].flatMap(el => {
+      let line = el.closest('ul, ol') || el.closest('p, td') || el;
+      if (!root.contains(line)) line = el;
+      while (line !== root && shares(line)) line = line.parentElement;
       if (!lines.has(line)) lines.set(line, !only(line) ? null : line === root || line.querySelector('img, picture, video, audio, iframe') ? [] : [line]);
       const whole = lines.get(line);
-      return !whole ? [] : whole.length ? whole : [a];
+      return !whole ? [] : whole.length ? whole : [el];
     });
   }
   // Medium's signup box, by its whole text. Other wording can be a tutorial's, and other text in the box the author's.
@@ -809,9 +822,8 @@
     // A post the page declares leaves out the boxes a plugin adds to it, too. A class such as "related-articles" can be the
     // author's own.
     // The site's own text goes only from the final save, since which post readablePost() picks must not depend on it.
-    const site = new Set(isX || !final ? [] : siteTags(root).concat(signupBoxes(root), several || byText ? [] : [...root.querySelectorAll(plugins)].filter(widget)));
-    const defined = new Set();
-    let cut = -1, defining = 0, pendingDefined = false;
+    const site = new Set(isX || !final ? [] : siteLines(root).concat(signupBoxes(root), several || byText ? [] : [...root.querySelectorAll(plugins)].filter(widget)));
+    let cut = -1;
     if (widened) cards.push(...[...root.querySelectorAll(widgets)].filter(widget));
     // Starlight docs put their notes, tips, and cautions in an <aside> inside the page body. Tom's Hardware hides most of an
     // article's text from screen readers while it shows on the page.
@@ -841,16 +853,13 @@
           lastListBlock.runs.push({text: '\n\n'}, ...pending);
         } else if (text) {
           blocks.push({...pendingContext, text, runs: pending});
-          if (pendingDefined) defined.add(blocks[blocks.length-1]);
           if (pendingContext.kind === 'listItem') { lastListBlock = blocks[blocks.length-1]; lastListContext = pendingContext; }
         }
       }
       pending = [];
-      pendingDefined = false;
     }
     function append(text, marks, context) {
       if (!text) return;
-      if (defining) pendingDefined = true;
       if (!pending.length) pendingContext = context;
       const last = pending[pending.length-1];
       if (last && ['bold','italic','code','url'].every(key => last[key] === marks[key])) last.text += text;
@@ -967,11 +976,8 @@
         const link = new URL(node.getAttribute('href'), base);
         if (/^https?:$/.test(link.protocol) && !link.username && !link.password) style.url = link.href;
       } catch (_) { }
-      const definition = tag === 'DT' || tag === 'DD';
-      if (definition) defining++;
       node.childNodes.forEach(child => walk(child, next, style));
       if (boundary) flush();
-      if (definition) defining--;
     }
     if (isX && !part && !xArticle) {
       const cover = document.querySelector('[data-article-part="cover"] img');
@@ -983,30 +989,8 @@
     // Nor does a paragraph that only reads so because the site's text around it, or a note in it, went.
     while (!isX && !part && cut < blocks.length - 1 && blocks[blocks.length-1]?.kind === 'text'
         && blocks[blocks.length-1].runs?.some(r => r.url && !r.code && /^subscrib(e|ing)\b/i.test(r.text.trim()))) blocks.pop();
-    return {title, blocks: final && !isX ? withoutLabels(blocks, defined) : blocks};
+    return {title, blocks};
   }
-  // A line that is nothing but a site's own label. Only an ad's can sit inside the post. The others come before its second
-  // paragraph, since the first can be a subtitle, or, if not a time to read it, after its last. Two of a kind are
-  // a reading list's. "Share on X" or a bare "Comments" can be a command or a term the author explains, so it stays.
-  const adLabel = /^advertisement$/i, timeLabel = /\b(read|listen)$/i;
-  const siteLabel = new RegExp('^(' + ['\\d+ ?min(ute)?s? (read|listen)', '(top |view |no )?\\d+ comments', 'no comments( yet)?', '(top )?comments \\(\\d+\\)', '(view )?1 comment'].join('|') + ')$', 'i');
-  function withoutLabels(blocks, defined) {
-    const linked = b => (b.runs || []).filter(r => r.url).reduce((sum, r) => sum + r.text.trim().length, 0);
-    const paragraph = b => ['code', 'table', 'quote'].includes(b.kind) || b.runs && b.kind !== 'heading' && b.text.length - linked(b) >= 100;
-    const own = [...blocks.keys()].filter(i => paragraph(blocks[i]));
-    const first = own[1] ?? own[0], last = own[own.length - 1];
-    const alone = b => blocks.filter(other => other.kind === 'text' && siteLabel.test(other.text) && timeLabel.test(other.text) === timeLabel.test(b.text)).length === 1;
-    // The author introduces a line, such as "The board said:", answers a question with it, or gives it a heading.
-    let after = false;
-    return blocks.filter((b, i) => {
-      const introduced = after, label = b.kind === 'text' && !!b.runs && (adLabel.test(b.text) || siteLabel.test(b.text));
-      if (b.runs && !label) after = b.kind === 'heading' || b.kind !== 'listItem' && /[:\uff1a?\uff1f]$/.test(b.text);
-      // A definition, or a line of code or in bold, is the author's.
-      if (!label || introduced || defined.has(b) || b.runs.every(r => r.code || r.bold || !r.text.trim())) return true;
-      return !adLabel.test(b.text) && !(alone(b) && (i < first || i > last && !timeLabel.test(b.text)));
-    });
-  }
-
   const articleView = '[data-testid="twitterArticleReadView"], [data-testid="twitterArticleRichTextView"], [data-article-part="body"]';
   // Text capture keeps, without titles, page clutter, or images, so loading and saving judge the same thing. Off X the
   // notes Xave adds for embeds don't count either, so a post of unloaded embeds waits for its text. A table counts only
