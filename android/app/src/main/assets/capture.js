@@ -106,6 +106,12 @@
   const storyLabel = /^(more\b|related\b|latest\b|the latest\b|recent (posts|articles|stories|news)|recommended\b|most (read|popular|viewed)|popular (posts|articles|stories|on|in|now)|trending\b|read (next|more|also)|up next|keep reading|you (may|might) (also )?(like|enjoy)|see also)/i;
   // A single post's own list can start "More evidence" or "More in this series", so there a label must be the whole heading.
   const siteStoryLabel = /^(related( (articles|stories|posts|coverage))?|keep reading|read (next|more)|up next|you (may|might) also like|more (from|in) (?!my\b|.*\b(series|parts?|chapters?)\b).{1,40}|recommended( for you)?|most (read|popular)|trending( now)?|latest (on|from)\b.{0,40}|explore more( on)?( these)?( topics)?|see more)\W*$/i;
+  // A box named like a site's can be the author's: it then has a sentence of its own, or words around a link in a line.
+  const ownWords = box => [...box.querySelectorAll('p, li')].some(line => {
+    const links = [...line.querySelectorAll('a')];
+    const between = [...line.childNodes].some(node => node.nodeType === Node.TEXT_NODE && /\p{L}/u.test(node.data));
+    return !line.closest('a') && (links.length ? between : /[.!?\u3002]$/.test(clean(line.textContent)));
+  });
   function otherStories(root, named = storyLabel) {
     // The page's own indentation is not text.
     const size = el => el.textContent.replace(/\s+/g, '').length;
@@ -122,8 +128,8 @@
       for (let up = label.parentElement; up && up !== root && !others(up) && (size(up) === size(label) || only([up], size(label))); up = up.parentElement) box = up;
       if (stories([box]).length > 1) list = [box];
       else for (let next = box.nextElementSibling; next && stories([next]).length && only([next], 0); next = next.nextElementSibling) list.push(next);
-      // A site boxes its list with its label. The post's own is a heading and links in the text, or has a sentence with them.
-      if (named === siteStoryLabel && (list[0] === label || [...box.querySelectorAll('p')].some(p => !p.querySelector('a') && !p.closest('a') && /[.!?\u3002]$/.test(clean(p.textContent))))) return;
+      // A site boxes its list with its label. The post's own is a heading and links in the text, or the parts of a series.
+      if (named === siteStoryLabel && (list[0] === label || ownWords(box) || stories([box]).some(a => /\b(part|chapter) (\d|one|two|three)/i.test(a.textContent)))) return;
       // A post that is mostly links is a list itself.
       if (stories(list).length > 1 && list.reduce((sum, el) => sum + size(el), 0) * 3 < size(root)) lists.push(...(list[0] === label ? [box, ...list.slice(1)] : list));
     });
@@ -455,6 +461,13 @@
   // display:contents wrappers have no boxes of their own but still show their children.
   const visible = el => !!(el.getClientRects().length || getComputedStyle(el).display === 'contents')
     && !['hidden', 'collapse'].includes(getComputedStyle(el).visibility) && (isX || !clipped(el));
+  // A clipped copy that says what its hidden neighbor shows, such as "4 out of 5 stars" beside the stars, is all that a save
+  // can keep of it. A note after a link's own words, such as "opens a new tab", is not.
+  const standsIn = el => {
+    const beside = [...el.parentElement.childNodes].filter(node => node !== el && node.nodeType !== Node.COMMENT_NODE);
+    const hidden = beside.filter(node => node.nodeType === Node.ELEMENT_NODE && node.matches('[aria-hidden="true"], svg'));
+    return hidden.some(node => !node.matches('svg') && clean(node.textContent)) || hidden.length > 0 && !beside.some(node => !hidden.includes(node) && clean(node.textContent));
+  };
   // Text only a screen reader gets, such as Medium's "Press enter or click to view image in full size", sits in a box
   // clipped to nothing. Math keeps its readable copy in one, and a player can start in one.
   const clipped = el => {
@@ -465,7 +478,7 @@
       || box.width <= 1 && box.height <= 1 && style.overflow !== 'visible')
       && !el.closest('math, [role="math"], mjx-container, .katex, img, video, audio, iframe') && !el.querySelector('math, img, video, audio, iframe')
       // A fixed box shows outside the one around it.
-      && ![...el.querySelectorAll('*')].some(child => getComputedStyle(child).position === 'fixed');
+      && ![...el.querySelectorAll('*')].some(child => getComputedStyle(child).position === 'fixed') && !standsIn(el);
   };
   // A loaded image's pixel size lets the reader hold its space while the saved copy downloads.
   const image = el => ({kind: 'image', url: el.currentSrc || el.src,
@@ -770,19 +783,19 @@
     const byText = !isX && !part && !several && root !== blogPost(), widened = byText && root !== core;
     const cards = several || widened ? [...root.querySelectorAll('article')].filter(card).concat(otherStories(root)) : [];
     // A post the page declares leaves out its other stories, share buttons and comments too, unless they hold much of its
-    // text. An author can class a note of their own as a comment or a related story, so comments need a box to reply in and
-    // the rest a link or button.
+    // text. An author can class a section of their own as comments or related stories, so comments need an empty box to reply
+    // in and the rest a link or button.
     if (!isX && !part && !several && !byText) cards.push(...otherStories(root, siteStoryLabel), ...[...root.querySelectorAll(extras)]
-      .filter(el => widget(el) && el.textContent.length * 4 < root.textContent.length && (el.matches(comments) ? !el.matches('.comment') && el.querySelector('textarea, form') : el.querySelector('a[href], button, iframe'))));
+      .filter(el => widget(el) && el.textContent.length * 4 < root.textContent.length && (el.matches(comments) ? !el.matches('.comment') && [...el.querySelectorAll('form textarea')].some(reply => !reply.value) : el.querySelector('a[href], button, iframe') && !(el.matches('[class*="related" i]') && ownWords(el)))));
     if (widened) cards.push(...[...root.querySelectorAll(widgets)].filter(widget));
     // A signup box is an email field with its button, under a line that asks you to subscribe. A tutorial's form isn't one, nor
     // is a section of the post that ends in a signup form, such as "Get started".
     const invites = /^(subscribe( now| today| for free)?\W*$|(subscribe|sign up|join|get|stay|never miss)\b.*\b(newsletters?|your inbox|(by|via) e-?mail)\b|(our |the )?newsletter$)/i;
     if (!isX && !part) root.querySelectorAll('input[type="email"], input[name*="email" i], input[placeholder*="email" i]').forEach(field => {
       for (let box = field.parentElement; box && box !== root && clean(box.textContent).length <= 500; box = box.parentElement) {
-        if (box.matches(blogBody) || box.querySelector('pre, table, figure, blockquote, ' + endnotes + ', ' + blogBody)) return;
+        if (box.matches(blogBody) || [...box.querySelectorAll('p, li')].some(line => clean(line.textContent).length > 160) || box.querySelector('pre, table, figure, blockquote, ' + endnotes + ', ' + blogBody)) return;
         if (box.querySelector('button, input[type="submit"]') && box.querySelectorAll('h2, h3, h4').length < 2
-            && invites.test(clean(box.querySelector('h2, h3, h4, p')?.textContent))) {
+            && invites.test(clean(box.querySelector('h2, h3, h4, p')?.textContent).slice(0, 100))) {
           cards.push(box);
           return;
         }
@@ -975,9 +988,15 @@
     // A blog can sit on a subdomain of the site that holds its topics.
     const topic = url => ('.' + location.hostname).endsWith('.' + url.hostname) && topicPath.test(url.pathname);
     const topics = b => linked(b) > 0 && b.runs.every(r => r.url ? topic(new URL(r.url)) : !/[\p{L}\p{N}]/u.test(r.text));
-    // A numbered step is the author's, as is a list of plain words, even "Share".
-    return blocks.filter((b, i) => !b.runs || b.kind !== 'text' && b.marker !== '•'
-      || !(b.kind === 'text' && adLabel.test(b.text)) && !((i < first || i > last) && (b.kind === 'text' && siteLabel.test(b.text) || topics(b))));
+    // Links under the author's own heading, or after a line such as "My two collections:", are theirs.
+    const introduced = i => {
+      while (i > 0 && (!['text', 'heading'].includes(blocks[i].kind) || topics(blocks[i]))) i--;
+      return (blocks[i].kind === 'heading' || /[:\uff1a?]$/.test(blocks[i].text))
+        && !/^((related |more |explore |all )*(tags?|topics?|categor(y|ies))|filed under|posted in|(explore|read|see|discover) more.*|more (on|from|in|about)\b.*)\W*$/i.test(blocks[i].text);
+    };
+    // A numbered step is the author's, as is a list of plain words, even "Share", and a line of code.
+    return blocks.filter((b, i) => !b.runs || b.runs.some(r => r.code) || b.kind !== 'text' && b.marker !== '•'
+      || !(b.kind === 'text' && adLabel.test(b.text)) && !((i < first || i > last) && (b.kind === 'text' && siteLabel.test(b.text) || topics(b) && !introduced(i))));
   }
 
   const articleView = '[data-testid="twitterArticleReadView"], [data-testid="twitterArticleRichTextView"], [data-article-part="body"]';
