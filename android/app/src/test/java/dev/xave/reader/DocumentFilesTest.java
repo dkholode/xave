@@ -307,6 +307,9 @@ public final class DocumentFilesTest {
         assertFalse(unsavedPhoto.getJSONArray("blocks").getJSONObject(0).has("file"));
         assertTrue(DocumentFiles.lacksSaved(old, new JSONObject().put("blocks", new JSONArray().put(image(photo, "0.png"))
             .put(image(gif, "1.png").put("video", clip))), root));
+        // The photo's link changed, and the image that didn't save may be it.
+        assertTrue(DocumentFiles.lacksSaved(old, new JSONObject().put("blocks", new JSONArray().put(image(photo + "?v=2", null)).put(savedGif)), root));
+        assertFalse(DocumentFiles.lacksSaved(old, new JSONObject().put("blocks", new JSONArray().put(image(photo + "?v=2", "0.png")).put(savedGif)), root));
         // Neither copy has the last image, and the new one is missing one of its own.
         assertFalse(DocumentFiles.lacksSaved(old, new JSONObject().put("blocks", new JSONArray().put(image(photo, "0.png")).put(savedGif)
             .put(image(gone, null)).put(image("https://example.org/new.png", null))), root));

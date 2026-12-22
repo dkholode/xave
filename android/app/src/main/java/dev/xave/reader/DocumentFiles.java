@@ -125,9 +125,10 @@ final class DocumentFiles {
         return kept;
     }
 
-    /** Whether fresh shows an image or clip that it didn't save and old, whose files are in images, did. */
+    /** Whether old, whose files are in images, may hold an image or clip that fresh shows but didn't save. */
     static boolean lacksSaved(JSONObject old, JSONObject fresh, File images) throws JSONException {
-        Set<String> lacking = keepImages(old, new JSONObject(fresh.toString()), images, Long.MAX_VALUE, true);
+        Set<String> lacking = keepImages(old, new JSONObject(fresh.toString()), images, Long.MAX_VALUE,
+            ImageDownloads.missing(fresh, name -> true).isEmpty());
         return lacking == null || !lacking.isEmpty();
     }
 
