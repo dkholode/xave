@@ -1452,9 +1452,12 @@ public class MainActivity extends Activity {
                 }
                 if (replaces != null) {
                     try {
+                        boolean lacks;
                         synchronized (deleting) {
-                            if (file.isFile()) DocumentFiles.delete(replaces);
+                            lacks = replaces.isFile() && DocumentFiles.lacksSaved(readSavedDocument(replaces), saved, DocumentFiles.images(replaces));
+                            if (file.isFile() && !lacks) DocumentFiles.delete(replaces);
                         }
+                        if (lacks) ui.post(() -> Toast.makeText(app, "Kept both copies.\nSome images are only in the old one.", Toast.LENGTH_LONG).show());
                         if (!replaces.exists()) getPreferences(0).edit().remove("position:" + replaces.getName())
                             .remove("updated:" + replaces.getName()).apply();
                     } catch (Exception e) {

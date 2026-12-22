@@ -125,6 +125,12 @@ final class DocumentFiles {
         return kept;
     }
 
+    /** Whether fresh shows an image or clip that it didn't save and old, whose files are in images, did. */
+    static boolean lacksSaved(JSONObject old, JSONObject fresh, File images) throws JSONException {
+        Set<String> lacking = keepImages(old, new JSONObject(fresh.toString()), images, Long.MAX_VALUE, true);
+        return lacking == null || !lacking.isEmpty();
+    }
+
     // A refreshed capture must never overwrite the images the current article still references.
     static List<String> newNames(JSONObject doc, File staging, File images, List<String> names) throws Exception {
         List<String> renamed = new ArrayList<>();

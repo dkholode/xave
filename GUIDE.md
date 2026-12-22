@@ -70,7 +70,7 @@ A paid Substack or Ghost post that shows only its free part waits for you. Sign 
 
 If something is missing, press Back to return to the loaded page, scroll further, and capture again.
 
-- The new capture replaces the old one. Xave asks first if the new one has fewer posts or images.
+- The new capture replaces the old one. Xave asks first if the new one has fewer posts or images, and keeps both if an image in the old one doesn't save again.
 - A different post you tapped through to is saved separately.
 - After Xave opens a post's links, Back returns to the library instead. Use **⋮ > Open original** to load the post again.
 - **‹** returns to the library. A save that is still downloading images finishes in the background.

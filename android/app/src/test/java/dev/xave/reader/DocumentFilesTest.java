@@ -295,6 +295,24 @@ public final class DocumentFilesTest {
         assertEquals(java.util.Collections.emptySet(), DocumentFiles.keepImages(old, removed, root, 100, true));
     }
 
+    @Test public void aRecaptureLacksASavedImageOnlyWhenItShowsOneItDidNotSave() throws Exception {
+        for (String name : new String[]{"0.png", "1.png", "1.mp4"}) Files.write(new File(root, name).toPath(), new byte[]{1});
+        String photo = "https://example.org/photo.png", gif = "https://example.org/gif.png", clip = "https://example.org/gif.mp4", gone = "https://example.org/gone.png";
+        JSONObject old = new JSONObject().put("blocks", new JSONArray().put(image(photo, "0.png"))
+            .put(image(gif, "1.png").put("video", clip).put("clip", "1.mp4")).put(image(gone, null)));
+        JSONObject savedGif = image(gif, "1.png").put("video", clip).put("clip", "1.mp4");
+        JSONObject unsavedPhoto = new JSONObject().put("blocks", new JSONArray().put(image(photo, null)).put(savedGif).put(image("https://example.org/new.png", "2.png")));
+        assertTrue(DocumentFiles.lacksSaved(old, unsavedPhoto, root));
+        // Asking leaves the capture as it is.
+        assertFalse(unsavedPhoto.getJSONArray("blocks").getJSONObject(0).has("file"));
+        assertTrue(DocumentFiles.lacksSaved(old, new JSONObject().put("blocks", new JSONArray().put(image(photo, "0.png"))
+            .put(image(gif, "1.png").put("video", clip))), root));
+        // Neither copy has the last image, and the new one is missing one of its own.
+        assertFalse(DocumentFiles.lacksSaved(old, new JSONObject().put("blocks", new JSONArray().put(image(photo, "0.png")).put(savedGif)
+            .put(image(gone, null)).put(image("https://example.org/new.png", null))), root));
+        assertFalse(DocumentFiles.lacksSaved(old, new JSONObject().put("blocks", new JSONArray().put(savedGif)), root));
+    }
+
     @Test public void aSavedImageStandsInForOnlyOneImage() throws Exception {
         Files.write(new File(root, "0.png").toPath(), new byte[]{1});
         JSONObject old = new JSONObject().put("blocks", new JSONArray().put(image("https://example.org/a.png", "0.png")));
