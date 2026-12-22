@@ -1032,8 +1032,9 @@
       if (b.runs && !(b.kind === 'text' && siteLabel.test(b.text))) after = b.kind === 'heading' || b.kind !== 'listItem' && /[:\uff1a?]$/.test(b.text);
       return before;
     });
-    // A line of code is the author's.
-    return blocks.filter((b, i) => b.kind !== 'text' || !b.runs || b.runs.some(r => r.code) || introduced[i]
+    // A line of code is the author's, as is a command at the end that a sentence explains.
+    const explained = i => i > last && blocks[i + 1]?.kind === 'text' && /[.!?\u3002]$/.test(blocks[i + 1].text);
+    return blocks.filter((b, i) => b.kind !== 'text' || !b.runs || b.runs.some(r => r.code) || introduced[i] || explained(i)
       || !adLabel.test(b.text) && !((i < first || i > last) && siteLabel.test(b.text)));
   }
 
