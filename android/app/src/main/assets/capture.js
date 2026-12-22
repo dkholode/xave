@@ -229,23 +229,28 @@
   // feed and such a gate or declaration.
   const meteredGate = '[class*="paywall" i], [id*="paywall" i], [class*="regwall" i], [id*="registration-wall" i], [class*="access-wall" i]';
   const paid = post => {
-    if (paywalled(post)) return true;
+    const marked = post === blogPost();
+    // Widening a post doesn't change whether it is paid.
+    if (paywalled(marked ? post : firstPick)) return true;
     const beside = severalPosts();
-    if (post === blogPost() && !beside) return false;
+    if (marked && !beside) return false;
     // A site can also name the box around a whole article for its paywall, or a listed story's label.
     const other = gate => beside && (gate.closest('a, li') || gate.innerText.length * 2 >= post.innerText.length);
-    const gates = beside ? meteredGate : meteredGate + ', ' + paywall;
     return [...document.querySelectorAll('script[type="application/ld+json"]')].some(s => /"isAccessibleForFree"\s*:\s*"?false/i.test(s.textContent))
-      || [...document.querySelectorAll(gates)].some(gate => !gate.closest(pageChrome) && !gate.parentElement?.closest('aside') && shownGate(gate) && !other(gate));
+      || [...document.querySelectorAll(meteredGate)].some(gate => !gate.closest(pageChrome) && !gate.parentElement?.closest('aside') && shownGate(gate) && !other(gate));
   };
+  // Comments and related posts on a page whose post is found by its text. An element that holds the page's title, or is
+  // named for having related posts, is no widget, nor is a highlighted comment in code or a section on comments that links
+  // to itself.
+  const widgets = extras + ', .related-content, [class*="__related-content"]';
+  const widget = el => el.matches(widgets) && !el.querySelector('h1') && !/\b(has|with|no)-related/i.test(el.getAttribute('class'))
+    && !el.closest('pre, code') && !(el.id && el.querySelector(`a[href="#${CSS.escape(el.id)}"]`));
+  const inWidget = el => { const near = el.closest(widgets); return !!near && widget(near); };
+  // The best element readablePost() found, before widening it to the whole article.
+  let firstPick = null;
   // A page with neither a feed nor an article declaration can still hold one article: the element whose paragraphs, list
   // items, and code hold the most text, as Readability scores it, with its <article> if it has one. Too little text, or
   // headings that link to other pages, as an index's do, mean it holds none.
-  // Comments and related posts on such a page. An element that holds the page's title, or is named for having related
-  // posts, is no widget.
-  const widgets = extras + ', .related-content, [class*="__related-content"]';
-  const widget = el => el.matches(widgets) && !el.querySelector('h1') && !/\b(has|with|no)-related/i.test(el.getAttribute('class'));
-  const inWidget = el => { const near = el.closest(widgets); return !!near && widget(near); };
   function readablePost() {
     if (isX || severalPosts()) return null;
     const parts = [...document.querySelectorAll('p, pre, li, blockquote, td')].filter(el => !(el.matches('td') && el.querySelector('table, p, li, pre'))
@@ -271,6 +276,7 @@
         .filter(a => (from === parts || !inWidget(a)) && (safeLink(a.getAttribute('href'), base) || here).split('#')[0] !== here).length < 3;
     const root = pick(parts);
     if (!holds(root, parts)) return null;
+    firstPick = root;
     const own = parts.filter(({el}) => !inWidget(el));
     // An article can be split over elements side by side, each a section of it, so the best one holds only part of the
     // text. The element around them is the article when it holds at least a fifth more. article() leaves out some
@@ -723,9 +729,9 @@
     const base = document.querySelector('base[href]') ? document.baseURI : here;
     const blocks = [];
     // The post among several <article>s leaves out these extras, and the cards and lists of other stories it holds. So does
-    // one found by its text alone, which can be the element around the whole post.
-    const byText = !isX && !part && !several && root !== blogPost();
-    const cards = several || byText ? [...root.querySelectorAll('article')].filter(card).concat(otherStories(root), byText ? [...root.querySelectorAll(widgets)].filter(widget) : []) : [];
+    // one widened from its best element, since the element around it can hold more than the post.
+    const byText = !isX && !part && !several && root !== blogPost(), widened = byText && root !== firstPick;
+    const cards = several || widened ? [...root.querySelectorAll('article')].filter(card).concat(otherStories(root), widened ? [...root.querySelectorAll(widgets)].filter(widget) : []) : [];
     // Starlight docs put their notes, tips, and cautions in an <aside> inside the page body. Tom's Hardware hides most of an
     // article's text from screen readers while it shows on the page.
     const excluded = 'nav,footer,aside:not(.starlight-aside),.sl-heading-wrapper > .sl-anchor-link,script,style,noscript,form,button,[role="navigation"],[hidden],[aria-hidden="true"]:not(.kiosq-b)'

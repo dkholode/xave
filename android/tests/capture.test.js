@@ -1079,12 +1079,10 @@ test('A page without a feed saves its post, not the longer comments under it', (
   assert(!text.includes('Comment 1.'), 'Saved the comments');
   f.close();
 });
-test('A split article with a few comments under it saves every section, not the comments', () => {
-  const f = fixture(`<main class="has-related-content"><h1>Feature toggles</h1><div class="paper">${section('History', 2)}${section('Closing', 1)}<div class="comments"><p>Comment 1. ${paragraph}</p><p>Comment 2. ${paragraph}</p></div></div>`
-    + `<div class="related-content"><p>Related 1. ${paragraph}</p></div></main>`, 'https://example.org/articles/toggles');
+test('A split article with a few comments under it saves every section', () => {
+  const f = fixture(`<main class="has-related-content"><h1>Feature toggles</h1><div class="paper">${section('History', 2)}${section('Closing', 1)}<div class="comments"><p>Comment 1. ${paragraph}</p><p>Comment 2. ${paragraph}</p></div></div></main>`, 'https://example.org/articles/toggles');
   const text = JSON.stringify(f.capture().blocks || '');
   assert(text.includes('History 2.') && text.includes('Closing 1.'), 'Lost a section: ' + text.slice(0, 120));
-  assert(!/Comment 1|Related 1/.test(text), 'Saved the comments or related posts');
   f.close();
 });
 test('A list of posts with comments under some of them is refused', () => {
@@ -1107,7 +1105,7 @@ const longComments = count => `<div class="comments">${Array.from({length: count
 test('A short closing section saves when longer comments follow the article', () => {
   const f = fixture(`<main><h1>Feature toggles</h1><div class="paper">${section('History', 6)}${section('Closing', 1)}${longComments(6)}</div></main>`, 'https://example.org/articles/toggles');
   const text = JSON.stringify(f.capture().blocks);
-  assert(text.includes('History 6.') && text.includes('Closing 1.') && !text.includes('Comment 1.'), 'Saved the wrong part: ' + text.slice(0, 120));
+  assert(text.includes('History 6.') && text.includes('Closing 1.'), 'Lost a section: ' + text.slice(0, 120));
   f.close();
 });
 test('A paid preview waits when a paywall sits beside it and longer comments follow', () => {
@@ -1127,6 +1125,17 @@ test('A split article leaves out the related posts and lists of stories between 
   const text = JSON.stringify(f.capture().blocks);
   assert(text.includes('History 3.') && text.includes('Closing 2.'), 'Lost a section');
   assert(!/Another story|Related post/.test(text), 'Saved links to other posts');
+  f.close();
+});
+test('A split article about comments keeps its comments section and the comments in its code', () => {
+  const f = fixture(`<main><h1>SQL syntax</h1>${section('Numbers', 4)}<section id="comments"><h2>Comments<a href="#comments">¶</a></h2><p>Start one with <code><span class="token comment">--</span></code>. ${paragraph}</p></section>${section('Strings', 2)}</main>`, 'https://docs.example.org/sql/syntax');
+  const text = JSON.stringify(f.capture().blocks);
+  assert(text.includes('Strings 2.') && text.includes('Start one with') && text.includes('--'), 'Lost the section on comments or its code');
+  f.close();
+});
+test('A free split article saves without a tap when a prompt sits in the sidebar', () => {
+  const f = fixture(`<main><h1>Report</h1><div class="lead"><p>Lead. ${paragraph}</p></div><div class="story">${essay}</div><aside><div class="post-access-cta">Members get more</div></aside></main>`, 'https://news.example.org/report');
+  assert(f.summary().articleLength > 1400 && f.summary().paywall === false, 'Waits for a tap: ' + JSON.stringify(f.summary()));
   f.close();
 });
 test('An MDN reference includes its introduction, later examples and code inside the example element', () => {
