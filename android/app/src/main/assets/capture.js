@@ -188,11 +188,12 @@
       .some(gate => (post.contains(gate) || !gate.closest(pageChrome) && !gate.parentElement?.closest('aside')) && shownGate(gate));
   };
   // News sites without a feed name their gates in their own words, and Google asks a paid article to declare itself not
-  // free, which it does even for a subscriber, who then decides whether to save.
+  // free, which it does even for a subscriber, who then decides whether to save. A news post beside others may have both a
+  // feed and that declaration.
   const meteredGate = '[class*="paywall" i], [id*="paywall" i], [class*="regwall" i]';
-  const paid = post => paywalled(post) || post !== blogPost()
-    && ([...document.querySelectorAll('script[type="application/ld+json"]')].some(s => /"isAccessibleForFree"\s*:\s*"?false/i.test(s.textContent))
-      || [...document.querySelectorAll(meteredGate)].some(gate => !gate.closest(pageChrome) && !gate.parentElement?.closest('aside') && shownGate(gate)));
+  const paid = post => paywalled(post)
+    || (post !== blogPost() || severalPosts()) && [...document.querySelectorAll('script[type="application/ld+json"]')].some(s => /"isAccessibleForFree"\s*:\s*"?false/i.test(s.textContent))
+    || post !== blogPost() && [...document.querySelectorAll(meteredGate)].some(gate => !gate.closest(pageChrome) && !gate.parentElement?.closest('aside') && shownGate(gate));
   // A page with neither a feed nor an article declaration can still hold one article: the element whose paragraphs, list
   // items, and code hold the most text, as Readability scores it, with its <article> if it has one. Too little text, or
   // headings that link to other pages, as an index's do, mean it holds none.

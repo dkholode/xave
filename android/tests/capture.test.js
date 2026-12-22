@@ -1425,6 +1425,13 @@ test('A post split over several pages is refused, but not one that links to the 
     f.close();
   }
 });
+test('A post beside others that says it is not free waits for you to save it', () => {
+  const page = free => `${declared}<script type="application/ld+json">{"@type": "NewsArticle", "isAccessibleForFree": ${free}}</script><article><h1>The post</h1>${`<p>${paragraph}</p>`.repeat(2)}</article><article><h3><a href="/other">Another post</a></h3><p>A teaser.</p></article>`;
+  const f = fixture(page('false')), free = fixture(page('true'));
+  assert(f.summary().paywall && !f.capture().error, 'Would save a preview without asking');
+  assert(!free.summary().paywall, 'Held back a free post');
+  f.close(); free.close();
+});
 test('A script in a roundup does not make its introduction look like the post', () => {
   const item = `<article><h3>An item</h3><p>${paragraph}</p></article>`;
   const f = fixture(`${declared}<article><h1>The post</h1><p>${paragraph}</p><script type="application/json">"${paragraph.repeat(60)}"</script>${item.repeat(3)}</article>`);
