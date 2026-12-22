@@ -1405,6 +1405,32 @@ test('A card a post holds is left out when its heading starts with a hidden link
   assert(text?.includes('The end.') && !text.includes('teaser') && !text.includes('Another post'), 'Wrong capture: ' + text?.slice(-200));
   f.close();
 });
+test('A news article saves with the answers in its body and without the headlines after it', () => {
+  const answer = '<article><p>An answer.</p></article>';
+  const f = fixture(`${declared}<article><h1>The post</h1><div id="article-body">${`<p>${paragraph}</p>`.repeat(5)}<h2>Questions</h2>${answer.repeat(2)}<p>The end.</p></div><section><h3>Latest</h3><ul><li><a href="/other">Another story</a></li></ul></section></article>`);
+  const text = f.capture().blocks?.map(b => b.text).join('');
+  assert(text?.includes('An answer.') && text.includes('The end.') && !text.includes('Another story'), 'Wrong capture: ' + text?.slice(-200));
+  f.close();
+});
+test('A post split over several pages is refused, but not one that links to the next post', () => {
+  const page = link => `${declared}<article><h1>The post</h1>${`<p>${paragraph}</p>`.repeat(5)}<a rel="next" href="${link}">Next</a></article><article><h3><a href="/other">Another post</a></h3><p>A teaser.</p></article>`;
+  for (const link of ['/post/2', '/post/page/2/', '/post?page=2']) {
+    const f = fixture(page(link));
+    assert(!!f.capture().error, 'Saved one page of several, with ' + link);
+    f.close();
+  }
+  for (const link of ['/other-post', '/post/comment-page-2/', '/post?replytocom=2']) {
+    const f = fixture(page(link));
+    assert(!f.capture().error, 'Refused a whole post, with ' + link);
+    f.close();
+  }
+});
+test('A script in a roundup does not make its introduction look like the post', () => {
+  const item = `<article><h3>An item</h3><p>${paragraph}</p></article>`;
+  const f = fixture(`${declared}<article><h1>The post</h1><p>${paragraph}</p><script type="application/json">"${paragraph.repeat(60)}"</script>${item.repeat(3)}</article>`);
+  assert(!!f.capture().error, 'Saved ' + JSON.stringify(f.capture()).slice(0, 200));
+  f.close();
+});
 test('A related card is not saved in place of a post that is no article itself', () => {
   const comment = `<article class="comment"><p>A reader's reply.</p></article>`;
   const body = `<h1>The post</h1>${`<p>${paragraph}</p>`.repeat(5)}`;
@@ -1420,7 +1446,7 @@ test('A related card is not saved in place of a post that is no article itself',
 });
 test('A post saves without the related posts a plugin adds to its body, and is not found through them', () => {
   const comment = `<div id="comments"><article class="comment"><p>A reader's reply.</p></article></div>`;
-  for (const plugin of ['jp-relatedposts', 'yarpp-related', 'related-posts', 'crp_related', 'wp_rp_wrap', 'sharedaddy']) {
+  for (const plugin of ['jp-relatedposts', 'yarpp-related', 'related-posts', 'related-stories', 'crp_related', 'wp_rp_wrap', 'sharedaddy']) {
     const page = text => `${feed}<title>The post</title><article><h1>The post</h1><div class="entry-content"><p>${text}</p><div class="${plugin}"><h3>Related</h3><div><h4><a href="/other">Another post</a></h4><p>A teaser. ${paragraph}</p></div></div></div></article>${comment}`;
     const f = fixture(page(paragraph + ' The end.')), text = f.capture().blocks?.map(b => b.text).join('');
     assert(text?.includes('The end.') && !text.includes('teaser') && !text.includes('Another post') && !text.includes('Related'), 'Wrong capture with ' + plugin + ': ' + text);
@@ -1483,7 +1509,8 @@ test('A page of two full articles is refused though it declares itself one', () 
   assert(!!f.capture().error, 'Picked one of two articles');
   f.close();
 });
-for (const [where, before, after] of [['a table cell', '<table><tr><td><font>', '</font></td></tr></table>'], ['a box', '<main><h1>Essay</h1><div><div>', '</div></div></main>'], ['one paragraph', '<table><tr><td><p>', '</p></td></tr></table>']])
+for (const [where, before, after] of [['a table cell', '<table><tr><td><font>', '</font></td></tr></table>'], ['a box', '<main><h1>Essay</h1><div><div>', '</div></div></main>'], ['one paragraph', '<table><tr><td><p>', '</p></td></tr></table>'],
+    ['a page container', '<div class="container page"><div class="container">Menu</div><main><div><div>', '</div></div></main></div>']])
   test('An essay in ' + where + ' whose paragraphs are only line breaks saves', () => {
     const f = fixture(before + Array(4).fill(paragraph).join('<br><br>') + `<blockquote>${paragraph}</blockquote>` + after);
     assert(f.summary().article, 'Did not find the essay');
@@ -1509,6 +1536,10 @@ test('One reply is not saved as a forum thread', () => {
     assert(!!f.capture().error, 'Saved a reply: ' + JSON.stringify(f.capture()).slice(0, 200));
     f.close();
   }
+  // One post can have a class the others don't, such as a highlight.
+  const marked = fixture(`<title>Forums</title><main>${said(paragraph, 5).replace('"postbody"', '"postbody first"').replace('"content"', '"content highlighted"')}${said('A short reply.', 1)}</main>`);
+  assert(!!marked.capture().error, 'Saved a highlighted post: ' + JSON.stringify(marked.capture()).slice(0, 200));
+  marked.close();
   // Formatting around a whole post hides the class its box shares with the replies.
   for (const [open, close] of [['<span style="color:red">', '</span>'], ['<span><b>', '</b></span>'], ['<strong class="text-strong"><span style="font-size:150%">', '</span></strong>']]) {
     const f = fixture(`<title>Forums</title><main>${said(paragraph, 5).replace('"content">', '"content">' + open).replace('</div>', close + '</div>')}${said('A short reply.', 1)}</main>`);

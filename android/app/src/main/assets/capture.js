@@ -87,7 +87,7 @@
     || !document.querySelector(substackBody) && postArticles().length > 1;
   // What a blog adds to a post: its comments, and the related posts and share buttons WordPress plugins put in the post's own body.
   const extras = '.comments, #comments, .comment, .comment-list, .commentlist, '
-    + '[class*="relatedposts" i], [class*="related-posts" i], [class*="related_posts" i], .yarpp, .yarpp-related, .crp_related, .wp_rp_wrap, .sharedaddy';
+    + '[class*="relatedposts" i], [class*="related-posts" i], [class*="related_posts" i], [class*="related-stories" i], [class*="related-articles" i], .yarpp, .yarpp-related, .crp_related, .wp_rp_wrap, .sharedaddy';
   const heading = el => el.querySelector('h1, h2, h3, h4, h5, h6');
   // A card for another post: its heading links to another page of the site. Another query, as a live blog's updates have,
   // is still the same page.
@@ -99,15 +99,23 @@
       return !!to && ![null, page(location)].includes(page(new URL(to)));
     });
   };
+  // One page of a post split over several links to its other pages.
+  const split = post => [...post.querySelectorAll('a[href]')].some(a => {
+    const url = new URL(safeLink(a.getAttribute('href'), pageBase()) || location.href);
+    const here = location.pathname.replace(/(\/page)?\/\d{1,2}\/?$/, '').replace(/\/+$/, '');
+    return url.origin === location.origin && url.pathname.startsWith(here)
+      && /^((\/page)?\/\d{1,2}\/?|\/?\?(.*&)?page=\d+(&.*)?)$/.test(url.pathname.slice(here.length) + url.search);
+  });
   // The post among a page's several <article>s, when the others are comments, sit beside the page's content, or are cards.
   // Anything else, such as a live blog's updates or a roundup's items, may be part of the post, so the page then holds none.
   function mainArticle() {
     const aside = extras + ', aside, ' + pageChrome;
     const all = postArticles().filter(a => !a.closest(aside));
     const outer = outermost(all), candidates = outer.filter(a => !card(a)), post = candidates[0];
-    if (candidates.length !== 1) return null;
-    // What a post keeps folded away counts too.
-    const length = els => outermost(els).reduce((sum, el) => sum + clean(el.textContent).length, 0);
+    if (candidates.length !== 1 || split(post)) return null;
+    // What a post keeps folded away counts too, but not its scripts.
+    const chars = el => clean(el.textContent).length;
+    const length = els => outermost(els).reduce((sum, el) => sum + chars(el) - [...el.querySelectorAll('script, style, noscript')].reduce((n, code) => n + chars(code), 0), 0);
     const within = (el, others) => others.filter(other => other !== el && el.contains(other));
     const nested = within(post, all);
     const own = length([post]) - length([...nested, ...post.querySelectorAll(extras)]);
@@ -198,7 +206,7 @@
     const repeated = el => {
       let box = el;
       while (box && (!box.classList.length || getComputedStyle(box).display === 'inline')) box = box.parentElement;
-      return !!box && [...document.getElementsByClassName(box.className)].some(other => other !== box && !essay.contains(other));
+      return !!box && [...box.classList].some(name => [...document.getElementsByClassName(name)].some(other => !other.contains(box) && !box.contains(other) && !essay.contains(other)));
     };
     return essay && clean(essay.innerText).length * 2 > clean(document.body.innerText).length
       && ![essay, ...broken.filter(el => essay.contains(el))].some(repeated) ? essay : null;
@@ -666,7 +674,7 @@
     // A hidden or empty match is a theme's leftover.
     const shown = el => { const hidden = el.closest(excluded); return !(hidden && root.contains(hidden)) && visible(el) && el.innerText.trim(); };
     // A root that is itself the marked body, on a page without <article>, holds only the post, so none of it is cut.
-    const bodies = outermost(part || isX || substack || root.tagName !== 'ARTICLE' ? [] : [...root.querySelectorAll(blogBody)].filter(el => shown(el) && (!several || el.closest('article') === root)));
+    const bodies = outermost(part || isX || substack || root.tagName !== 'ARTICLE' ? [] : [...root.querySelectorAll(several ? blogBody + ', #article-body' : blogBody)].filter(el => shown(el) && (!several || el.closest('article') === root)));
     const body = bodies.length === 1 ? bodies[0] : null;
     let pending = [], pendingContext = {}, skippedTitle = false;
     let lastListBlock = null, lastListContext = null;
