@@ -1170,7 +1170,9 @@ test('Widening an article keeps a section on comments that the page already save
 });
 test('An article whose longest section is on comments is not replaced by the section before it', () => {
   for (const example of ['<pre><code><span class="token comment">-- one</span></code></pre>', '<p>Start one with <span class="comment">--</span>, on any line.</p>', '<form><textarea name="comment-example">SELECT 1 -- one</textarea></form>', '<form><textarea name="feedback"></textarea></form>',
-    `<div class="comment-example"><p>${paragraph}</p><pre><code>SELECT name, price -- the columns to show, which can be any in the table\nFROM products;</code></pre></div>`]) {
+    `<div class="comment-example"><p>${paragraph}</p><pre><code>SELECT name, price -- the columns to show, which can be any in the table\nFROM products;</code></pre></div>`,
+    `<ol class="comment-examples">${'<li><pre><code>SELECT name, price -- the columns to show, which can be any in the table\nFROM products;</code></pre></li>'.repeat(9)}</ol>`,
+    `<div class="comment-notes">${`<p>${paragraph}</p>`.repeat(8)}</div>`]) {
     const f = fixture(`<main><h1>SQL syntax</h1>${section('Strings', 3)}<section id="comments"><h2>Comments</h2>${Array.from({length: 5}, (_, i) => `<p>Dashes ${i + 1}. ${paragraph}</p>`).join('')}${example}</section></main>`, 'https://docs.example.org/sql/syntax');
     const text = JSON.stringify(f.capture().blocks);
     assert(text.includes('Dashes 1.') && text.includes('Dashes 5.') && (!example.includes('SELECT name') || text.includes('FROM products')), 'Lost the section on comments beside ' + example + ': ' + text.slice(0, 120));

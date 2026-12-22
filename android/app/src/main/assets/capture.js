@@ -280,11 +280,11 @@
     if (readable(saved) < 100) return core;
     // Comments can hold more text than the post above them.
     const box = root.closest(comments);
-    // An article can have a section of its own named "comments". Readers' comments have most of their text in parts named
-    // for them too, or come with an empty box to reply in.
-    const prose = parts.filter(({el}) => box?.contains(el) && !el.matches('pre'));
+    // An article can have a section of its own named "comments". Readers' comments have nearly all their text in parts
+    // named for them too, or come with an empty box to reply in.
+    const prose = parts.filter(({el}) => box?.contains(el) && !el.matches('pre') && !el.querySelector('p, pre, li, blockquote, td'));
     const inComment = ({el}) => { const near = el.closest('[class*="comment" i]'); return near !== box && box.contains(near); };
-    const discussion = () => !box.matches('.comments, #comments') || size(box, prose.filter(inComment)) * 2 > size(box, prose)
+    const discussion = () => !box.matches('.comments, #comments') || size(box, prose.filter(inComment)) > 0.9 * size(box, prose)
       || [...box.querySelectorAll('textarea:is([id*="comment" i], [name*="comment" i])')].some(field => !field.value.trim());
     if (box && widget(box) && discussion()) {
       const others = parts.filter(({el}) => !inWidget(el)), post = pick(others);
