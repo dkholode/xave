@@ -1091,7 +1091,7 @@ test('A page without a feed saves its post, not the longer comments under it', (
   f.close();
 });
 test('A page without a feed saves its post when only a reply form marks the longer comments under it', () => {
-  const f = fixture(`<main><div class="page"><h1>Why plain text lasts</h1><div class="story">${essay}</div><section id="comments"><form><textarea></textarea></form><div>${`<p>Reader. ${paragraph}</p>`.repeat(12)}</div></section></div></main>`, 'https://example.org/2026/plain-text');
+  const f = fixture(`<main><div class="page"><h1>Why plain text lasts</h1><div class="story">${essay}</div><section id="comments"><form><textarea name="comment"></textarea></form><div>${`<p>Reader. ${paragraph}</p>`.repeat(12)}</div></section></div></main>`, 'https://example.org/2026/plain-text');
   const text = JSON.stringify(f.capture().blocks);
   assert(text.includes('Paragraph 3.') && !text.includes('Reader.'), 'Saved the comments');
   f.close();
@@ -1169,10 +1169,11 @@ test('Widening an article keeps a section on comments that the page already save
   f.close();
 });
 test('An article whose longest section is on comments is not replaced by the section before it', () => {
-  for (const example of ['<pre><code><span class="token comment">-- one</span></code></pre>', '<p>Start one with <span class="comment">--</span>, on any line.</p>', '<form><textarea>SELECT 1 -- one</textarea></form>']) {
+  for (const example of ['<pre><code><span class="token comment">-- one</span></code></pre>', '<p>Start one with <span class="comment">--</span>, on any line.</p>', '<form><textarea name="comment-example">SELECT 1 -- one</textarea></form>', '<form><textarea name="feedback"></textarea></form>',
+    `<div class="comment-example"><p>${paragraph}</p><pre><code>SELECT name, price -- the columns to show, which can be any in the table\nFROM products;</code></pre></div>`]) {
     const f = fixture(`<main><h1>SQL syntax</h1>${section('Strings', 3)}<section id="comments"><h2>Comments</h2>${Array.from({length: 5}, (_, i) => `<p>Dashes ${i + 1}. ${paragraph}</p>`).join('')}${example}</section></main>`, 'https://docs.example.org/sql/syntax');
     const text = JSON.stringify(f.capture().blocks);
-    assert(text.includes('Dashes 1.') && text.includes('Dashes 5.'), 'Lost the section on comments beside ' + example + ': ' + text.slice(0, 120));
+    assert(text.includes('Dashes 1.') && text.includes('Dashes 5.') && (!example.includes('SELECT name') || text.includes('FROM products')), 'Lost the section on comments beside ' + example + ': ' + text.slice(0, 120));
     f.close();
   }
 });

@@ -280,11 +280,12 @@
     if (readable(saved) < 100) return core;
     // Comments can hold more text than the post above them.
     const box = root.closest(comments);
-    // An article can have a section of its own named "comments". Readers' comments name the parts that hold them too, or
-    // come with an empty box to reply in. A syntax example or a filled-in editor is neither.
-    const discussion = () => !box.matches('.comments, #comments')
-      || [...box.querySelectorAll('[class*="comment" i]')].some(el => parts.some(part => el.contains(part.el)))
-      || [...box.querySelectorAll('form textarea')].some(field => !field.value.trim());
+    // An article can have a section of its own named "comments". Readers' comments have most of their text in parts named
+    // for them too, or come with an empty box to reply in.
+    const prose = parts.filter(({el}) => box?.contains(el) && !el.matches('pre'));
+    const inComment = ({el}) => { const near = el.closest('[class*="comment" i]'); return near !== box && box.contains(near); };
+    const discussion = () => !box.matches('.comments, #comments') || size(box, prose.filter(inComment)) * 2 > size(box, prose)
+      || [...box.querySelectorAll('textarea:is([id*="comment" i], [name*="comment" i])')].some(field => !field.value.trim());
     if (box && widget(box) && discussion()) {
       const others = parts.filter(({el}) => !inWidget(el)), post = pick(others);
       if (!holds(post, others) || !(post.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING)) return core;
