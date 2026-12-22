@@ -1057,6 +1057,17 @@ test('An article split into sections saves its introduction and every section', 
   assert(!text.includes('About this site'), 'Captured the page around the article');
   f.close();
 });
+test('A split article keeps its own title under the site\'s or book\'s name', () => {
+  for (const [top, tab, title, kept] of [['The Book', 'What Is Ownership? - The Book', 'What Is Ownership?', 'The Book,The Stack,Moving'],
+    ['My Weblog', 'Notes on moving house | My Weblog', 'Notes on moving house | My Weblog', 'What Is Ownership?,The Stack,Moving']]) {
+    const f = fixture(`<main><h1>${top}</h1>${section('What Is Ownership?', 3)}${section('The Stack', 1)}<section><h1>Moving</h1><p>${paragraph}</p></section></main>`, 'https://example.org/book/ownership.html');
+    f.doc.title = tab;
+    const doc = f.capture(), headings = doc.blocks.filter(b => b.kind === 'heading').map(b => b.text).join(',');
+    assert(doc.title === title, 'Wrong title under ' + tab + ': ' + doc.title);
+    assert(headings === kept, 'Lost a section or repeated the title: ' + headings);
+    f.close();
+  }
+});
 test('A split article inside an element named for its paywall still saves when tapped', () => {
   const f = fixture(`<main><h1>Scoop</h1><div class="lead"><p>Lead. ${paragraph}</p><p>More lead. ${paragraph}</p></div><div class="paywall-content">${section('Report', 3)}</div></main>`, 'https://news.example.org/scoop');
   assert(f.summary().paywall === true, 'Did not wait for a tap');

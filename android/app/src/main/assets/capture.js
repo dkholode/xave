@@ -294,13 +294,13 @@
     const own = parts.filter(({el}) => core.contains(el) || !inWidget(el));
     // article() skips some elements, such as buttons and hidden ones, which can sit between the core and one around it.
     const keeps = el => {
-      const {title, blocks} = article(el), text = blocks.filter(b => b.kind !== 'image').map(b => b.text).join('\n');
+      const text = article(el).blocks.filter(b => b.kind !== 'image').map(b => b.text).join('\n');
       let from = 0;
       return saved.blocks.every(b => {
         if (b.kind === 'image') return true;
         const at = text.indexOf(b.text, from);
         if (at >= 0) from = at + b.text.length;
-        return at >= 0 || b.text === title;
+        return at >= 0;
       });
     };
     // An article can be split over elements side by side, each a section of it, so the best one holds only part of the
@@ -726,17 +726,19 @@
     // Anonymous status pages render the Article inline, marked by data-article-part instead of test IDs.
     const xBody = isX && !part ? document.querySelector('[data-testid="twitterArticleRichTextView"], [data-article-part="body"]') : null;
     const root = given || (isX ? xArticle || xBody : blogPost() || readablePost());
-    const substack = root.matches(substackBody);
+    // Widening a post doesn't change its title: a heading around it can name the site.
+    const titled = !isX && !part && root !== blogPost() && core || root;
+    const substack = titled.matches(substackBody);
     // Substack's title sits above its post body, outside root, as does the title of a post without <article>: the page's
     // only h1. A post without an h1 of its own, where that h1 names the site or book, is titled by its first heading when
     // the tab's title holds it.
     const h1s = document.querySelectorAll('h1');
     const several = !isX && !part && !substack && postArticles().length > 1;
-    const h1 = root.querySelector('h1'), inTitle = h => document.title.toLowerCase().includes(clean(h.innerText).toLowerCase());
-    const lead = !isX && !part && !substack && (!h1 || several && !inTitle(h1)) && [...root.querySelectorAll('h2, h3')].find(h => visible(h) && clean(h.innerText));
+    const h1 = titled.querySelector('h1'), inTitle = h => document.title.toLowerCase().includes(clean(h.innerText).toLowerCase());
+    const lead = !isX && !part && !substack && (!h1 || several && !inTitle(h1)) && [...titled.querySelectorAll('h2, h3')].find(h => visible(h) && clean(h.innerText));
     const named = lead && inTitle(lead) ? lead : null;
     const heading = isX ? document.querySelector('[data-testid="twitter-article-title"], [data-article-part="title"]')
-      : substack ? document.querySelector('h1.post-title') : named || (root.tagName !== 'ARTICLE' && h1s.length === 1 ? h1s[0] : null);
+      : substack ? document.querySelector('h1.post-title') : named || (titled.tagName !== 'ARTICLE' && h1s.length === 1 ? h1s[0] : null);
     // An animated heading can put each letter in a box, and so on a line, of its own, and keep its text in a label.
     const words = h => h && (/^\S\n/.test(h.innerText) && h.getAttribute('aria-label') || h.innerText);
     const title = part ? '' : clean(words(heading) || words(h1) || document.title);
@@ -853,6 +855,8 @@
       if (isX && !part && node !== root && !node.contains(xBody) && node.matches('article, [data-testid="tweet"], [data-testid="quoteTweet"]')) { flush(); blocks.push(quotePlaceholder(node)); return; }
       const tag = node.tagName;
       if (/^H[1-6]$/.test(tag) && !skippedTitle && clean(node.innerText) === title) { skippedTitle = true; return; }
+      // A post titled by its tab, such as "Post - Site", can have either name in an h1 above it.
+      if (tag === 'H1' && widened && !core.contains(node) && clean(node.innerText) && title.includes(clean(node.innerText))) return;
       if (tag === 'IMG') {
         if (emoji(node)) { append(node.alt, marks, context); return; }
         // naturalWidth stays 0 until a lazy image loads, so an unloaded one is judged by its layout width instead.
