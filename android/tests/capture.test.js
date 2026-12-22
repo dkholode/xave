@@ -1510,6 +1510,14 @@ test('A blog\'s front page is refused even when its newest post is far longer th
   assert(!!f.capture().error && f.summary().refused, 'Saved the front page');
   f.close();
 });
+test('A site\'s front page is refused beside its posts, but not a post the front page\'s address opens', () => {
+  const page = `${declared}<article><h1>The post</h1>${`<p>${paragraph}</p>`.repeat(2)}</article><article><h3><a href="/other">Another post</a></h3><p>A teaser.</p></article>`;
+  for (const [url, refused] of [['https://example.org/', true], ['https://example.org/?utm_source=x', true], ['https://example.org/?p=12', false], ['https://example.org/#/post', false]]) {
+    const f = fixture(page, url);
+    assert(!!f.capture().error === refused, (refused ? 'Saved ' : 'Refused ') + url);
+    f.close();
+  }
+});
 test('A page of two full articles is refused though it declares itself one', () => {
   const full = `<article>${`<p>${paragraph}</p>`.repeat(5)}</article>`;
   const f = fixture(declared + full + full);

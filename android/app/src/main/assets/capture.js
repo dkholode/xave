@@ -112,6 +112,8 @@
   // The post among a page's several <article>s, when the others are comments, sit beside the page's content, or are cards.
   // Anything else, such as a live blog's updates or a roundup's items, may be part of the post, so the page then holds none.
   function mainArticle() {
+    // A site's front page can hold an introduction beside its posts.
+    if (route(location.href) === location.origin) return null;
     const aside = extras + ', aside, ' + pageChrome;
     const all = postArticles().filter(a => !a.closest(aside));
     const outer = outermost(all), candidates = outer.filter(a => !card(a)), post = candidates[0];

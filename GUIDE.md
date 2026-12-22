@@ -64,7 +64,7 @@ During the import:
 
 ## Paid posts
 
-A paid Substack or Ghost post that shows only its free part waits for you. Sign in with the link on the page to save all of it. If the free part is long enough to save, you can tap **Capture** to save just that.
+A paid Substack or Ghost post that shows only its free part waits for you. Sign in with the link on the page to save all of it. If the free part is long enough to save, you can tap **Capture** to save just that. A news article that its site marks as paid waits the same way, even when all of it shows.
 
 ## Fix a capture
 
