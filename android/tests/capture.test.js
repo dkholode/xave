@@ -90,6 +90,38 @@ test('A blog post whose text loads after the page does not count as loaded until
   assert(f.summary().article === true, 'Missed the post body once its text arrived');
   f.close();
 });
+// What a page clips to nothing, as sites do with text only a screen reader gets.
+const clippedStyle = 'position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)';
+const queuesPost = body => fixture(`<meta property="og:type" content="article"><article><h1>Queues</h1>${body}</article>`, 'https://example.org/blog/queues');
+const saved = f => { const doc = f.capture(); f.close(); assert(!doc.error, 'Refused the post: ' + doc.error); return doc.blocks.map(b => b.text); };
+const has = (texts, ...wanted) => wanted.forEach(text => assert(texts.includes(text), `Lost "${text}": ` + JSON.stringify(texts)));
+const lacks = (texts, ...unwanted) => unwanted.forEach(text => assert(!texts.some(t => t.includes(text)), `Saved "${text}"`));
+test('Text only a screen reader gets is left out and does not split its paragraph', () => {
+  const texts = saved(queuesPost(`<p>${paragraph}</p><p>Read <a href="https://example.com/paper">the paper<span style="${clippedStyle}">(opens a new tab)</span></a> for detail.</p><span style="${clippedStyle}">Press enter to view the image</span>`));
+  has(texts, 'Read the paper for detail.');
+  lacks(texts, 'opens a new tab', 'Press enter');
+});
+test('Clipped math and players, and text clipped only in part, are kept', () => {
+  const texts = saved(queuesPost(`<p>${paragraph}</p><p>Distance is <span role="math"><span aria-hidden="true">v × t</span><span style="${clippedStyle}">velocity times time</span></span></p><div style="${clippedStyle}"><video></video></div><div style="position:absolute;clip-path:inset(50% 0 0 0)">High water mark</div>`));
+  assert(texts.some(t => t.includes('velocity times time')), 'Lost the readable equation');
+  assert(texts.some(t => t.includes('Video not saved offline')), 'Lost the note for a video');
+  has(texts, 'High water mark');
+});
+test('A signup box inside a post is left out, but not a section that ends in a signup form', () => {
+  const texts = saved(queuesPost(`<p>${paragraph}</p><div><div><h2>Get Ada's stories in your inbox</h2></div><p>Join for free.</p><input placeholder="Enter your email"><button>Subscribe</button><label><input type="checkbox"><p>Remember me</p></label></div><section><h2>Get started</h2><p>Install the queue first.</p><form><input type="email"><button>Subscribe</button></form></section><div><p>Here is the finished field:</p><input type="email"><button>Send</button></div>`));
+  lacks(texts, 'your inbox', 'Join for free', 'Remember me');
+  has(texts, 'Get started', 'Install the queue first.', 'Here is the finished field:');
+});
+test('A declared post leaves out related stories, share buttons and comments, but not the author\'s own links and notes', () => {
+  const texts = saved(queuesPost(`<p>${paragraph.repeat(2)}</p><h2>More evidence</h2><ul><li><a href="/map">Flood map</a></li><li><a href="/log">Rescue log</a></li></ul><div class="comment"><p>My notes disagree.</p></div><p>${paragraph}</p><div class="sharedaddy"><p>Send to a friend</p></div><div><h3>Related</h3><ul><li><a href="/one">Another story</a></li><li><a href="/two">A third story</a></li></ul></div><section id="comments"><p>First!</p><textarea></textarea></section>`));
+  has(texts, 'More evidence', 'Flood map', 'Rescue log', 'My notes disagree.');
+  lacks(texts, 'Send to a friend', 'Another story', 'A third story', 'First!');
+});
+test('A site\'s labels around a post are left out, but not an author\'s short lines', () => {
+  const texts = saved(queuesPost(`<div><a href="/tag/python">Python</a></div><div>7 min read</div><div>Share</div><p>${paragraph}</p><p>${paragraph}</p><div>Advertisement</div><p>Comments</p><p>${paragraph}</p><p>詳しくは<a href="/t/42">こちら</a>をご覧ください。</p><ol><li>Follow us</li></ol><p>Listen to your users.</p><div>12 Comments</div>`));
+  lacks(texts, 'Python', '7 min read', 'Share', 'Advertisement', '12 Comments');
+  has(texts, 'Comments', '詳しくはこちらをご覧ください。', 'Follow us', 'Listen to your users.');
+});
 test('Substack widget rules do not remove text from other blogs', () => {
   const f = fixture(`${feed}<article><h1>Course notes</h1><p>${paragraph}</p><p class="button-wrapper">Download the course notes.</p></article>`);
   assert(JSON.stringify(f.capture().blocks).includes('Download the course notes.'), 'Dropped a paragraph with a Substack class name');

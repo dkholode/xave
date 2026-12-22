@@ -104,12 +104,14 @@
   // The lists of the site's other stories a post holds, each a label such as "More from the site" with little but links to
   // other pages of the site. Links without such a label may be the post's own, such as a series.
   const storyLabel = /^(more\b|related\b|latest\b|the latest\b|recent (posts|articles|stories|news)|recommended\b|most (read|popular|viewed)|popular (posts|articles|stories|on|in|now)|trending\b|read (next|more|also)|up next|keep reading|you (may|might) (also )?(like|enjoy)|see also)/i;
-  function otherStories(root) {
+  // A single post's own list can start "More evidence", so there a label must be the whole heading.
+  const siteStoryLabel = /^(related( (articles|stories|posts|coverage))?|keep reading|read (next|more)|up next|you (may|might) also like|more (from|in) .{1,40}|recommended( for you)?|most (read|popular)|trending( now)?|latest (on|from)\b.{0,40}|explore more( on)?( these)?( topics)?|see more)\W*$/i;
+  function otherStories(root, named = storyLabel) {
     // The page's own indentation is not text.
     const size = el => el.textContent.replace(/\s+/g, '').length;
     // A plain sentence that introduces the post's own links, such as "More details here", is no label.
     const labels = [...root.querySelectorAll('h1, h2, h3, h4, h5, h6, strong, b, div, span')]
-      .filter(el => (!el.matches('div, span') || !el.childElementCount && !el.closest('p')) && size(el) <= 60 && storyLabel.test(clean(el.textContent)) && !el.closest('a'));
+      .filter(el => (!el.matches('div, span') || !el.childElementCount && !el.closest('p')) && size(el) <= 60 && named.test(clean(el.textContent)) && !el.closest('a'));
     const lists = [];
     labels.forEach(label => {
       const stories = els => els.flatMap(el => el.matches('a[href]') ? [el] : [...el.querySelectorAll('a[href]')]).filter(elsewhere);
@@ -450,7 +452,17 @@
   const clean = s => (s || '').replace(/\u00a0/g, ' ').trim();
   // display:contents wrappers have no boxes of their own but still show their children.
   const visible = el => !!(el.getClientRects().length || getComputedStyle(el).display === 'contents')
-    && !['hidden', 'collapse'].includes(getComputedStyle(el).visibility);
+    && !['hidden', 'collapse'].includes(getComputedStyle(el).visibility) && (isX || !clipped(el));
+  // Text only a screen reader gets, such as Medium's "Press enter or click to view image in full size", sits in a box
+  // clipped to nothing. Math keeps its readable copy in one, and a player can start in one.
+  const clipped = el => {
+    const style = getComputedStyle(el);
+    if (!/^(absolute|fixed)$/.test(style.position)) return false;
+    const box = el.getBoundingClientRect(), sides = (style.clip.match(/-?[\d.]+px/g) || []).map(parseFloat);
+    return (sides.length === 4 && sides[2] - sides[0] <= 1 && sides[1] - sides[3] <= 1 || /^inset\((50|100)%\)/.test(style.clipPath)
+      || box.width <= 1 && box.height <= 1 && style.overflow !== 'visible')
+      && !el.closest('math, [role="math"], mjx-container, .katex, img, video, audio, iframe') && !el.querySelector('math, img, video, audio, iframe');
+  };
   // A loaded image's pixel size lets the reader hold its space while the saved copy downloads.
   const image = el => ({kind: 'image', url: el.currentSrc || el.src,
     text: el.alt || 'Image', ...(el.naturalWidth > 0 && el.naturalHeight > 0 ? {width: el.naturalWidth, height: el.naturalHeight} : {})});
@@ -753,7 +765,24 @@
     // the element around a post found by its text, which can hold more than the post.
     const byText = !isX && !part && !several && root !== blogPost(), widened = byText && root !== core;
     const cards = several || widened ? [...root.querySelectorAll('article')].filter(card).concat(otherStories(root)) : [];
+    // A post the page declares leaves out its other stories, share buttons and comments too, unless they hold much of its
+    // text. An author can class a note of their own as a comment, so comments need a box to reply in.
+    if (!isX && !part && !several && !byText) cards.push(...otherStories(root, siteStoryLabel), ...[...root.querySelectorAll(extras)]
+      .filter(el => widget(el) && el.textContent.length * 4 < root.textContent.length && (!el.matches(comments) || el.querySelector('textarea, form'))));
     if (widened) cards.push(...[...root.querySelectorAll(widgets)].filter(widget));
+    // A signup box is an email field with its button, under a line that asks you to subscribe. A tutorial's form isn't one, nor
+    // is a section of the post that ends in a signup form, such as "Get started".
+    const invites = /^(subscribe\b|(sign up|join|get|stay|never miss)\b.*\b(newsletters?|inbox|e-?mail)\b|(our |the )?newsletter$)/i;
+    if (!isX && !part) root.querySelectorAll('input[type="email"], input[name*="email" i], input[placeholder*="email" i]').forEach(field => {
+      for (let box = field.parentElement; box && box !== root && clean(box.textContent).length <= 500; box = box.parentElement) {
+        if (box.querySelector('pre, table, figure, blockquote, ' + endnotes)) return;
+        if (box.querySelector('button, input[type="submit"]') && box.querySelectorAll('h2, h3, h4').length < 2
+            && invites.test(clean(box.querySelector('h2, h3, h4, p')?.textContent))) {
+          cards.push(box);
+          return;
+        }
+      }
+    });
     // Starlight docs put their notes, tips, and cautions in an <aside> inside the page body. Tom's Hardware hides most of an
     // article's text from screen readers while it shows on the page.
     const excluded = 'nav,footer,aside:not(.starlight-aside),.sl-heading-wrapper > .sl-anchor-link,script,style,noscript,form,button,[role="navigation"],[hidden],[aria-hidden="true"]:not(.kiosq-b)'
@@ -916,7 +945,27 @@
     // as in "Subscribe to my newsletter". "Subscriber growth" and code such as PushManager.subscribe() don't count.
     while (!isX && !part && blocks[blocks.length-1]?.kind === 'text'
         && blocks[blocks.length-1].runs?.some(r => r.url && !r.code && /^subscrib(e|ing)\b/i.test(r.text.trim()))) blocks.pop();
-    return {title, blocks};
+    return {title, blocks: isX || part ? blocks : withoutLabels(blocks)};
+  }
+
+  // A line that is nothing but a site's own label. Only an ad's can sit inside the post. The others come before its second
+  // paragraph, since the first can be a subtitle, or after its last. A label is the whole line, since an author can end on
+  // "Listen to your users".
+  const adLabel = /^advertisement$/i;
+  const siteLabel = new RegExp('^(' + [
+    '\\d+ ?min(ute)?s? (read|listen)', '(top |view |no )?(\\d+ )?comments?( yet)?( \\(\\d+\\))?',
+    'share( on (facebook|twitter|x|linkedin|flipboard|reddit|whatsapp))?', 'listen to (this )?(article|essay|story)',
+    'follow us', 'copy link', '[#/|]'].join('|') + ')$', 'i');
+  const topicPath = /\/(t|tags?|topics?|categor(y|ies))\/[^/]+\/?$/i;
+  function withoutLabels(blocks) {
+    const linked = b => (b.runs || []).filter(r => r.url).reduce((sum, r) => sum + r.text.trim().length, 0);
+    const paragraph = b => ['code', 'table', 'quote'].includes(b.kind) || b.runs && b.kind !== 'heading' && b.text.length - linked(b) >= 100;
+    const own = [...blocks.keys()].filter(i => paragraph(blocks[i]));
+    const first = own[1] ?? own[0], last = own[own.length - 1];
+    const topics = b => linked(b) > 0 && b.runs.every(r => r.url ? topicPath.test(new URL(r.url).pathname) : !/[\p{L}\p{N}]/u.test(r.text));
+    // A numbered step is the author's.
+    return blocks.filter((b, i) => !b.runs || b.kind !== 'text' && b.marker !== '•'
+      || !adLabel.test(b.text) && !((i < first || i > last) && (siteLabel.test(b.text) || topics(b))));
   }
 
   const articleView = '[data-testid="twitterArticleReadView"], [data-testid="twitterArticleRichTextView"], [data-article-part="body"]';
