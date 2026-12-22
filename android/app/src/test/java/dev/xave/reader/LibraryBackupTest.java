@@ -139,6 +139,36 @@ public final class LibraryBackupTest {
         assertArrayEquals(new byte[]{1, 2, 3}, Files.readAllBytes(new File(DocumentFiles.images(copy), "0.png").toPath()));
     }
 
+    @Test public void articlesCapturedAgainDuringABackupAreNotLeftOut() throws Exception {
+        File library = folder.newFolder("source", "library");
+        DocumentFiles.writeAtomic(new File(library, A + ".json"), doc("One").toString());
+        DocumentFiles.writeAtomic(new File(library, B + ".json"), doc("Two").toString());
+        ByteArrayOutputStream backup = new ByteArrayOutputStream() {
+            private boolean replaced;
+
+            @Override public synchronized void write(byte[] bytes, int offset, int length) {
+                super.write(bytes, offset, length);
+                if (replaced) return;
+                replaced = true;
+                // The backup has read one article, and new copies replace both.
+                try {
+                    DocumentFiles.writeAtomic(new File(library, C + ".json"), doc("One").toString());
+                    DocumentFiles.writeAtomic(new File(library, "44444444-4444-4444-4444-444444444444.json"), doc("Two").toString());
+                    DocumentFiles.delete(new File(library, A + ".json"));
+                    DocumentFiles.delete(new File(library, B + ".json"));
+                } catch (Exception e) { throw new AssertionError(e); }
+            }
+        };
+        LibraryBackup.write(library.getParentFile(), backup);
+
+        File restored = folder.newFolder("restored");
+        LibraryBackup.read(asInput(backup), restored);
+        java.util.Set<String> titles = new java.util.HashSet<>();
+        for (File copy : new File(restored, "library").listFiles((dir, name) -> name.endsWith(".json")))
+            titles.add(new JSONObject(text(copy)).getString("title"));
+        assertEquals(new java.util.HashSet<>(java.util.Arrays.asList("One", "Two")), titles);
+    }
+
     @Test public void aBackupRestoresHighlightsIntoAnEmptyLibrary() throws Exception {
         File library = folder.newFolder("source", "library");
         DocumentFiles.writeAtomic(new File(library, A + ".json"), doc("Article").toString());

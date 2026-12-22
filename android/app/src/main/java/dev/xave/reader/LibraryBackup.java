@@ -8,10 +8,15 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Deque;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
@@ -58,16 +63,17 @@ final class LibraryBackup {
         int written = 0;
         int entries = 1;
         long total = 0;
-        File[] articles = new File(root, "library").listFiles();
-        if (articles != null) for (File article : articles) {
-            if (!article.isFile() || !ARTICLE.matcher("library/" + article.getName()).matches()) continue;
+        Set<String> listed = new HashSet<>();
+        Deque<File> articles = new ArrayDeque<>();
+        list(root, listed, articles);
+        for (File article; (article = articles.poll()) != null;) {
             Map<String, InputStream> pictures = new LinkedHashMap<>();
             try {
                 byte[] bytes;
                 // An update can replace the article and delete its images while the backup runs. One opened here can still be read.
                 synchronized (DocumentFiles.changing) {
-                    // One you delete while the backup runs is left out.
-                    try { bytes = Files.readAllBytes(article.toPath()); } catch (NoSuchFileException gone) { continue; }
+                    // One you delete while the backup runs is left out, but a new copy may have taken its place.
+                    try { bytes = Files.readAllBytes(article.toPath()); } catch (NoSuchFileException gone) { list(root, listed, articles); continue; }
                     File[] files = DocumentFiles.images(article).listFiles();
                     if (files != null) for (File image : files)
                         if (image.isFile() && (ReaderDocument.imageFile(image.getName()) || ReaderDocument.clipFile(image.getName())))
@@ -122,6 +128,13 @@ final class LibraryBackup {
         put(zip, COMPLETE, new byte[0], 0);
         zip.finish();
         return written;
+    }
+
+    /** Adds the library's articles that aren't in listed yet to both. */
+    private static void list(File root, Set<String> listed, Collection<File> articles) {
+        File[] files = new File(root, "library").listFiles();
+        if (files != null) for (File file : files)
+            if (file.isFile() && ARTICLE.matcher("library/" + file.getName()).matches() && listed.add(file.getName())) articles.add(file);
     }
 
     /**
