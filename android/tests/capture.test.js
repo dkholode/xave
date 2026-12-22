@@ -1059,6 +1059,7 @@ test('An article split into sections saves its introduction and every section', 
 });
 test('A split article inside an element named for its paywall still saves when tapped', () => {
   const f = fixture(`<main><h1>Scoop</h1><div class="lead"><p>Lead. ${paragraph}</p><p>More lead. ${paragraph}</p></div><div class="paywall-content">${section('Report', 3)}</div></main>`, 'https://news.example.org/scoop');
+  assert(f.summary().paywall === true, 'Did not wait for a tap');
   const doc = f.capture();
   assert(!doc.error && JSON.stringify(doc.blocks).includes('Report 3.'), 'Lost the article: ' + JSON.stringify(doc).slice(0, 120));
   f.close();
@@ -1076,6 +1077,30 @@ test('A page without a feed saves its post, not the longer comments under it', (
   const text = JSON.stringify(f.capture().blocks);
   assert(text.includes('Paragraph 1.') && text.includes('Paragraph 3.'), 'Lost the post');
   assert(!text.includes('Comment 1.'), 'Saved the comments');
+  f.close();
+});
+test('A split article with a few comments under it saves every section, not the comments', () => {
+  const f = fixture(`<main class="has-related-content"><h1>Feature toggles</h1><div class="paper">${section('History', 2)}${section('Closing', 1)}<div class="comments"><p>Comment 1. ${paragraph}</p><p>Comment 2. ${paragraph}</p></div></div>`
+    + `<div class="related-content"><p>Related 1. ${paragraph}</p></div></main>`, 'https://example.org/articles/toggles');
+  const text = JSON.stringify(f.capture().blocks || '');
+  assert(text.includes('History 2.') && text.includes('Closing 1.'), 'Lost a section: ' + text.slice(0, 120));
+  assert(!/Comment 1|Related 1/.test(text), 'Saved the comments or related posts');
+  f.close();
+});
+test('A list of posts with comments under some of them is refused', () => {
+  const posts = [3, 1, 1].map((count, n) => `<div><h2><a href="/posts/${n}">Post ${n}</a></h2>${`<p>${paragraph}</p>`.repeat(count)}${n ? `<p class="comments">${paragraph}</p>` : ''}</div>`).join('');
+  const f = fixture(`<main><h1>Blog</h1><div class="posts">${posts}</div></main>`, 'https://example.org/blog');
+  assert(!!f.capture().error, 'Saved one post of a list');
+  f.close();
+});
+test('A story in a wrapper marked hidden but shown keeps its text', () => {
+  const f = fixture(`<main><h1>Why plain text lasts</h1><div class="lead"><p>Lead. ${paragraph}</p></div><div hidden style="display:block"><div class="story">${essay}</div></div></main>`, 'https://example.org/2026/plain-text');
+  assert(JSON.stringify(f.capture().blocks).includes('Paragraph 3.'), 'Lost the story');
+  f.close();
+});
+test('A sectioned Substack post without a feed waits when a paywall sits beside its body', () => {
+  const f = fixture(`<main><h1>Paid post</h1><div class="available-content"><div class="body markup">${section('Opening', 1)}${section('Report', 3)}</div></div><div data-testid="paywall">Subscribe to read on</div></main>`, 'https://letters.example.org/p/paid');
+  assert(f.summary().paywall === true, 'Did not wait for a tap');
   f.close();
 });
 test('An MDN reference includes its introduction, later examples and code inside the example element', () => {
