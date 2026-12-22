@@ -1138,6 +1138,35 @@ test('A free split article saves without a tap when a prompt sits in the sidebar
   assert(f.summary().articleLength > 1400 && f.summary().paywall === false, 'Waits for a tap: ' + JSON.stringify(f.summary()));
   f.close();
 });
+const aboutSite = count => `<div class="about">${`<p>About this site and the people who run it. ${paragraph}</p>`.repeat(count)}</div>`;
+test('A short article with comments in it is not replaced by other text on the page', () => {
+  const f = fixture(`<main><article><h1>Short note</h1><p>First. ${paragraph}</p><p>Second. ${paragraph}</p><div class="comments"><p>${paragraph}</p><p>${paragraph}</p></div></article></main>${aboutSite(3)}`, 'https://example.org/note');
+  const text = JSON.stringify(f.capture().blocks || '');
+  assert(text.includes('First.') && text.includes('Second.') && !text.includes('About this site'), 'Saved the wrong part: ' + text.slice(0, 120));
+  f.close();
+});
+test('Widening an article keeps a section on comments that the page already saved', () => {
+  const f = fixture(`<main><h1>SQL syntax</h1><div class="overview">${`<p>Overview. ${paragraph}</p>`.repeat(4)}<section id="comments"><h2>Comments</h2><p>Two dashes start one. ${paragraph}</p></section></div>${section('Strings', 2)}</main>`, 'https://docs.example.org/sql/syntax');
+  const text = JSON.stringify(f.capture().blocks);
+  assert(text.includes('Strings 2.') && text.includes('Two dashes start one.'), 'Lost a section');
+  f.close();
+});
+test('A story inside a button keeps its text beside other text', () => {
+  const f = fixture(`<main><h1>Why plain text lasts</h1><div class="lead"><p>Lead. ${paragraph}</p><p>Lead. ${paragraph}</p></div><button><div class="story">${essay}</div></button></main>`, 'https://example.org/2026/plain-text');
+  assert(JSON.stringify(f.capture().blocks).includes('Paragraph 3.'), 'Lost the story');
+  f.close();
+});
+test('Text hidden from screen readers does not let the text beside it save as the article', () => {
+  const f = fixture(`<main><h1>Preview</h1><div class="story"><p>A short introduction to it.</p>${`<p aria-hidden="true">${paragraph}</p>`.repeat(3)}</div>${aboutSite(1)}</main>`, 'https://example.org/preview');
+  assert(!!f.capture().error, 'Saved the text beside the story');
+  f.close();
+});
+test('A widened article does not take the read time of a card it leaves out', () => {
+  const f = fixture(`<main><h1>Feature toggles</h1>${section('History', 3)}${section('Closing', 2)}<article><h3><a href="/other">Other post</a></h3><span class="byline-reading-time">42 min read</span></article></main>`, 'https://example.org/articles/toggles');
+  const doc = f.capture();
+  assert(JSON.stringify(doc.blocks).includes('Closing 2.') && !('readMinutes' in doc), 'Took another post\'s read time: ' + doc.readMinutes);
+  f.close();
+});
 test('An MDN reference includes its introduction, later examples and code inside the example element', () => {
   const f = fixture('<main id="content"><div><h1>Article elements</h1>'
     + '<section class="content-section"><p>An article represents a self-contained composition.</p></section></div>'

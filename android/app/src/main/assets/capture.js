@@ -239,15 +239,14 @@
     return [...document.querySelectorAll('script[type="application/ld+json"]')].some(s => /"isAccessibleForFree"\s*:\s*"?false/i.test(s.textContent))
       || [...document.querySelectorAll(meteredGate)].some(gate => !gate.closest(pageChrome) && !gate.parentElement?.closest('aside') && shownGate(gate) && !other(gate));
   };
-  // Comments and related posts on a page whose post is found by its text. An element that holds the page's title, or is
-  // named for having related posts, is no widget, nor is a highlighted comment in code or a section on comments that links
-  // to itself.
+  // Comments and related posts beside a post found by its text. A highlighted comment in code is neither, nor is a section
+  // on comments that links to itself.
   const widgets = extras + ', .related-content, [class*="__related-content"]';
-  const widget = el => el.matches(widgets) && !el.querySelector('h1') && !/\b(has|with|no)-related/i.test(el.getAttribute('class'))
-    && !el.closest('pre, code') && !(el.id && el.querySelector(`a[href="#${CSS.escape(el.id)}"]`));
+  const widget = el => el.matches(widgets) && !el.closest('pre, code') && !(el.id && el.querySelector(`a[href="#${CSS.escape(el.id)}"]`));
   const inWidget = el => { const near = el.closest(widgets); return !!near && widget(near); };
-  // The best element readablePost() found, before widening it to the whole article.
-  let firstPick = null;
+  // The best element readablePost() found, and the one it widened to the whole article: the same, unless the best held only
+  // comments.
+  let firstPick = null, core = null;
   // A page with neither a feed nor an article declaration can still hold one article: the element whose paragraphs, list
   // items, and code hold the most text, as Readability scores it, with its <article> if it has one. Too little text, or
   // headings that link to other pages, as an index's do, mean it holds none.
@@ -276,22 +275,26 @@
         .filter(a => (from === parts || !inWidget(a)) && (safeLink(a.getAttribute('href'), base) || here).split('#')[0] !== here).length < 3;
     const root = pick(parts);
     if (!holds(root, parts)) return null;
-    firstPick = root;
-    const own = parts.filter(({el}) => !inWidget(el));
-    // An article can be split over elements side by side, each a section of it, so the best one holds only part of the
-    // text. The element around them is the article when it holds at least a fifth more. article() leaves out some
-    // elements, so one of those around the best element ends the search.
-    const ends = 'button, [hidden], [aria-hidden="true"], ' + signupWidgets + ', ' + meteredGate;
-    const whole = el => {
-      let post = el;
-      if (el && el.tagName !== 'ARTICLE') for (let up = el; up !== document.body && !up.matches(ends) && !widget(up) && visible(up); up = up.parentElement)
-        if (size(up, own) >= 1.2 * size(post, own) && holds(up, own)) post = up;
-      return post;
-    };
+    firstPick = core = root;
     // Comments can hold more text than their post.
-    if (holds(root, own)) return whole(root);
-    const post = whole(pick(own));
-    return holds(post, own) ? post : root;
+    const own = parts.filter(({el}) => !inWidget(el));
+    if (!own.some(({el}) => root.contains(el))) {
+      const post = pick(own);
+      if (holds(post, own)) core = post;
+    }
+    const saved = article(core);
+    if (readable(saved) < 100) return core;
+    // article() skips some elements, such as buttons and hidden ones, which can sit between the core and one around it.
+    const keeps = el => {
+      const {title, blocks} = article(el), text = blocks.map(b => b.text).join('\n');
+      return saved.blocks.every(b => b.kind === 'image' || b.text === title || text.includes(b.text));
+    };
+    // An article can be split over elements side by side, each a section of it, so the best one holds only part of the
+    // text. The element around them is the article when it holds at least a fifth more.
+    let post = core;
+    if (core.tagName !== 'ARTICLE') for (let up = core.parentElement; up && up !== document.body; up = up.parentElement)
+      if (size(up, own) >= 1.2 * size(post, own) && holds(up, own) && keeps(up)) post = up;
+    return post;
   }
 
   // Some sites hold a post with its comments, or a video's transcript, instead of one article. sitePage() returns what such a
@@ -729,9 +732,10 @@
     const base = document.querySelector('base[href]') ? document.baseURI : here;
     const blocks = [];
     // The post among several <article>s leaves out these extras, and the cards and lists of other stories it holds. So does
-    // one widened from its best element, since the element around it can hold more than the post.
-    const byText = !isX && !part && !several && root !== blogPost(), widened = byText && root !== firstPick;
-    const cards = several || widened ? [...root.querySelectorAll('article')].filter(card).concat(otherStories(root), widened ? [...root.querySelectorAll(widgets)].filter(widget) : []) : [];
+    // the element around a post found by its text, which can hold more than the post.
+    const byText = !isX && !part && !several && root !== blogPost(), widened = byText && root !== core;
+    const cards = several || widened ? [...root.querySelectorAll('article')].filter(card).concat(otherStories(root)) : [];
+    if (widened) cards.push(...[...root.querySelectorAll(widgets)].filter(widget));
     // Starlight docs put their notes, tips, and cautions in an <aside> inside the page body. Tom's Hardware hides most of an
     // article's text from screen readers while it shows on the page.
     const excluded = 'nav,footer,aside:not(.starlight-aside),.sl-heading-wrapper > .sl-anchor-link,script,style,noscript,form,button,[role="navigation"],[hidden],[aria-hidden="true"]:not(.kiosq-b)'
@@ -829,7 +833,7 @@
         if (figures) { const block = {kind: 'image', text: describe(node)}; blocks.push(block); figures.push({node, block}); }
         return;
       }
-      if (node.nodeType !== Node.ELEMENT_NODE || node.matches(excluded) && !questions.includes(node) || cards.includes(node) || !visible(node)) return;
+      if (node.nodeType !== Node.ELEMENT_NODE || node.matches(excluded) && !questions.includes(node) || cards.includes(node) && !(widened && core.contains(node)) || !visible(node)) return;
       if (xArticle && (node.matches('[data-testid="twitter-article-title"]')
           || node.getAttribute('role') === 'group' && !xBody?.contains(node))) return;
       if (isX && !part && node !== root && !node.contains(xBody) && node.matches('article, [data-testid="tweet"], [data-testid="quoteTweet"]')) { flush(); blocks.push(quotePlaceholder(node)); return; }
@@ -958,7 +962,7 @@
     if (readable(result) < 100)
       return JSON.stringify({error:'Not enough text to save. Wait for the page to load, then try again.'});
     // A blog keeps no state between polls, so its source is the page as it is now, including a route in its fragment.
-    held = {doc: {...result, source: isX ? source : location.href, ...(isX ? {} : feedOf()), ...readTime(post)}, figures};
+    held = {doc: {...result, source: isX ? source : location.href, ...(isX ? {} : feedOf()), ...readTime(post && post !== blogPost() ? core : post)}, figures};
     figures.forEach(({node}) => draw(node));
     drawUntil = Date.now() + 4000;
     return finish(false);
