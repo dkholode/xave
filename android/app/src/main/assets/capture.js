@@ -101,7 +101,10 @@
   };
   // One page of a post split over several links to its other pages.
   const split = post => [...post.querySelectorAll('a[href]')].some(a => {
-    const url = new URL(safeLink(a.getAttribute('href'), pageBase()) || location.href);
+    // Resolving every link of a long post is slow.
+    const href = a.getAttribute('href');
+    if (!/(^|\/)\d{1,2}\/?(#|$)|[?&]page=\d/.test(href)) return false;
+    const url = new URL(safeLink(href, pageBase()) || location.href);
     const here = location.pathname.replace(/(\/page)?\/\d{1,2}\/?$/, '').replace(/\/+$/, '');
     return url.origin === location.origin && url.pathname.startsWith(here)
       && /^((\/page)?\/\d{1,2}\/?|\/?\?(.*&)?page=\d+(&.*)?)$/.test(url.pathname.slice(here.length) + url.search);
@@ -668,11 +671,11 @@
     const base = document.querySelector('base[href]') ? document.baseURI : here;
     const blocks = [];
     // The post among several <article>s leaves out these extras and the cards it holds.
-    const several = !isX && !part && postArticles().length > 1 && root === mainArticle();
+    const several = !isX && !part && !substack && postArticles().length > 1;
     const cards = several ? [...root.querySelectorAll('article')].filter(card) : [];
     // Starlight docs put their notes, tips, and cautions in an <aside> inside the page body.
     const excluded = 'nav,footer,aside:not(.starlight-aside),.sl-heading-wrapper > .sl-anchor-link,script,style,noscript,form,button,[role="navigation"],[hidden],[aria-hidden="true"]'
-      + (isX ? '' : ',' + signupWidgets) + (several ? ',' + extras : '') + (!isX && !part && root !== blogPost() ? ',' + meteredGate : '') + (substack ? ',.subscription-widget-wrap,.button-wrapper' : '');
+      + (isX ? '' : ',' + signupWidgets) + (several ? ',' + extras : '') + (!isX && !part && !several && root !== blogPost() ? ',' + meteredGate : '') + (substack ? ',.subscription-widget-wrap,.button-wrapper' : '');
     // A hidden or empty match is a theme's leftover.
     const shown = el => { const hidden = el.closest(excluded); return !(hidden && root.contains(hidden)) && visible(el) && el.innerText.trim(); };
     // A root that is itself the marked body, on a page without <article>, holds only the post, so none of it is cut.
