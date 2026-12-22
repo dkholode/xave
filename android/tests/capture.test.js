@@ -1044,6 +1044,40 @@ test('A page without a feed that lists posts, or holds too little text, is refus
   assert(!anchors.capture().error, 'Took headings linked to their own sections for an index');
   anchors.close();
 });
+const section = (name, count) => `<section><h2>${name}</h2>${Array.from({length: count}, (_, i) => `<p>${name} ${i + 1}. ${paragraph}</p>`).join('')}</section>`;
+test('An article split into sections saves its introduction and every section', () => {
+  const f = fixture(`<main><h1>Feature toggles</h1><div class="paper"><p>Introduction. ${paragraph}</p>${section('History', 6)}${section('Categories', 2)}${section('Closing', 1)}</div></main>`
+    + `<div class="promo"><p>${'About this site and the people who run it. '.repeat(3)}</p></div>`, 'https://example.org/articles/toggles');
+  assert(f.summary().articleLength > 3500, 'Counted only part of the article: ' + f.summary().articleLength);
+  const doc = f.capture(), text = JSON.stringify(doc.blocks);
+  assert(doc.title === 'Feature toggles', 'Wrong title: ' + doc.title);
+  assert(doc.blocks[0].text.startsWith('Introduction.'), 'Lost the introduction');
+  assert(doc.blocks.filter(b => b.kind === 'heading').map(b => b.text).join(',') === 'History,Categories,Closing', 'Lost a section');
+  assert(text.includes('History 6.') && text.includes('Categories 2.') && text.includes('Closing 1.'), 'Lost section text');
+  assert(!text.includes('About this site'), 'Captured the page around the article');
+  f.close();
+});
+test('A split article inside an element named for its paywall still saves when tapped', () => {
+  const f = fixture(`<main><h1>Scoop</h1><div class="lead"><p>Lead. ${paragraph}</p><p>More lead. ${paragraph}</p></div><div class="paywall-content">${section('Report', 3)}</div></main>`, 'https://news.example.org/scoop');
+  const doc = f.capture();
+  assert(!doc.error && JSON.stringify(doc.blocks).includes('Report 3.'), 'Lost the article: ' + JSON.stringify(doc).slice(0, 120));
+  f.close();
+});
+test('An article beside a list of other posts saves without the list', () => {
+  const more = [1, 2, 3].map(n => `<div><h3><a href="/posts/${n}">Other post ${n}</a></h3><p>${paragraph}</p></div>`).join('');
+  const f = fixture(`<main><h1>Why plain text lasts</h1><div class="story">${essay}</div><div class="more">${more}</div></main>`, 'https://example.org/2026/plain-text');
+  const text = JSON.stringify(f.capture().blocks);
+  assert(text.includes('Paragraph 3.') && !text.includes('Other post'), 'Saved the wrong part of the page: ' + text.slice(0, 120));
+  f.close();
+});
+test('A page without a feed saves its post, not the longer comments under it', () => {
+  const comments = Array.from({length: 12}, (_, i) => `<p>Comment ${i + 1}. ${paragraph}</p>`).join('');
+  const f = fixture(`<main><div class="page"><h1>Why plain text lasts</h1><div class="story">${essay}</div><div class="comments">${comments}</div></div></main>`, 'https://example.org/2026/plain-text');
+  const text = JSON.stringify(f.capture().blocks);
+  assert(text.includes('Paragraph 1.') && text.includes('Paragraph 3.'), 'Lost the post');
+  assert(!text.includes('Comment 1.'), 'Saved the comments');
+  f.close();
+});
 test('An MDN reference includes its introduction, later examples and code inside the example element', () => {
   const f = fixture('<main id="content"><div><h1>Article elements</h1>'
     + '<section class="content-section"><p>An article represents a self-contained composition.</p></section></div>'

@@ -88,7 +88,7 @@
   // What a site adds to a post: its comments, the related posts and share buttons WordPress plugins put in the post's own
   // body, and Nature's job ads.
   const extras = '.comments, #comments, .comment, .comment-list, .commentlist, '
-    + '[class*="relatedposts" i], [class*="related-posts" i], [class*="related_posts" i], [class*="related-stories" i], [class*="related-articles" i], .yarpp, .yarpp-related, .crp_related, .wp_rp_wrap, .sharedaddy, .js-jobs-career-wrapper';
+    + '[class*="relatedposts" i], [class*="related-posts" i], [class*="related_posts" i], [class*="related-stories" i], [class*="related-articles" i], [class*="related-content" i], .yarpp, .yarpp-related, .crp_related, .wp_rp_wrap, .sharedaddy, .js-jobs-career-wrapper';
   const heading = el => el.querySelector('h1, h2, h3, h4, h5, h6');
   // A card for another post: its heading links to another page of the site. Another query, as a live blog's updates have,
   // is still the same page.
@@ -242,8 +242,9 @@
   // headings that link to other pages, as an index's do, mean it holds none.
   function readablePost() {
     if (isX || severalPosts()) return null;
+    const leftOut = '[aria-hidden="true"], ' + signupWidgets + ', ' + meteredGate;
     const parts = [...document.querySelectorAll('p, pre, li, blockquote, td')].filter(el => !(el.matches('td') && el.querySelector('table, p, li, pre'))
-        && !el.closest(pageChrome + ', aside, form, header') && visible(el))
+        && !el.closest(extras + ', aside, form, header, ' + pageChrome) && visible(el))
       .map(el => ({el, length: clean(el.innerText).length, linked: [...el.querySelectorAll('a')].reduce((sum, a) => sum + clean(a.innerText).length, 0)}))
       .filter(({length, linked}) => length >= 25 && linked <= length / 2);
     const scores = new Map();
@@ -255,13 +256,20 @@
     });
     let best = null;
     scores.forEach((score, el) => { if (!best || score > scores.get(best)) best = el; });
-    const root = best && (best.closest('article') || best);
+    let root = best && (best.closest('article') || best);
     const inside = root ? parts.filter(({el}) => root.contains(el)) : [];
     if (inside.length < 3 || inside.reduce((sum, {length}) => sum + length, 0) < 500) return null;
     const here = location.href.split('#')[0];
-    const elsewhere = [...root.querySelectorAll('h1 a[href], h2 a[href], h3 a[href], h4 a[href]')]
-      .filter(a => (safeLink(a.getAttribute('href'), pageBase()) || here).split('#')[0] !== here);
-    return elsewhere.length >= 3 ? null : root;
+    const lists = el => [...el.querySelectorAll('h1 a[href], h2 a[href], h3 a[href], h4 a[href]')]
+      .filter(a => (safeLink(a.getAttribute('href'), pageBase()) || here).split('#')[0] !== here).length >= 3;
+    if (lists(root)) return null;
+    // An article can be split over elements side by side, each a section of it, so the best one holds only part of the
+    // text. The element around them is the article when it holds at least a fifth more. article() leaves out an element
+    // hidden from screen readers or named for a paywall, so one of those around the best element ends the search.
+    const size = el => parts.reduce((sum, part) => el.contains(part.el) ? sum + part.length : sum, 0);
+    if (root.tagName !== 'ARTICLE') for (let up = root; up !== document.body && !up.matches(leftOut) && !lists(up); up = up.parentElement)
+      if (size(up) >= 1.2 * size(root)) root = up;
+    return root;
   }
 
   // Some sites hold a post with its comments, or a video's transcript, instead of one article. sitePage() returns what such a
@@ -698,12 +706,14 @@
     // Relative links resolve as the page resolves them, which a <base> element changes.
     const base = document.querySelector('base[href]') ? document.baseURI : here;
     const blocks = [];
-    // The post among several <article>s leaves out these extras, and the cards and lists of other stories it holds.
-    const cards = several ? [...root.querySelectorAll('article')].filter(card).concat(otherStories(root)) : [];
+    // The post among several <article>s leaves out these extras, and the cards and lists of other stories it holds. So does
+    // one found by its text alone, as it can be the element around the whole post.
+    const byText = !isX && !part && !several && root !== blogPost();
+    const cards = several || byText ? [...root.querySelectorAll('article')].filter(card).concat(otherStories(root)) : [];
     // Starlight docs put their notes, tips, and cautions in an <aside> inside the page body. Tom's Hardware hides most of an
     // article's text from screen readers while it shows on the page.
     const excluded = 'nav,footer,aside:not(.starlight-aside),.sl-heading-wrapper > .sl-anchor-link,script,style,noscript,form,button,[role="navigation"],[hidden],[aria-hidden="true"]:not(.kiosq-b)'
-      + (isX ? '' : ',' + signupWidgets) + (several ? ',' + extras : '') + (!isX && !part && !several && root !== blogPost() ? ',' + meteredGate : '') + (substack ? ',.subscription-widget-wrap,.button-wrapper' : '');
+      + (isX ? '' : ',' + signupWidgets) + (several || byText ? ',' + extras : '') + (byText ? ',' + meteredGate : '') + (substack ? ',.subscription-widget-wrap,.button-wrapper' : '');
     // A button can hold a question that opens its answer.
     const questions = several ? [...root.querySelectorAll('button')].filter(b => {
       const asked = b.querySelector('h2, h3, h4, h5, h6') || b.closest('h2, h3, h4, h5, h6');
