@@ -139,7 +139,7 @@
     };
     // A blog can sit on a subdomain of the site that holds its topics.
     const tags = new Set([...root.querySelectorAll('a[href]')].filter(a => {
-      const to = topicPath.test(a.getAttribute('href')) && words.test(a.textContent) && !a.querySelector('img') && marked(a) && safeLink(a.getAttribute('href'), base);
+      const to = topicPath.test(a.getAttribute('href')) && words.test(a.textContent) && !a.querySelector('img') && !a.closest('h1, h2, h3, h4, h5, h6, dt') && marked(a) && safeLink(a.getAttribute('href'), base);
       return !!to && ('.' + location.hostname).endsWith('.' + new URL(to).hostname);
     }));
     const only = el => {
@@ -147,24 +147,26 @@
       while (texts.nextNode()) if (words.test(texts.currentNode.data) && !tags.has(texts.currentNode.parentElement.closest('a'))) return false;
       return true;
     };
-    // The whole line goes, with the commas between its links, unless it holds a picture.
+    // The whole line goes, with the commas between its links, unless it holds a picture or a player.
     const lines = new Map();
     return [...tags].flatMap(a => {
       let line = a.closest('ul, ol') || a.closest('p, dt, dd, td, h2, h3, h4, blockquote') || a.parentElement;
       if (!root.contains(line)) line = a.parentElement;
       while (line !== root && /^(inline|contents)/.test(getComputedStyle(line).display)) line = line.parentElement;
-      if (!lines.has(line)) lines.set(line, !only(line) ? null : line === root || line.querySelector('img') ? [] : [line]);
+      if (!lines.has(line)) lines.set(line, !only(line) ? null : line === root || line.querySelector('img, picture, video, audio, iframe') ? [] : [line]);
       const whole = lines.get(line);
       return !whole ? [] : whole.length ? whole : [a];
     });
   }
   // Medium's signup box, by its whole text. Other wording can be a tutorial's, and other text in the box the author's.
-  const mediumBox = /^get .{1,100}['\u2019]s? stories in your inbox\s*join medium for free to get updates from this writer\.\s*(subscribe\s*)*(remember me for faster sign in)?$/i;
+  const mediumLead = /^get .{1,100}['\u2019]s? stories in your inbox$/i;
+  const mediumRest = /^\s*join medium for free to get updates from this writer\.\s*(subscribe\s*)*(remember me for faster sign in)?$/i;
   function signupBoxes(root) {
     return [...root.querySelectorAll('input[placeholder*="email" i]')].flatMap(field => {
       let box = field.parentNode;
       while (box !== root && !/inbox/.test(box.textContent)) box = box.parentNode;
-      return box !== root && mediumBox.test(clean(box.textContent)) ? [box] : [];
+      const lead = clean(box.querySelector('h1, h2, h3, h4')?.textContent), text = clean(box.textContent);
+      return box !== root && mediumLead.test(lead) && mediumRest.test(text.replace(lead, '')) ? [box] : [];
     });
   }
   // One page of a post split over several links to its other pages. The first page may have no number, so on a numbered
@@ -809,7 +811,7 @@
     // The site's own text goes only from the final save, since which post readablePost() picks must not depend on it.
     const site = new Set(isX || !final ? [] : siteTags(root).concat(signupBoxes(root), several || byText ? [] : [...root.querySelectorAll(plugins)].filter(widget)));
     const defined = new Set();
-    let removedAfter = false, noted = -1;
+    let cut = -1, defining = 0, pendingDefined = false;
     if (widened) cards.push(...[...root.querySelectorAll(widgets)].filter(widget));
     // Starlight docs put their notes, tips, and cautions in an <aside> inside the page body. Tom's Hardware hides most of an
     // article's text from screen readers while it shows on the page.
@@ -839,14 +841,16 @@
           lastListBlock.runs.push({text: '\n\n'}, ...pending);
         } else if (text) {
           blocks.push({...pendingContext, text, runs: pending});
+          if (pendingDefined) defined.add(blocks[blocks.length-1]);
           if (pendingContext.kind === 'listItem') { lastListBlock = blocks[blocks.length-1]; lastListContext = pendingContext; }
         }
       }
       pending = [];
+      pendingDefined = false;
     }
     function append(text, marks, context) {
       if (!text) return;
-      if (text.trim()) removedAfter = false;
+      if (defining) pendingDefined = true;
       if (!pending.length) pendingContext = context;
       const last = pending[pending.length-1];
       if (last && ['bold','italic','code','url'].every(key => last[key] === marks[key])) last.text += text;
@@ -910,8 +914,7 @@
         return;
       }
       if (node.nodeType !== Node.ELEMENT_NODE || node.matches(excluded) && !questions.includes(node) || cards.includes(node) && !(widened && core.contains(node)) || !visible(node)) return;
-      if (site.has(node)) { removedAfter = true; return; }
-      if (final && !isX && clipped(node)) { noted = blocks.length; return; }
+      if (site.has(node) || final && !isX && clipped(node)) { cut = blocks.length; return; }
       if (xArticle && (node.matches('[data-testid="twitter-article-title"]')
           || node.getAttribute('role') === 'group' && !xBody?.contains(node))) return;
       if (isX && !part && node !== root && !node.contains(xBody) && node.matches('article, [data-testid="tweet"], [data-testid="quoteTweet"]')) { flush(); blocks.push(quotePlaceholder(node)); return; }
@@ -953,7 +956,6 @@
       const boundary = /^(P|DIV|SECTION|ARTICLE|MAIN|BLOCKQUOTE|LI|H[1-6]|TR|TD|TH|SUMMARY)$/.test(tag)
         || /^(block|flex|grid|table-row)$/.test(getComputedStyle(node).display);
       if (boundary) flush();
-      const start = blocks.length;
       const style = {...marks};
       const computed = getComputedStyle(node);
       if (Number(computed.fontWeight) >= 600 || computed.fontWeight === 'bold') style.bold = true;
@@ -965,9 +967,11 @@
         const link = new URL(node.getAttribute('href'), base);
         if (/^https?:$/.test(link.protocol) && !link.username && !link.password) style.url = link.href;
       } catch (_) { }
+      const definition = tag === 'DT' || tag === 'DD';
+      if (definition) defining++;
       node.childNodes.forEach(child => walk(child, next, style));
       if (boundary) flush();
-      if (tag === 'DT' || tag === 'DD') blocks.slice(start).forEach(block => defined.add(block));
+      if (definition) defining--;
     }
     if (isX && !part && !xArticle) {
       const cover = document.querySelector('[data-article-part="cover"] img');
@@ -976,22 +980,22 @@
     walk(root); flush();
     // A blog post often ends with the author asking you to subscribe, as a paragraph whose link starts with the invitation,
     // as in "Subscribe to my newsletter". "Subscriber growth" and code such as PushManager.subscribe() don't count.
-    // Nor does a paragraph that only reads so because the site's text after it, or a note in or after it, went.
-    while (!isX && !part && !removedAfter && noted < blocks.length - 1 && blocks[blocks.length-1]?.kind === 'text'
+    // Nor does a paragraph that only reads so because the site's text around it, or a note in it, went.
+    while (!isX && !part && cut < blocks.length - 1 && blocks[blocks.length-1]?.kind === 'text'
         && blocks[blocks.length-1].runs?.some(r => r.url && !r.code && /^subscrib(e|ing)\b/i.test(r.text.trim()))) blocks.pop();
     return {title, blocks: final && !isX ? withoutLabels(blocks, defined) : blocks};
   }
   // A line that is nothing but a site's own label. Only an ad's can sit inside the post. The others come before its second
-  // paragraph, since the first can be a subtitle, or, if not a time to read it, after its last. A label is the whole line, since an author can end on
-  // "Listen to your users". "Share on X" or a bare "Comments" can be a command or a term the author explains, so it stays.
+  // paragraph, since the first can be a subtitle, or, if not a time to read it, after its last. Two of a kind are
+  // a reading list's. "Share on X" or a bare "Comments" can be a command or a term the author explains, so it stays.
   const adLabel = /^advertisement$/i, timeLabel = /\b(read|listen)$/i;
-  const siteLabel = new RegExp('^(' + ['\\d+ ?min(ute)?s? (read|listen)', '(top |view |no )?\\d+ comments', 'no comments( yet)?', '(top )?comments \\(\\d+\\)', '(view )?1 comment',
-    'listen to (this )?(article|essay|story)'].join('|') + ')$', 'i');
+  const siteLabel = new RegExp('^(' + ['\\d+ ?min(ute)?s? (read|listen)', '(top |view |no )?\\d+ comments', 'no comments( yet)?', '(top )?comments \\(\\d+\\)', '(view )?1 comment'].join('|') + ')$', 'i');
   function withoutLabels(blocks, defined) {
     const linked = b => (b.runs || []).filter(r => r.url).reduce((sum, r) => sum + r.text.trim().length, 0);
     const paragraph = b => ['code', 'table', 'quote'].includes(b.kind) || b.runs && b.kind !== 'heading' && b.text.length - linked(b) >= 100;
     const own = [...blocks.keys()].filter(i => paragraph(blocks[i]));
     const first = own[1] ?? own[0], last = own[own.length - 1];
+    const alone = b => blocks.filter(other => other.kind === 'text' && siteLabel.test(other.text) && timeLabel.test(other.text) === timeLabel.test(b.text)).length === 1;
     // The author introduces a line, such as "The board said:", answers a question with it, or gives it a heading.
     let after = false;
     return blocks.filter((b, i) => {
@@ -999,7 +1003,7 @@
       if (b.runs && !label) after = b.kind === 'heading' || b.kind !== 'listItem' && /[:\uff1a?\uff1f]$/.test(b.text);
       // A definition, or a line of code or in bold, is the author's.
       if (!label || introduced || defined.has(b) || b.runs.every(r => r.code || r.bold || !r.text.trim())) return true;
-      return !adLabel.test(b.text) && i >= first && (i <= last || timeLabel.test(b.text));
+      return !adLabel.test(b.text) && !(alone(b) && (i < first || i > last && !timeLabel.test(b.text)));
     });
   }
 
