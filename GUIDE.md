@@ -144,10 +144,10 @@ Open **⋮ > Settings** from the library or reader to change text size, theme, p
 ### Blog posts
 
 - Xave looks for a single post body. On unmarked pages it uses clusters of longer paragraphs, lists or code, and looks for the article's other sections beside them. A short section may be missed. Comments and other text a site puts beside the article may be saved with it. Short pages and indexes may be skipped.
-- When a page lists other posts or comments beside its post, Xave saves the post alone. It skips such a page where it can't tell which one that is, such as a live blog or a forum thread, and one that is only part of a post split over several pages. It leaves out the lists of the site's other stories inside a post, such as "More from" or "Related".
+- When a page lists other posts or comments beside its post, Xave saves the post alone. It skips such a page where it can't tell which one that is, such as a live blog or a forum thread, and one that is only part of a post split over several pages. On such a page it also leaves out the lists of the site's other stories inside the post, such as "More from" or "Related".
 - GitHub issues, pull requests and discussions, Hacker News and Reddit save loaded comments. Site layout changes can prevent capture.
 - To save a YouTube transcript, open the video link directly in Xave. In the desktop layout, expand the description, choose **Show transcript**, then tap **Capture**. **Xave later** cannot open the transcript for you. Only videos with an available transcript work. The video stays online.
-- Xave leaves out signup boxes, a closing subscribe link, text meant only for screen readers, and the site's own labels around a post, such as topics, share links and comment counts. When the site marks its post body, it also leaves out whatever follows it, such as related posts. Some site text can remain, such as a promotion worded like the article.
+- Xave leaves out signup boxes, a closing subscribe link, text meant only for screen readers, and the site's own labels around a post, such as topics, share links and comment counts. It leaves out comments, share buttons and related posts inside a post where the page marks them as such. When the site marks its post body, it also leaves out whatever follows it, such as related posts. Some site text can remain, such as a "Read next" list or a promotion worded like the article.
 - Other text a site adds after every post may be saved with it.
 
 ### Images and media
