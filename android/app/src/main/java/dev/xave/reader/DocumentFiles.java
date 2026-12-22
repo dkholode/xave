@@ -10,11 +10,13 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -84,33 +86,36 @@ final class DocumentFiles {
     }
 
     /**
-     * Gives fresh's images that have no file the one old stored for the same address, when images still holds it. Returns
-     * the names it reused, or null when they don't fit in room bytes.
+     * Gives fresh's images that have no file the one old stored for the same address, when images still holds it, each
+     * file to one image. Returns the names it reused, or null when they don't fit in room bytes. Null too when a download
+     * failed, so whole is false, and fresh lacks an image old stored: the page may show a placeholder in its slot.
      */
-    static Set<String> keepImages(JSONObject old, JSONObject fresh, File images, long room) throws JSONException {
+    static Set<String> keepImages(JSONObject old, JSONObject fresh, File images, long room, boolean whole) throws JSONException {
         Set<String> kept = new HashSet<>();
         for (String[] field : new String[][]{{"url", "file"}, {"video", "clip"}}) {
-            Map<String, String> stored = new HashMap<>();
+            Map<String, Deque<String>> stored = new HashMap<>();
             JSONArray before = old.getJSONArray("blocks"), after = fresh.getJSONArray("blocks");
             for (int i = 0; i < before.length(); i++) {
                 JSONObject block = before.optJSONObject(i);
                 String name = block == null ? "" : block.optString(field[1]);
                 if ((ReaderDocument.imageFile(name) || ReaderDocument.clipFile(name)) && new File(images, name).isFile())
-                    stored.put(block.optString(field[0]), name);
+                    stored.computeIfAbsent(block.optString(field[0]), link -> new ArrayDeque<>()).add(name);
             }
-            stored.remove("");
             for (int i = 0; i < after.length(); i++) {
                 JSONObject block = after.optJSONObject(i);
-                String name = block == null || block.has(field[1]) ? null : stored.get(block.optString(field[0]));
-                if (name == null) continue;
-                if (!kept.contains(name)) {
-                    long size = new File(images, name).length();
-                    if (size > room) return null;
-                    room -= size;
-                    kept.add(name);
-                }
+                if (block == null || !"image".equals(block.optString("kind"))) continue;
+                String link = block.optString(field[0]);
+                Deque<String> names = stored.get(link);
+                String name = names == null ? null : names.poll();
+                // An inline image keeps no link once stored, so one without a file can't tell which was its own.
+                if (name == null || link.isEmpty() || block.has(field[1])) continue;
+                long size = new File(images, name).length();
+                if (size > room) return null;
+                room -= size;
+                kept.add(name);
                 block.put(field[1], name);
             }
+            if (!whole) for (Deque<String> left : stored.values()) if (!left.isEmpty()) return null;
         }
         return kept;
     }

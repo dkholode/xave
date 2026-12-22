@@ -493,7 +493,8 @@ public final class CaptureJob extends JobService {
                     long room = ImageDownloads.MAX_TOTAL_BYTES;
                     for (String name : downloaded) room -= new File(staging, name).length();
                     // An image that didn't download this time stays as it was saved.
-                    Set<String> reused = DocumentFiles.keepImages(old, doc, images, room);
+                    Set<String> reused = DocumentFiles.keepImages(old, doc, images, room,
+                        ImageDownloads.missing(doc, downloaded::contains).isEmpty());
                     if (reused == null) return false;
                     kept.addAll(reused);
                     kept.addAll(downloaded);

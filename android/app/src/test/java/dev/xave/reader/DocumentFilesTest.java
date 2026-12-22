@@ -221,7 +221,7 @@ public final class DocumentFilesTest {
             .put(image("https://example.org/b.png", null)).put(image("https://example.org/a.png", "999.png"))
             .put(image("https://example.org/gone.png", null))
             .put(image("https://example.org/gif.png", "998.png").put("video", "https://example.org/c.mp4")));
-        assertEquals(new java.util.HashSet<>(java.util.Arrays.asList("1.png", "2.mp4")), DocumentFiles.keepImages(old, fresh, root, 100));
+        assertEquals(new java.util.HashSet<>(java.util.Arrays.asList("1.png", "2.mp4")), DocumentFiles.keepImages(old, fresh, root, 100, false));
         JSONArray blocks = fresh.getJSONArray("blocks");
         assertFalse(blocks.getJSONObject(0).has("file"));
         assertEquals("1.png", blocks.getJSONObject(1).getString("file"));
@@ -237,7 +237,45 @@ public final class DocumentFilesTest {
         JSONObject fresh = new JSONObject().put("blocks", new JSONArray().put(image("https://example.org/a.png", null))
             .put(image("https://example.org/a.png", null)).put(image("https://example.org/b.png", null)));
         // The first image shows twice and is stored once.
-        assertEquals(2, DocumentFiles.keepImages(old, new JSONObject(fresh.toString()), root, 12).size());
-        assertNull(DocumentFiles.keepImages(old, fresh, root, 11));
+        assertEquals(2, DocumentFiles.keepImages(old, new JSONObject(fresh.toString()), root, 12, false).size());
+        assertNull(DocumentFiles.keepImages(old, fresh, root, 11, false));
+    }
+
+    @Test public void anUpdateWithAFailedDownloadNeverDropsASavedImage() throws Exception {
+        for (String name : new String[]{"0.png", "1.png"}) Files.write(new File(root, name).toPath(), new byte[]{1});
+        String chart = "https://example.org/chart.png", loading = "https://example.org/loading.png", photo = "https://example.org/photo.png";
+        JSONObject old = new JSONObject().put("blocks", new JSONArray().put(image(chart, "0.png")).put(image(loading, "1.png")));
+        // The chart hasn't loaded in the page this time, so its slot shows the placeholder.
+        JSONObject bothLoading = new JSONObject().put("blocks", new JSONArray().put(image(loading, null)).put(image(loading, null)));
+        assertNull(DocumentFiles.keepImages(old, bothLoading, root, 100, false));
+        JSONObject photoLoaded = new JSONObject().put("blocks", new JSONArray().put(image(loading, null)).put(image(photo, "999.png")));
+        assertNull(DocumentFiles.keepImages(old, photoLoaded, root, 100, false));
+        // With every image downloaded, the author took the chart out.
+        JSONObject chartGone = new JSONObject().put("blocks", new JSONArray().put(image(loading, "998.png")).put(image(photo, "999.png")));
+        assertEquals(java.util.Collections.emptySet(), DocumentFiles.keepImages(old, chartGone, root, 100, true));
+    }
+
+    @Test public void anInlineImageStillInThePageIsNotDropped() throws Exception {
+        for (String name : new String[]{"0.png", "1.png"}) Files.write(new File(root, name).toPath(), new byte[]{1});
+        // A stored inline image has no link.
+        JSONObject inline = new JSONObject().put("kind", "image").put("file", "0.png");
+        JSONObject old = new JSONObject().put("blocks", new JSONArray().put(inline).put(image("https://example.org/b.png", "1.png")));
+        JSONObject fresh = new JSONObject().put("blocks", new JSONArray().put(new JSONObject().put("kind", "text").put("text", "New"))
+            .put(new JSONObject().put("kind", "image").put("file", "999.png")).put(image("https://example.org/b.png", null)));
+        assertEquals(java.util.Collections.singleton("1.png"), DocumentFiles.keepImages(old, fresh, root, 100, false));
+        assertFalse(fresh.getJSONArray("blocks").getJSONObject(0).has("file"));
+        fresh.getJSONArray("blocks").remove(1);
+        fresh.getJSONArray("blocks").getJSONObject(1).remove("file");
+        assertNull(DocumentFiles.keepImages(old, fresh, root, 100, false));
+    }
+
+    @Test public void aSavedImageStandsInForOnlyOneImage() throws Exception {
+        Files.write(new File(root, "0.png").toPath(), new byte[]{1});
+        JSONObject old = new JSONObject().put("blocks", new JSONArray().put(image("https://example.org/a.png", "0.png")));
+        JSONObject fresh = new JSONObject().put("blocks", new JSONArray().put(image("https://example.org/a.png", null))
+            .put(image("https://example.org/a.png", null)));
+        DocumentFiles.keepImages(old, fresh, root, 100, false);
+        assertEquals("0.png", fresh.getJSONArray("blocks").getJSONObject(0).getString("file"));
+        assertFalse(fresh.getJSONArray("blocks").getJSONObject(1).has("file"));
     }
 }
