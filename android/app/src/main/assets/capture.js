@@ -104,16 +104,20 @@
   // The lists of the site's other stories a post holds, each a label such as "More from the site" with little but links to
   // other pages of the site. Links without such a label may be the post's own, such as a series.
   const storyLabel = /^(more\b|related\b|latest\b|the latest\b|recent (posts|articles|stories|news)|recommended\b|most (read|popular|viewed)|popular (posts|articles|stories|on|in|now)|trending\b|read (next|more|also)|up next|keep reading|you (may|might) (also )?(like|enjoy)|see also)/i;
-  // A single post's own list can start "More evidence" or "More in this series", so there a label must be the whole heading.
-  const siteStoryLabel = /^(related( (articles|stories|posts|coverage))?|keep reading|read (next|more)|up next|you (may|might) also like|more (from|in) (?!my\b|.*\b(series|parts?|chapters?)\b).{1,40}|recommended( for you)?|most (read|popular)|trending( now)?|latest (on|from)\b.{0,40}|explore more( on)?( these)?( topics)?|see more)\W*$/i;
+  // A single post's own list can start "More evidence", so there a label must be the whole heading.
+  const siteStoryLabel = /^(related( (articles|stories|posts|coverage))?|keep reading|read (next|more)|up next|you (may|might) also like|more (from|in) (?!my\b).{1,40}|recommended( for you)?|most (read|popular)|trending( now)?|latest (on|from)\b.{0,40}|explore more( on)?( these)?( topics)?|see more)\W*$/i;
   // A box named like a site's can be the author's: it then has a sentence of its own, words around a link in a line, or the
-  // parts of a series. A card's date or byline sits in an element of its own.
+  // parts of a series. A card's date or byline is not such words.
   const ownWords = box => [...box.querySelectorAll('p, li')].some(line => {
     if (line.closest('a')) return false;
     if (!line.querySelector('a')) return /[.!?\u3002]$/.test(clean(line.textContent));
-    return [line, ...line.querySelectorAll('em, strong, i, b, code, mark, q')].some(el => !el.closest('a')
-      && [...el.childNodes].some(node => node.nodeType === Node.TEXT_NODE && /\p{L}/u.test(node.data)));
-  }) || [...box.querySelectorAll('a')].some(a => /\b(part|chapter) (\d|one|two|three)/i.test(a.textContent));
+    const texts = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+    while (texts.nextNode()) {
+      const {data, parentElement} = texts.currentNode;
+      if (/\p{L}/u.test(data) && !/^\W*(by\b|\d|(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? \d)/i.test(data) && !parentElement.closest('a, time, style, script')) return true;
+    }
+  }) || [...box.querySelectorAll('a')].some(a => /^\W*(part|chapter)\b/i.test(clean(a.textContent)))
+    || [...box.querySelectorAll('h2, h3, h4, h5, h6, strong, b')].some(h => /\b(series|parts|chapters)\b/i.test(h.textContent));
   function otherStories(root, named = storyLabel) {
     // The page's own indentation is not text.
     const size = el => el.textContent.replace(/\s+/g, '').length;
@@ -136,6 +140,36 @@
       if (stories(list).length > 1 && list.reduce((sum, el) => sum + size(el), 0) * 3 < size(root)) lists.push(...(list[0] === label ? [box, ...list.slice(1)] : list));
     });
     return lists;
+  }
+  // Links to the post's topics on lines of their own. An author can link to a topic too, so these are marked as tags, or sit
+  // before the text and its headings, outside any paragraph or list.
+  const topicPath = /\/(t|tags?|topics?|categor(y|ies))\/[^/?#]+\/?([?#]|$)/i;
+  function siteTags(root) {
+    // A blog can sit on a subdomain of the site that holds its topics.
+    const topics = [...root.querySelectorAll('a[href]')].filter(a => {
+      const to = topicPath.test(a.getAttribute('href')) && safeLink(a.getAttribute('href'), pageBase());
+      return !!to && ('.' + location.hostname).endsWith('.' + new URL(to).hostname);
+    });
+    if (!topics.length) return [];
+    const start = [...root.querySelectorAll('p, h2, h3, h4')].find(el => el.matches('p') ? clean(el.textContent).length >= 100 : !el.closest('a'));
+    const marked = a => {
+      const box = a.closest('[class*="tags" i], [class*="topics" i], [class*="categories" i]');
+      return a.matches('[rel~="tag"]') || !!box && box !== root && root.contains(box) && clean(box.textContent).length < 400;
+    };
+    const before = a => !!start && !a.closest('p, li') && !!(a.compareDocumentPosition(start) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const tags = new Set(topics.filter(a => marked(a) || before(a)));
+    const words = /[\p{L}\p{N}]/u, only = el => {
+      const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      while (texts.nextNode()) if (words.test(texts.currentNode.data) && !tags.has(texts.currentNode.parentElement.closest('a'))) return false;
+      return true;
+    };
+    const lines = new Map();
+    return [...tags].filter(a => {
+      let line = a.closest('ul, ol') || a.parentElement;
+      while (line !== root && getComputedStyle(line).display === 'inline') line = line.parentElement;
+      if (!lines.has(line)) lines.set(line, only(line));
+      return lines.get(line);
+    });
   }
   // One page of a post split over several links to its other pages. The first page may have no number, so on a numbered
   // page a link back to the bare address counts when it is named 1 or as the page before.
@@ -464,12 +498,12 @@
   const visible = el => !!(el.getClientRects().length || getComputedStyle(el).display === 'contents')
     && !['hidden', 'collapse'].includes(getComputedStyle(el).visibility) && (isX || !clipped(el));
   // A clipped copy that says what the hidden graphic beside it shows, such as "4 out of 5 stars", is all that a save can keep
-  // of it. A note after a link's own words, such as "opens a new tab", is not.
+  // of it. A note after a link's own words and arrow, such as "opens a new tab", is not.
   const standsIn = el => {
     const graphic = node => !!node && (node.matches('[aria-hidden="true"], svg') || !!node.querySelector('svg') && !clean(node.textContent));
     const beside = [el.previousElementSibling, el.nextElementSibling].filter(graphic), link = el.closest('a');
     if (!beside.length || !link) return beside.length > 0;
-    const letters = node => (node.textContent.match(/[\p{L}\p{N}]/gu) || []).length;
+    const letters = node => (node.textContent.match(/[\p{L}\p{N}\u2600-\u2793\u2b50]/gu) || []).length;
     return beside.some(letters) || letters(link) === letters(el);
   };
   // Text only a screen reader gets, such as Medium's "Press enter or click to view image in full size", sits in a box
@@ -787,20 +821,20 @@
     const byText = !isX && !part && !several && root !== blogPost(), widened = byText && root !== core;
     const cards = several || widened ? [...root.querySelectorAll('article')].filter(card).concat(otherStories(root)) : [];
     // A post the page declares leaves out its other stories, share buttons and comments too, unless they hold much of its
-    // text. An author can class a section of their own as comments or related stories, so comments need a box to reply in and
-    // a comment, a count or an invitation to leave one, and the rest a link or button.
-    const discussion = /\b\d+ (comments?|responses|replies)\b|\b(no|leave a|post a?|add a|write a) ?(comments?|reply)\b/i;
+    // text. An author can class a section of their own as comments or related stories, so comments need a reader's
+    // comment and a box to reply in, and the rest a link or button.
     if (!isX && !part && !several && !byText) cards.push(...otherStories(root, siteStoryLabel), ...[...root.querySelectorAll(extras)]
-      .filter(el => widget(el) && el.textContent.length * 4 < root.textContent.length && (el.matches(comments) ? !el.matches('.comment') && el.querySelector('form textarea') && (el.querySelector('.comment, [id^="comment-"]') || discussion.test(el.textContent)) : el.querySelector('a[href], button, iframe') && !(el.matches('[class*="related" i]') && ownWords(el)))));
+      .filter(el => widget(el) && el.textContent.length * 4 < root.textContent.length && (el.matches(comments) ? !el.matches('.comment') && el.querySelector('form textarea') && [...el.querySelectorAll('.comment, [id^="comment-"]')].some(entry => !entry.closest('form') && !entry.querySelector('form')) : el.querySelector('a[href], button, iframe') && !(el.matches('[class*="related" i]') && ownWords(el)))));
+    if (!isX && !part) cards.push(...siteTags(root));
     if (widened) cards.push(...[...root.querySelectorAll(widgets)].filter(widget));
     // A signup box is an email field with its button, under a line that asks you to subscribe. A tutorial's form isn't one, nor
     // is a section of the post that ends in a signup form, such as "Get started".
-    const invites = /^(subscribe( now| today| for free)?\W*$|(subscribe|sign up|join|get|stay|never miss)\b[^.!?:]*\b(newsletters?|your inbox|(by|via) e-?mail)\b|(our |the )?newsletter$)/i;
+    const invites = /^(subscribe( now| today| for free)?\W*$|(subscribe|sign up|join|get|stay|never miss)\b[^.!?:]*\b(newsletters?|your inbox)\b|(our |the )?newsletter$)/i;
     if (!isX && !part) root.querySelectorAll('input[type="email"], input[name*="email" i], input[placeholder*="email" i]').forEach(field => {
       for (let box = field.parentElement; box && box !== root && clean(box.textContent).length <= 500; box = box.parentElement) {
         if (box.matches(blogBody) || [...box.querySelectorAll('p, li')].some(line => clean(line.textContent).length > 160) || box.querySelector('pre, table, figure, blockquote, ' + endnotes + ', ' + blogBody)) return;
         if (box.querySelector('button, input[type="submit"]') && box.querySelectorAll('h2, h3, h4').length < 2
-            && invites.test(clean(box.querySelector('h2, h3, h4, p')?.textContent))) {
+            && invites.test(clean(box.querySelector('h2, h3, h4, p')?.textContent)) && /subscri|newsletter/i.test(box.textContent)) {
           cards.push(box);
           return;
         }
@@ -973,7 +1007,7 @@
   // What a post saves. readablePost() compares article()'s text before its labels go, since which go depends on the root.
   function labelless(post, options) {
     const result = article(post, options);
-    return isX ? result : {...result, blocks: withoutLabels(result.blocks, post)};
+    return isX ? result : {...result, blocks: withoutLabels(result.blocks)};
   }
 
   // A line that is nothing but a site's own label. Only an ad's can sit inside the post. The others come before its second
@@ -984,33 +1018,21 @@
     '\\d+ ?min(ute)?s? (read|listen)', '(top |view |no )?(\\d+ )?comments( yet)?( \\(\\d+\\))?', '(view )?1 comment',
     'share( on (facebook|twitter|x|linkedin|flipboard|reddit|whatsapp))?', 'listen to (this )?(article|essay|story)',
     'follow us', 'copy link', '[#/|]'].join('|') + ')$', 'i');
-  const topicPath = /\/(t|tags?|topics?|categor(y|ies))\/[^/]+\/?$/i;
-  function withoutLabels(blocks, root) {
+  function withoutLabels(blocks) {
     const linked = b => (b.runs || []).filter(r => r.url).reduce((sum, r) => sum + r.text.trim().length, 0);
     const paragraph = b => ['code', 'table', 'quote'].includes(b.kind) || b.runs && b.kind !== 'heading' && b.text.length - linked(b) >= 100;
     const own = [...blocks.keys()].filter(i => paragraph(blocks[i]));
     const first = own[1] ?? own[0], last = own[own.length - 1];
-    // Once the text starts, a link to a topic is the site's where the page marks it as a tag.
-    const tags = new Set([...root.querySelectorAll('a[rel~="tag"], :scope [class*="tags" i] a, :scope [class*="topics" i] a, :scope [class*="categories" i] a')]
-      .map(a => safeLink(a.getAttribute('href'), pageBase())));
-    // A blog can sit on a subdomain of the site that holds its topics.
-    const topic = url => ('.' + location.hostname).endsWith('.' + url.hostname) && topicPath.test(url.pathname);
-    const topics = b => linked(b) > 0 && b.runs.every(r => r.url ? topic(new URL(r.url)) : !/[\p{L}\p{N}]/u.test(r.text));
-    const labels = blocks.map((b, i) => (i < own[0] || (i < first || i > last) && b.runs?.some(r => tags.has(r.url))) && topics(b));
-    // The author introduces a line, such as "My two collections:", or answers a question with it. A list is one or the other's whole.
-    let after = false, start = 0;
-    const introduced = blocks.map((b, i) => {
+    // The author introduces a line, such as "The board said:", or answers a question with it.
+    let after = false;
+    const introduced = blocks.map(b => {
       const before = after;
-      if (b.runs && !labels[i] && b.kind !== 'listItem') after = /[:\uff1a?]$/.test(b.text) && !/^(tags?|topics?|categor(y|ies)|filed under|posted in)\W*$/i.test(b.text);
+      if (b.runs) after = b.kind !== 'listItem' && /[:\uff1a?]$/.test(b.text);
       return before;
     });
-    blocks.forEach((b, i) => {
-      if (b.kind !== 'listItem') start = i + 1;
-      else if (blocks[i + 1]?.kind !== 'listItem' && !labels.slice(start, i + 1).every(Boolean)) labels.fill(false, start, i + 1);
-    });
-    // A numbered step is the author's, as is a list of plain words, even "Share", and a line of code.
-    return blocks.filter((b, i) => !b.runs || b.runs.some(r => r.code) || introduced[i] || b.kind !== 'text' && b.marker !== '•'
-      || !labels[i] && !(b.kind === 'text' && (adLabel.test(b.text) || (i < first || i > last) && siteLabel.test(b.text))));
+    // A line of code is the author's.
+    return blocks.filter((b, i) => b.kind !== 'text' || !b.runs || b.runs.some(r => r.code) || introduced[i]
+      || !adLabel.test(b.text) && !((i < first || i > last) && siteLabel.test(b.text)));
   }
 
   const articleView = '[data-testid="twitterArticleReadView"], [data-testid="twitterArticleRichTextView"], [data-article-part="body"]';
