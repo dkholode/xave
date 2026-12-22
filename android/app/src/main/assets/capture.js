@@ -197,11 +197,13 @@
   // items, and code hold the most text, as Readability scores it, with its <article> if it has one. Too little text, or
   // headings that link to other pages, as an index's do, mean it holds none.
   // An old page can hold its whole text in one table cell or box, so when that finds nothing, blank lines there break it
-  // into paragraphs. A forum's posts look the same, so the box must hold most of the page and be the only one of its class.
+  // into paragraphs. A forum's posts look the same, so the box must hold most of the page and be the only one of its class,
+  // and the page can't be one of several, as the last page of a thread may hold one reply.
   function readablePost() {
     if (isX || severalPosts()) return null;
     const post = mostReadable([]);
     if (post) return post;
+    if (document.querySelector('a[rel~="prev"], a[rel~="next"], [class*="pagination" i] a, [class*="pagenav" i] a, .pagelinks a')) return null;
     const broken = [...new Set([...document.querySelectorAll('br + br')].map(br => br.closest('p, td') || br.parentElement))]
       .filter(el => !el.closest('pre, li, blockquote') && !el.querySelector('table, p, li, pre'));
     const essay = broken.length ? mostReadable(broken) : null;

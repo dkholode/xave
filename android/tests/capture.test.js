@@ -1536,6 +1536,12 @@ test('One reply is not saved as a forum thread', () => {
     assert(!!f.capture().error, 'Saved a reply: ' + JSON.stringify(f.capture()).slice(0, 200));
     f.close();
   }
+  // A thread's last page can hold one long reply and nothing to compare it with but links to the pages before it.
+  for (const pages of ['<div class="pagination"><a rel="prev" href="?start=20">Previous</a></div>', '<div class="pagelinks"><a href="?topic=1.0">1</a></div>']) {
+    const f = fixture(`<title>Forums</title><main>${pages}${said(paragraph, 5)}</main>`);
+    assert(!!f.capture().error, 'Saved the last reply: ' + JSON.stringify(f.capture()).slice(0, 200));
+    f.close();
+  }
   // One post can have a class the others don't, such as a highlight.
   const marked = fixture(`<title>Forums</title><main>${said(paragraph, 5).replace('"postbody"', '"postbody first"').replace('"content"', '"content highlighted"')}${said('A short reply.', 1)}</main>`);
   assert(!!marked.capture().error, 'Saved a highlighted post: ' + JSON.stringify(marked.capture()).slice(0, 200));
