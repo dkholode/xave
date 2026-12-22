@@ -206,7 +206,9 @@
     const repeated = el => {
       let box = el;
       while (box && (!box.classList.length || getComputedStyle(box).display === 'inline')) box = box.parentElement;
-      return !!box && [...box.classList].some(name => [...document.getElementsByClassName(name)].some(other => !other.contains(box) && !box.contains(other) && !essay.contains(other)));
+      // One post can have a class more than the others, such as a highlight. Around the text, a class can be any layout's.
+      const names = !box ? [] : essay.contains(box) ? [...box.classList] : [box.className];
+      return names.some(name => [...document.getElementsByClassName(name)].some(other => other !== box && !essay.contains(other)));
     };
     return essay && clean(essay.innerText).length * 2 > clean(document.body.innerText).length
       && ![essay, ...broken.filter(el => essay.contains(el))].some(repeated) ? essay : null;

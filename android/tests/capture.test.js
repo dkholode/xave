@@ -1510,7 +1510,7 @@ test('A page of two full articles is refused though it declares itself one', () 
   f.close();
 });
 for (const [where, before, after] of [['a table cell', '<table><tr><td><font>', '</font></td></tr></table>'], ['a box', '<main><h1>Essay</h1><div><div>', '</div></div></main>'], ['one paragraph', '<table><tr><td><p>', '</p></td></tr></table>'],
-    ['a page container', '<div class="container page"><div class="container">Menu</div><main><div><div>', '</div></div></main></div>']])
+    ['a page container', '<div class="container page"><main><div><div>', '</div></div></main></div><div class="container">Menu</div>']])
   test('An essay in ' + where + ' whose paragraphs are only line breaks saves', () => {
     const f = fixture(before + Array(4).fill(paragraph).join('<br><br>') + `<blockquote>${paragraph}</blockquote>` + after);
     assert(f.summary().article, 'Did not find the essay');
