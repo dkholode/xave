@@ -1376,6 +1376,249 @@ testAsync('A shape sized by the stylesheet keeps its size', async () => {
   assert(figure && await colorAt(figure, 150 / 400, 1 / 2) === '200,0,0,255' && await colorAt(figure, 50 / 400, 1 / 2) === '255,255,255,255', 'Lost the bar\'s size');
   f.close();
 });
+const declared = '<meta property="og:type" content="article"><title>The post | A blog</title>';
+test('A blog post saves when its page also lists related posts as articles', () => {
+  const card = '<article><h3><a href="/other">Another post</a></h3><p>A teaser for another post.</p></article>';
+  const f = fixture(`${declared}<article><h1>The post</h1>${`<p>${paragraph}</p>`.repeat(5)}</article><section>${card.repeat(3)}</section>`);
+  assert(f.summary().article && !f.summary().refused, 'Refused the post');
+  const doc = f.capture();
+  assert(doc.title === 'The post' && !JSON.stringify(doc.blocks).includes('teaser'), 'Saved a related post: ' + JSON.stringify(doc).slice(0, 200));
+  f.close();
+});
+test('A feed that wraps its posts in an outer article is not saved as one post', () => {
+  const post = `<article><h2>A post</h2>${`<p>${paragraph}</p>`.repeat(5)}</article>`;
+  const f = fixture(`${feed}${declared}<article><h1>The post</h1>${post.repeat(2)}</article>`);
+  assert(!!f.capture().error && f.summary().refused, 'Saved a feed as one post');
+  f.close();
+});
+test('A post that holds cards for related posts saves', () => {
+  const card = '<article><h3><a href="/other">Another post</a></h3><div class="entry-content"><p>A teaser.</p></div></article>';
+  const f = fixture(`${declared}<article><h1>The post</h1>${`<p>${paragraph}</p>`.repeat(2)}${card}${`<p>${paragraph}</p>`.repeat(2)}<p>${paragraph} The end.</p></article>`);
+  const text = f.capture().blocks.map(b => b.text).join('');
+  assert(text.includes('The end.') && !text.includes('teaser') && !text.includes('Another post'), 'Wrong capture: ' + text.slice(-200));
+  f.close();
+});
+test('A post saves without a labeled list of links to the site\'s other stories', () => {
+  const link = n => `<a href="/story-${n}">Another story, number ${n}</a>`;
+  const comment = '<div id="comments"><article class="comment"><p>A reader\'s reply.</p></article></div>';
+  for (const [where, list] of [['a box of its own', `<div><div><h2>More from the site</h2></div><div>${[1, 2, 3].map(n => `<div>\n${' '.repeat(120)}\n<h3>${link(n)}</h3><span>By Sam</span></div>`).join('')}</div></div>`],
+      ['the text itself', `<h3>The Latest from Sam</h3><ul>${[1, 2, 3].map(n => `<li>${link(n)}</li>`).join('')}</ul>`],
+      ['paragraphs', `<p><strong><em>Related Articles</em></strong></p>${[1, 2, 3].map(n => `<p>${link(n)}</p>`).join('')}`]]) {
+    const f = fixture(`${feed}<title>The post</title><article><h1>The post</h1><div class="entry-content">${`<p>${paragraph}</p>`.repeat(3)}${list}<p>The end.</p></div></article>${comment}`);
+    const text = f.capture().blocks?.map(b => b.text).join('\n');
+    assert(text?.includes('The end.') && text.includes(paragraph.trim()) && !/Another story|More from|Latest from|Related Articles|By Sam/.test(text), 'Wrong capture with the list in ' + where + ': ' + text?.slice(-200));
+    f.close();
+  }
+});
+test('A post keeps the links and sections that are its own', () => {
+  const comment = '<div id="comments"><article class="comment"><p>A reader\'s reply.</p></article></div>';
+  const items = (path, n) => Array.from({length: n}, (_, i) => `<li><a href="${path}${i}">A linked page, number ${i}</a></li>`).join('');
+  for (const [what, body, kept] of [['links to other sites', `<h2>More resources</h2><ul>${items('https://other.example/', 3)}</ul>`, 'A linked page, number 2'],
+      ['a list with no such label', `<h2>In this series</h2><ul>${items('/part-', 3)}</ul>`, 'A linked page, number 2'],
+      ['a section of text', `<h2>More on speed</h2><p>${paragraph} See <a href="/a">the first test</a> and <a href="/b">the second</a>.</p>`, 'More on speed'],
+      ['posts a sentence names', `<p>More details on those here</p>${[1, 2].map(n => `<figure><a href="/build-${n}">A linked page, number ${n}</a></figure>`).join('')}<p>${paragraph}</p>`, 'More details on those here'],
+      ['a post made of links', `<h2>Latest links</h2><ul>${items('/link-', 40)}</ul>`, 'A linked page, number 39']]) {
+    const f = fixture(`${feed}<title>The post</title><article><h1>The post</h1><div class="entry-content"><p>${paragraph}</p>${body}</div></article>${comment}`);
+    const text = f.capture().blocks?.map(b => b.text).join('\n');
+    assert(text?.includes(kept), 'Lost ' + what + ': ' + text?.slice(-200));
+    f.close();
+  }
+});
+test('A card a post holds is left out when its heading starts with a hidden link to itself', () => {
+  const card = '<article id="card"><h3><a href="#card" aria-hidden="true" hidden>#</a> <a href="/other">Another post</a></h3><p>A teaser.</p></article>';
+  const f = fixture(`${declared}<article><h1>The post</h1>${`<p>${paragraph}</p>`.repeat(5)}${card}<p>The end.</p></article>`);
+  const text = f.capture().blocks?.map(b => b.text).join('');
+  assert(text?.includes('The end.') && !text.includes('teaser') && !text.includes('Another post'), 'Wrong capture: ' + text?.slice(-200));
+  f.close();
+});
+test('A news article saves with the answers in its body and without the headlines after it', () => {
+  const answer = '<article><p>An answer.</p></article>';
+  const f = fixture(`${declared}<article><h1>The post</h1><div id="article-body">${`<p>${paragraph}</p>`.repeat(5)}<h2>Questions</h2>${answer.repeat(2)}<p>The end.</p></div><section><h3>Latest</h3><ul><li><a href="/other">Another story</a></li></ul></section></article>`);
+  const text = f.capture().blocks?.map(b => b.text).join('');
+  assert(text?.includes('An answer.') && text.includes('The end.') && !text.includes('Another story'), 'Wrong capture: ' + text?.slice(-200));
+  f.close();
+});
+test('A post split over several pages is refused, but not one that links to the next post', () => {
+  const page = link => `${declared}<article><h1>The post</h1>${`<p>${paragraph}</p>`.repeat(5)}<a rel="next" href="${link}">Next</a></article><article><h3><a href="/other">Another post</a></h3><p>A teaser.</p></article>`;
+  for (const link of ['/post/2', '/post/page/2/', '/post?page=2', '/post/2/?utm_source=pages']) {
+    const f = fixture(page(link));
+    assert(!!f.capture().error, 'Saved one page of several, with ' + link);
+    f.close();
+  }
+  for (const [last, back] of [['/post/2/', '<link rel="prev" href="/post/">'], ['/post/2/', '<a href="/post/"><div>1</div></a>'], ['/post/page/2', '<a rel="prev" href="/post">Back</a>'], ['/post?page=2', '<a href="/post">1</a>'],
+      ['/post/2/', '<a href="/post/">« Previous page</a>'], ['/post?page=2', '<a href="/post?page=3">More</a>']]) {
+    const f = fixture(page('/other-post').replace('<a rel="next"', back + '<a rel="next"'), 'https://example.org' + last);
+    assert(!!f.capture().error, 'Saved the last page of a post at ' + last + ', with ' + back);
+    f.close();
+  }
+  const first = fixture('<link rel="next" href="/post/2/">' + page('/other-post'));
+  assert(!!first.capture().error, 'Saved the first page of a post whose links to the others sit outside it');
+  first.close();
+  const numbered = fixture('<link rel="prev" href="/blog/11"><link rel="next" href="/blog/13">' + page('/blog').replace('<a rel="next"', '<a href="#note">1</a> <a href="/blog/12">Permalink</a> <a rel="next"'), 'https://example.org/blog/12');
+  assert(!numbered.capture().error, 'Refused a whole post with a number for its address');
+  numbered.close();
+  for (const link of ['/other-post', '/post/comment-page-2/', '/post?replytocom=2', '/post?page=2fa-help']) {
+    const f = fixture(page(link));
+    assert(!f.capture().error, 'Refused a whole post, with ' + link);
+    f.close();
+  }
+});
+test('A post beside others that says it is not free waits for you to save it', () => {
+  const page = free => `${declared}<script type="application/ld+json">{"@type": "NewsArticle", "isAccessibleForFree": ${free}}</script><article><h1>The post</h1>${`<p>${paragraph}</p>`.repeat(2)}</article><article><h3><a href="/other">Another post</a></h3><p>A teaser.</p></article>`;
+  const f = fixture(page('false')), free = fixture(page('true'));
+  assert(f.summary().paywall && !f.capture().error, 'Would save a preview without asking');
+  assert(!free.summary().paywall, 'Held back a free post');
+  f.close(); free.close();
+});
+test('A preview beside other posts waits for you, but not a post whose whole text is in a box named for a paywall', () => {
+  const other = '<article><h3><a href="/other">Another post</a></h3><p>A teaser.</p></article>';
+  const page = body => `${declared}<article><h1>The post</h1>${body}</article>${other}`;
+  for (const [body, waits] of [[`<p>${paragraph}</p><div id="paywall-form"><p>This article is for subscribers only.</p></div>`, true],
+      [`<div class="article__teaser"><p>${paragraph}</p><h2>A turning point</h2></div><div id="registration-wall-site" class="app-access-wall"><h2>Log in or create an account to continue</h2></div>`, true],
+      [`<div class="paywall-preview"><p>One idea.</p></div><p>This post is only for subscribers. Read all of it by subscribing below, for free, at any time.</p>`, true],
+      [`<div class="site-paywall">${`<p>${paragraph}</p>`.repeat(3)}</div><p>Tags</p>`, false],
+      [`<p>${paragraph}</p></article><ul><li><div class="hide-paywall-label"><a href="/next">Another story</a></div></li></ul><article><h3><a href="/third">A third post</a></h3>`, false]]) {
+    const f = fixture(page(body)), found = f.summary();
+    assert(found.article && found.paywall === waits, (waits ? 'Would save a preview without asking: ' : 'Held back a whole post: ') + body.slice(0, 40));
+    f.close();
+  }
+});
+test('Questions that open their answers save with them', () => {
+  const f = fixture(`${declared}<article><h1>The post</h1><p>${paragraph}</p><button><h3>Is it safe?</h3></button><p>Yes.</p><h3><button>Is it new?</button></h3><p>No.</p><h3>Notes <button>Copy link</button></h3><button>By Sam <h4>Latest</h4></button><button>Share</button></article><article><h3><a href="/other">Another post</a></h3><p>A teaser.</p></article>`);
+  const text = f.capture().blocks.map(b => b.kind + ':' + b.text);
+  assert(text.includes('heading:Is it safe?') && text.includes('heading:Is it new?'), 'Lost a question: ' + JSON.stringify(text));
+  assert(text.includes('heading:Notes') && !text.join().includes('Share') && !/Copy link|By Sam/.test(text.join()), 'Saved a button: ' + JSON.stringify(text));
+  f.close();
+});
+test('Text that Tom\'s Hardware hides from screen readers but shows on the page saves', () => {
+  const guide = `${declared}<article><h1>The post</h1><p>${paragraph}</p><p class="kiosq-b" aria-hidden="true">The first <a href="/pick">pick</a>.</p><p aria-hidden="true">An icon's name.</p></article>`;
+  for (const page of [guide, guide + '<article><h3><a href="/other">Another post</a></h3><p>A teaser.</p></article>']) {
+    const f = fixture(page), text = f.capture().blocks?.map(b => b.text).join('\n');
+    assert(text?.includes('The first pick.') && !text.includes('icon'), 'Wrong capture: ' + text?.slice(-200));
+    f.close();
+  }
+});
+test('A heading split into letters to animate it still titles the post', () => {
+  const letters = [...'The post'].map(c => `<span style="display:block">${c}</span>`).join('');
+  const f = fixture(`${declared}<article><h1 aria-label="The post">${letters}</h1><p>${paragraph}</p></article><article><h3><a href="/other">Another post</a></h3><p>A teaser.</p></article>`);
+  assert(f.capture().title === 'The post', 'Titled ' + JSON.stringify(f.capture().title));
+  f.close();
+});
+test('A post beside others is titled by the heading its page is, not a section', () => {
+  const f = fixture(`${feed}<title>Building the app, part 1 | A blog</title><article><h2>Building the app, part 1</h2><p>${paragraph}</p><h1>The server</h1><p>${paragraph}</p></article><article><h3><a href="/other">Another post</a></h3><p>A teaser.</p></article>`);
+  assert(f.capture().title === 'Building the app, part 1', 'Titled ' + f.capture().title);
+  f.close();
+});
+test('A script in a roundup does not make its introduction look like the post', () => {
+  const item = `<article><h3>An item</h3><p>${paragraph}</p></article>`;
+  const f = fixture(`${declared}<article><h1>The post</h1><p>${paragraph}</p><script type="application/json">"${paragraph.repeat(60)}"</script>${item.repeat(3)}</article>`);
+  assert(!!f.capture().error, 'Saved ' + JSON.stringify(f.capture()).slice(0, 200));
+  f.close();
+});
+test('A related card is not saved in place of a post that is no article itself', () => {
+  const comment = `<article class="comment"><p>A reader's reply.</p></article>`;
+  const body = `<h1>The post</h1>${`<p>${paragraph}</p>`.repeat(5)}`;
+  for (const [post, card] of [[`<div class="entry-content">${body}</div>`, `<h3>Another post</h3><p>${paragraph}</p>`],
+      [`<main><div class="story-body">${body}</div></main>`, `<h3>Another post</h3><p>${paragraph}</p>`],
+      [`<main>${body}</main>`, `<h3>Another post</h3><p>${paragraph}</p>`],
+      ['<div class="entry-content"><h1>The post</h1><p>Two words.</p></div>', `<h3><a href="/other">Another post</a></h3><p>${paragraph}</p>`],
+      ['<main><h1>The post</h1><p>Two words.</p></main>', `<a href="/other"><h3>Another post</h3></a><p>${paragraph}</p>`]]) {
+    const f = fixture(`${declared}${post}<article>${card}</article><div id="comments">${comment}</div>`);
+    assert(!!f.capture().error && !f.summary().article, 'Saved the card beside ' + post.slice(0, 40) + ': ' + JSON.stringify(f.capture()).slice(0, 200));
+    f.close();
+  }
+});
+test('A post saves without the related posts a plugin adds to its body, and is not found through them', () => {
+  const comment = `<div id="comments"><article class="comment"><p>A reader's reply.</p></article></div>`;
+  for (const plugin of ['jp-relatedposts', 'yarpp-related', 'related-posts', 'related-stories', 'crp_related', 'wp_rp_wrap', 'sharedaddy']) {
+    const page = text => `${feed}<title>The post</title><article><h1>The post</h1><div class="entry-content"><p>${text}</p><div class="${plugin}"><h3>Related</h3><div><h4><a href="/other">Another post</a></h4><p>A teaser. ${paragraph}</p></div></div></div></article>${comment}`;
+    const f = fixture(page(paragraph + ' The end.')), text = f.capture().blocks?.map(b => b.text).join('');
+    assert(text?.includes('The end.') && !text.includes('teaser') && !text.includes('Another post') && !text.includes('Related'), 'Wrong capture with ' + plugin + ': ' + text);
+    f.close();
+    const short = fixture(page('A caption.'));
+    assert(!!short.capture().error && !short.summary().article, 'Saved a caption with ' + plugin + ': ' + JSON.stringify(short.capture()).slice(0, 200));
+    short.close();
+  }
+});
+test('A long card folded away in a post does not change what the post saves', () => {
+  const card = `<details><summary>Related</summary><article><h3><a href="/other">Another post</a></h3><div class="entry-content">${`<p>A teaser. ${paragraph}</p>`.repeat(4)}</div></article></details>`;
+  const f = fixture(`${declared}<article><h1>The post</h1>${`<p>${paragraph}</p>`.repeat(13)}${card}<p>${paragraph}</p><p>${paragraph} The end.</p></article>`);
+  const text = f.capture().blocks.map(b => b.text).join('');
+  assert(text.includes('The end.') && !text.includes('teaser'), 'Wrong capture: ' + text.slice(-200));
+  f.close();
+});
+test('A roundup whose items are articles is refused, not saved without them', () => {
+  const item = `<article><h3>An item</h3><p>${paragraph}</p></article>`;
+  const f = fixture(`${declared}<article><h1>The post</h1>${`<p>${paragraph}</p>`.repeat(5)}${item.repeat(5)}</article>`);
+  assert(!!f.capture().error, 'Saved part of the roundup');
+  f.close();
+});
+test('A short post is not saved as a card its article holds beside long comments', () => {
+  const comment = `<article class="comment"><p>${paragraph.repeat(6)}</p></article>`;
+  const f = fixture(`${declared}<article><h1>The post</h1><p>Two words.</p><div id="comments">${comment.repeat(3)}</div><article><div class="entry-content"><p>A teaser.</p></div></article></article>`);
+  assert(!!f.capture().error, 'Saved ' + JSON.stringify(f.capture()).slice(0, 200));
+  f.close();
+});
+test('Comments longer than a short post are not saved in its place', () => {
+  const comment = `<article class="comment">${`<p>${paragraph}</p>`.repeat(3)}</article>`;
+  const post = '<h1>The post</h1><p>Two words.</p>', list = `<div id="comments">${comment.repeat(2)}</div>`;
+  for (const page of [`<article>${post}</article>${list}`, `<article>${post}${list}</article>`]) {
+    const f = fixture(page);
+    assert(!f.summary().article && !!f.capture().error, 'Saved the comments: ' + JSON.stringify(f.capture()).slice(0, 200));
+    f.close();
+  }
+});
+test('A blog post saves without the comments its page marks up as articles', () => {
+  const comment = `<li class="comment"><article class="comment-body"><p>${paragraph.repeat(6)}</p></article></li>`;
+  const f = fixture(`${feed}<title>The post</title><article><h1>The post</h1><p>${paragraph}</p></article><div id="comments"><ol class="comment-list">${comment.repeat(2)}</ol></div>`);
+  const doc = f.capture();
+  assert(doc.title === 'The post' && doc.blocks.length === 1, 'Wrong capture: ' + JSON.stringify(doc).slice(0, 200));
+  f.close();
+});
+test('A blog post saves without the comments its own article holds', () => {
+  const comment = `<article class="comment"><p>A reader's reply.</p></article>`;
+  const f = fixture(`${feed}<title>The post</title><article><h1>The post</h1><p>${paragraph}</p><div class="comments">${comment.repeat(2)}</div></article>`);
+  const doc = f.capture();
+  assert(doc.title === 'The post' && doc.blocks.length === 1, 'Wrong capture: ' + JSON.stringify(doc).slice(0, 200));
+  f.close();
+});
+test('A blog\'s front page is refused even when its newest post is far longer than the rest', () => {
+  const f = fixture(`${feed}<meta property="og:type" content="website"><article><h2>Newest</h2>${`<p>${paragraph}</p>`.repeat(6)}</article><article><h2>Older</h2><p>Short.</p></article>`);
+  assert(!!f.capture().error && f.summary().refused, 'Saved the front page');
+  f.close();
+});
+test('A site\'s front page is refused beside its posts, but not a post the front page\'s address opens', () => {
+  const page = `${declared}<article><h1>The post</h1>${`<p>${paragraph}</p>`.repeat(2)}</article><article><h3><a href="/other">Another post</a></h3><p>A teaser.</p></article>`;
+  const linked = fixture('<link rel="canonical" href="https://example.org/">' + page, 'https://example.org/?ref=a');
+  assert(!!linked.capture().error, 'Saved a front page that a link gave a query');
+  linked.close();
+  const broken = fixture('<link rel="canonical" href="https://[">' + page, 'https://example.org/post');
+  assert(broken.capture().title === 'The post', 'Refused a post whose canonical address is broken');
+  broken.close();
+  for (const [url, refused] of [['https://example.org/', true], ['https://example.org/?utm_source=x', true], ['https://example.org/?p=12', false], ['https://example.org/#/post', false]]) {
+    const f = fixture(page, url);
+    assert(!!f.capture().error === refused, (refused ? 'Saved ' : 'Refused ') + url);
+    f.close();
+  }
+});
+test('A page of two full articles is refused though it declares itself one', () => {
+  const full = `<article>${`<p>${paragraph}</p>`.repeat(5)}</article>`;
+  const f = fixture(declared + full + full);
+  assert(!!f.capture().error, 'Picked one of two articles');
+  f.close();
+});
+test('Code and bare text folded away in a post save apart from their label', () => {
+  const f = fixture(`${feed}<article><h1>The post</h1><p>${paragraph}</p><details><summary>Show the proof</summary>The hidden proof.<pre>let x = 1;\nlet y = 2;</pre></details></article>`);
+  const text = f.capture().blocks.map(b => b.text);
+  assert(['Show the proof', 'The hidden proof.', 'let x = 1;\nlet y = 2;'].every(part => text.includes(part)), 'Lost it: ' + JSON.stringify(text));
+  f.close();
+});
+test('A live blog is not saved as its introduction alone', () => {
+  const update = `<article><h2><a href="/post?block=2">Goal!</a></h2><p>${paragraph}</p></article>`;
+  const f = fixture(`${declared}<main><article><h1>The post</h1>${`<p>${paragraph}</p>`.repeat(8)}</article>${update.repeat(5)}</main>`);
+  assert(!!f.capture().error, 'Saved the introduction: ' + JSON.stringify(f.capture()).slice(0, 200));
+  f.close();
+});
 testAsync('A chart that changes while it draws saves its picture and description from the same moment', async () => {
   const f = charted();
   assert(f.capture().pending, 'Did not wait for the chart');

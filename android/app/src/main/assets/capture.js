@@ -85,6 +85,93 @@
   const postArticles = () => [...document.querySelectorAll('article')].filter(a => [...a.children].some(child => child.tagName !== 'HEADER'));
   const severalPosts = () => document.querySelectorAll(substackBody).length > 1
     || !document.querySelector(substackBody) && postArticles().length > 1;
+  // What a site adds to a post: its comments, the related posts and share buttons WordPress plugins put in the post's own
+  // body, and Nature's job ads.
+  const extras = '.comments, #comments, .comment, .comment-list, .commentlist, '
+    + '[class*="relatedposts" i], [class*="related-posts" i], [class*="related_posts" i], [class*="related-stories" i], [class*="related-articles" i], .yarpp, .yarpp-related, .crp_related, .wp_rp_wrap, .sharedaddy, .js-jobs-career-wrapper';
+  const heading = el => el.querySelector('h1, h2, h3, h4, h5, h6');
+  // A card for another post: its heading links to another page of the site. Another query, as a live blog's updates have,
+  // is still the same page.
+  const elsewhere = link => {
+    const page = url => url.origin === location.origin ? url.pathname.replace(/\/+$/, '') : null;
+    const to = link && safeLink(link.getAttribute('href'), pageBase());
+    return !!to && ![null, page(location)].includes(page(new URL(to)));
+  };
+  const card = article => {
+    const title = heading(article);
+    return !!title && [title.closest('a[href]'), ...title.querySelectorAll('a[href]')].some(elsewhere);
+  };
+  // The lists of the site's other stories a post holds, each a label such as "More from the site" with little but links to
+  // other pages of the site. Links without such a label may be the post's own, such as a series.
+  const storyLabel = /^(more\b|related\b|latest\b|the latest\b|recent (posts|articles|stories|news)|recommended\b|most (read|popular|viewed)|popular (posts|articles|stories|on|in|now)|trending\b|read (next|more|also)|up next|keep reading|you (may|might) (also )?(like|enjoy)|see also)/i;
+  function otherStories(root) {
+    // The page's own indentation is not text.
+    const size = el => el.textContent.replace(/\s+/g, '').length;
+    // A plain sentence that introduces the post's own links, such as "More details here", is no label.
+    const labels = [...root.querySelectorAll('h1, h2, h3, h4, h5, h6, strong, b, div, span')]
+      .filter(el => (!el.matches('div, span') || !el.childElementCount && !el.closest('p')) && size(el) <= 60 && storyLabel.test(clean(el.textContent)) && !el.closest('a'));
+    const lists = [];
+    labels.forEach(label => {
+      const stories = els => els.flatMap(el => el.matches('a[href]') ? [el] : [...el.querySelectorAll('a[href]')]).filter(elsewhere);
+      // Bylines and dates may sit between the links, but no text of the post's own.
+      const only = (els, extra) => stories(els).reduce((sum, a) => sum + size(a), 0) >= .6 * (els.reduce((sum, el) => sum + size(el), 0) - extra);
+      const others = el => [...el.querySelectorAll('h1, h2, h3, h4, h5, h6')].some(h => h !== label && !h.contains(label) && !h.closest('a') && !h.querySelector('a'));
+      let box = label, list = [label];
+      for (let up = label.parentElement; up && up !== root && !others(up) && (size(up) === size(label) || only([up], size(label))); up = up.parentElement) box = up;
+      if (stories([box]).length > 1) list = [box];
+      else for (let next = box.nextElementSibling; next && stories([next]).length && only([next], 0); next = next.nextElementSibling) list.push(next);
+      // A post that is mostly links is a list itself.
+      if (stories(list).length > 1 && list.reduce((sum, el) => sum + size(el), 0) * 3 < size(root)) lists.push(...(list[0] === label ? [box, ...list.slice(1)] : list));
+    });
+    return lists;
+  }
+  // One page of a post split over several links to its other pages. The first page may have no number, so on a numbered
+  // page a link back to the bare address counts when it is named 1 or as the page before.
+  const split = post => {
+    const bare = path => path.replace(/\/+$/, ''), paged = url => new URLSearchParams(url.search).getAll('page').find(n => /^\d+$/.test(n));
+    const here = bare(location.pathname.replace(/(\/page)?\/\d{1,2}\/?$/, ''));
+    const numbered = here !== bare(location.pathname) || !!paged(location);
+    return [...post.querySelectorAll('a[href]'), ...document.querySelectorAll(`link[rel~="${numbered ? 'prev' : 'next'}"][href]`)].some(a => {
+      const back = numbered && (a.matches('[rel~="prev"]') || /^\W*((page )?1|prev(ious)?( page)?)\W*$/i.test(clean(a.textContent)));
+      // Resolving every link of a long post is slow.
+      if (!back && !/(^|\/)\d{1,2}\/?([?#]|$)|[?&]page=\d/.test(a.getAttribute('href'))) return false;
+      const url = new URL(safeLink(a.getAttribute('href'), pageBase()) || location.href);
+      if (url.origin !== location.origin || !url.pathname.startsWith(here)
+          || bare(url.pathname) === bare(location.pathname) && paged(url) === paged(location)) return false;
+      const rest = url.pathname.slice(here.length);
+      // Posts can have numbers for addresses, and lead to the next in the page's head.
+      return !a.matches('link[rel~="prev"]') && /^(\/page)?\/\d{1,2}\/?$/.test(rest) || !bare(rest) && (paged(url) || back);
+    });
+  };
+  // The post among a page's several <article>s, when the others are comments, sit beside the page's content, or are cards.
+  // Anything else, such as a live blog's updates or a roundup's items, may be part of the post, so the page then holds none.
+  function mainArticle() {
+    // A site's front page can hold an introduction beside its posts.
+    const canonical = document.querySelector('link[rel="canonical"][href]');
+    if ([location.href, canonical && safeLink(canonical.getAttribute('href'), pageBase())].some(url => url && route(url) === location.origin)) return null;
+    const aside = extras + ', aside, ' + pageChrome;
+    const all = postArticles().filter(a => !a.closest(aside));
+    const outer = outermost(all), candidates = outer.filter(a => !card(a)), post = candidates[0];
+    if (candidates.length !== 1 || split(post)) return null;
+    // What a post keeps folded away counts too, but not its scripts.
+    const chars = el => clean(el.textContent).length;
+    const length = els => outermost(els).reduce((sum, el) => sum + chars(el) - [...el.querySelectorAll('script, style, noscript')].reduce((n, code) => n + chars(code), 0), 0);
+    const within = (el, others) => others.filter(other => other !== el && el.contains(other));
+    const nested = within(post, all);
+    const own = length([post]) - length([...nested, ...post.querySelectorAll(extras)]);
+    // A post that mostly holds other articles is a list of them.
+    if (own < 3 * length(nested) || own < 10 * length(nested.filter(a => !card(a)))) return null;
+    // One with more text around it than in it is only part of the page's post, or a card beside it.
+    const around = outermost([...document.querySelectorAll('p, pre, blockquote, ' + blogBody + ', .prose')]
+      .filter(el => !all.some(a => a.contains(el)) && !el.closest(aside) && visible(el)))
+      .reduce((sum, el) => sum + length([el]) - length(within(el, [...all, ...el.querySelectorAll(extras)])), 0);
+    if (own <= around) return null;
+    const plain = text => clean(text).toLowerCase().replace(/\s+/g, ' ').replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"');
+    const name = plain(heading(post)?.textContent);
+    const titled = !!name && [document.title, document.querySelector('meta[property="og:title"]')?.content].some(title => plain(title).includes(name));
+    // The title can sit outside the post. A lone card can look the same, but isn't this long.
+    return titled || outer.length === 1 && own >= 1500 ? post : null;
+  }
   // A page off X that answered with an error status holds no post while it still shows the address that answered, since a
   // blog can route to another post in place. A site's check of the browser answers 403, 429, or 503, then loads the page
   // in its place, so that page may still lead to one.
@@ -108,7 +195,7 @@
     const articles = postArticles();
     const bodies = document.querySelectorAll(substackBody);
     if (bodies.length) return bodies.length === 1 ? bodies[0] : null;
-    if (articles.length || !declaresArticle()) return articles.length === 1 ? articles[0] : null;
+    if (articles.length || !declaresArticle()) return articles.length === 1 ? articles[0] : mainArticle();
     const marked = outermost([...document.querySelectorAll(blogBody + ', .prose')].filter(el => visible(el) && el.innerText.trim() && !el.closest(pageChrome)));
     return marked.length === 1 ? marked[0] : null;
   }
@@ -138,11 +225,18 @@
       .some(gate => (post.contains(gate) || !gate.closest(pageChrome) && !gate.parentElement?.closest('aside')) && shownGate(gate));
   };
   // News sites without a feed name their gates in their own words, and Google asks a paid article to declare itself not
-  // free, which it does even for a subscriber, who then decides whether to save.
-  const meteredGate = '[class*="paywall" i], [id*="paywall" i], [class*="regwall" i]';
-  const paid = post => paywalled(post) || post !== blogPost()
-    && ([...document.querySelectorAll('script[type="application/ld+json"]')].some(s => /"isAccessibleForFree"\s*:\s*"?false/i.test(s.textContent))
-      || [...document.querySelectorAll(meteredGate)].some(gate => !gate.closest(pageChrome) && !gate.parentElement?.closest('aside') && shownGate(gate)));
+  // free, which it does even for a subscriber, who then decides whether to save. A news post beside others may have both a
+  // feed and such a gate or declaration.
+  const meteredGate = '[class*="paywall" i], [id*="paywall" i], [class*="regwall" i], [id*="registration-wall" i], [class*="access-wall" i]';
+  const paid = post => {
+    if (paywalled(post)) return true;
+    const beside = severalPosts();
+    if (post === blogPost() && !beside) return false;
+    // A site can also name the box around a whole article for its paywall, or a listed story's label.
+    const other = gate => beside && (gate.closest('a, li') || gate.innerText.length * 2 >= post.innerText.length);
+    return [...document.querySelectorAll('script[type="application/ld+json"]')].some(s => /"isAccessibleForFree"\s*:\s*"?false/i.test(s.textContent))
+      || [...document.querySelectorAll(meteredGate)].some(gate => !gate.closest(pageChrome) && !gate.parentElement?.closest('aside') && shownGate(gate) && !other(gate));
+  };
   // A page with neither a feed nor an article declaration can still hold one article: the element whose paragraphs, list
   // items, and code hold the most text, as Readability scores it, with its <article> if it has one. Too little text, or
   // headings that link to other pages, as an index's do, mean it holds none.
@@ -590,23 +684,35 @@
     // only h1. A post without an h1 of its own, where that h1 names the site or book, is titled by its first heading when
     // the tab's title holds it.
     const h1s = document.querySelectorAll('h1');
-    const lead = !isX && !part && !substack && !root.querySelector('h1') && [...root.querySelectorAll('h2, h3')].find(h => visible(h) && clean(h.innerText));
-    const named = lead && document.title.toLowerCase().includes(clean(lead.innerText).toLowerCase()) ? lead : null;
+    const several = !isX && !part && !substack && postArticles().length > 1;
+    const h1 = root.querySelector('h1'), inTitle = h => document.title.toLowerCase().includes(clean(h.innerText).toLowerCase());
+    const lead = !isX && !part && !substack && (!h1 || several && !inTitle(h1)) && [...root.querySelectorAll('h2, h3')].find(h => visible(h) && clean(h.innerText));
+    const named = lead && inTitle(lead) ? lead : null;
     const heading = isX ? document.querySelector('[data-testid="twitter-article-title"], [data-article-part="title"]')
       : substack ? document.querySelector('h1.post-title') : named || (root.tagName !== 'ARTICLE' && h1s.length === 1 ? h1s[0] : null);
-    const title = part ? '' : clean(heading?.innerText || root.querySelector('h1')?.innerText || document.title);
+    // An animated heading can put each letter in a box, and so on a line, of its own, and keep its text in a label.
+    const words = h => h && (/^\S\n/.test(h.innerText) && h.getAttribute('aria-label') || h.innerText);
+    const title = part ? '' : clean(words(heading) || words(h1) || document.title);
     // A blog can switch posts in place (a hash route or pushState), so its links follow the page as it is now.
     const here = isX ? source : location.href;
     // Relative links resolve as the page resolves them, which a <base> element changes.
     const base = document.querySelector('base[href]') ? document.baseURI : here;
     const blocks = [];
-    // Starlight docs put their notes, tips, and cautions in an <aside> inside the page body.
-    const excluded = 'nav,footer,aside:not(.starlight-aside),.sl-heading-wrapper > .sl-anchor-link,script,style,noscript,form,button,[role="navigation"],[hidden],[aria-hidden="true"]'
-      + (isX ? '' : ',' + signupWidgets) + (!isX && !part && root !== blogPost() ? ',' + meteredGate : '') + (substack ? ',.subscription-widget-wrap,.button-wrapper' : '');
+    // The post among several <article>s leaves out these extras, and the cards and lists of other stories it holds.
+    const cards = several ? [...root.querySelectorAll('article')].filter(card).concat(otherStories(root)) : [];
+    // Starlight docs put their notes, tips, and cautions in an <aside> inside the page body. Tom's Hardware hides most of an
+    // article's text from screen readers while it shows on the page.
+    const excluded = 'nav,footer,aside:not(.starlight-aside),.sl-heading-wrapper > .sl-anchor-link,script,style,noscript,form,button,[role="navigation"],[hidden],[aria-hidden="true"]:not(.kiosq-b)'
+      + (isX ? '' : ',' + signupWidgets) + (several ? ',' + extras : '') + (!isX && !part && !several && root !== blogPost() ? ',' + meteredGate : '') + (substack ? ',.subscription-widget-wrap,.button-wrapper' : '');
+    // A button can hold a question that opens its answer.
+    const questions = several ? [...root.querySelectorAll('button')].filter(b => {
+      const asked = b.querySelector('h2, h3, h4, h5, h6') || b.closest('h2, h3, h4, h5, h6');
+      return asked && clean(b.innerText) && clean(asked.innerText) === clean(b.innerText);
+    }) : [];
     // A hidden or empty match is a theme's leftover.
     const shown = el => { const hidden = el.closest(excluded); return !(hidden && root.contains(hidden)) && visible(el) && el.innerText.trim(); };
     // A root that is itself the marked body, on a page without <article>, holds only the post, so none of it is cut.
-    const bodies = outermost(part || isX || substack || root.tagName !== 'ARTICLE' ? [] : [...root.querySelectorAll(blogBody)].filter(shown));
+    const bodies = outermost(part || isX || substack || root.tagName !== 'ARTICLE' ? [] : [...root.querySelectorAll(several ? blogBody + ', #article-body' : blogBody)].filter(el => shown(el) && (!several || el.closest('article') === root)));
     const body = bodies.length === 1 ? bodies[0] : null;
     let pending = [], pendingContext = {}, skippedTitle = false;
     let lastListBlock = null, lastListContext = null;
@@ -691,7 +797,7 @@
         if (figures) { const block = {kind: 'image', text: describe(node)}; blocks.push(block); figures.push({node, block}); }
         return;
       }
-      if (node.nodeType !== Node.ELEMENT_NODE || node.matches(excluded) || !visible(node)) return;
+      if (node.nodeType !== Node.ELEMENT_NODE || node.matches(excluded) && !questions.includes(node) || cards.includes(node) || !visible(node)) return;
       if (xArticle && (node.matches('[data-testid="twitter-article-title"]')
           || node.getAttribute('role') === 'group' && !xBody?.contains(node))) return;
       if (isX && !part && node !== root && !node.contains(xBody) && node.matches('article, [data-testid="tweet"], [data-testid="quoteTweet"]')) { flush(); blocks.push(quotePlaceholder(node)); return; }
@@ -709,7 +815,8 @@
       if (tag === 'BR') { append('\n', marks, context); return; }
       const pre = tag === 'PRE' ? node : tag === 'MDN-CODE-EXAMPLE' && node.shadowRoot?.querySelector('pre');
       if (pre) {
-        flush(); blocks.push({kind:'code', text:pre.innerText.replace(/^\n|\n$/g, '')}); return;
+        // Code folded away in a closed <details> has no innerText.
+        flush(); blocks.push({kind:'code', text:(pre.innerText || (pre.closest('details:not([open])') ? pre.textContent : '')).replace(/^\n|\n$/g, '')}); return;
       }
       if (tag === 'TABLE' && dataTable(node)) { flush(); blocks.push(table(node)); return; }
       if (tag === 'UL' || tag === 'OL') {
@@ -727,7 +834,7 @@
       let next = context;
       if (/^H[1-6]$/.test(tag)) next = {kind:'heading', level:Math.max(2,Number(tag[1]))};
       if (tag === 'BLOCKQUOTE') next = {kind:'quote'};
-      const boundary = /^(P|DIV|SECTION|ARTICLE|MAIN|BLOCKQUOTE|LI|H[1-6]|TR|TD|TH)$/.test(tag)
+      const boundary = /^(P|DIV|SECTION|ARTICLE|MAIN|BLOCKQUOTE|LI|H[1-6]|TR|TD|TH|SUMMARY)$/.test(tag)
         || /^(block|flex|grid|table-row)$/.test(getComputedStyle(node).display);
       if (boundary) flush();
       const style = {...marks};
