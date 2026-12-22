@@ -142,11 +142,11 @@
       return a.matches('[rel~="tag"]') || !!box && box !== root && root.contains(box) && clean(box.textContent).length < 400
         && !box.querySelector('h2, h3, h4, p, pre, table, blockquote, form');
     };
-    // A line that ends in a colon introduces the link after it.
+    // A sentence, a question or a colon introduces the link after it.
     const introduced = a => {
       let line = a;
       while (line !== root && !(line.previousElementSibling && words.test(line.previousElementSibling.textContent))) line = line.parentElement;
-      return line !== root && /[:\uff1a]$/.test(clean(line.previousElementSibling.textContent));
+      return line !== root && /[:\uff1a?.!\u3002]$/.test(clean(line.previousElementSibling.textContent));
     };
     const before = a => !!start && clean(a.textContent).length <= 30 && !a.closest('p, li') && !!(a.compareDocumentPosition(start) & Node.DOCUMENT_POSITION_FOLLOWING) && !introduced(a);
     const tags = new Set(topics.filter(a => marked(a) || before(a)));
@@ -491,15 +491,19 @@
   const visible = el => !!(el.getClientRects().length || getComputedStyle(el).display === 'contents')
     && !['hidden', 'collapse'].includes(getComputedStyle(el).visibility) && (isX || !clipped(el));
   // Clipped text can be all that a save can keep of what it describes: the graphic beside it, as "4 out of 5 stars" is of the
-  // stars, or a chart, in a long description or a table. A note such as "opens a new tab" only describes a link. A recipe's
-  // "7 minutes" can clip the unit inside the number's own element, beside a hidden "mins".
+  // stars, or a chart, in a long description or a table. CSS can draw that graphic, and a table cell can show only an icon. A
+  // link's note such as "opens a new tab" describes no graphic. A recipe's "7 minutes" can clip the unit inside the number's
+  // own element, beside a hidden "mins".
   const standsIn = el => {
     const text = clean(el.textContent), graphic = node => !!node && (node.matches('[aria-hidden="true"], svg, canvas')
       || !clean(node.textContent) && !node.matches('br, hr, img, picture, script, style') && !node.querySelector('img'));
     const unit = node => !!node && node.matches('[aria-hidden="true"]') && !!clean(node.textContent);
-    return text.length >= 100 || !!el.querySelector('table')
-      || (graphic(el.previousElementSibling) || graphic(el.nextElementSibling) || !el.nextSibling && unit(el.parentElement?.nextElementSibling))
-        && !/\b(opens?|external|new (tab|window))\b/i.test(text);
+    const drawn = node => !!node && (getComputedStyle(node).backgroundImage !== 'none' && clean(node.textContent) === text
+      || ['::before', '::after'].some(part => !/^(none|normal|"\s*")$/.test(getComputedStyle(node, part).content)));
+    const note = /^\W*((this |external )?link\W+)?(((will )?opens? )?(in )?(an? )?(new |external )(tab|window|site|website|link)|external)\W*$/i;
+    return text.length >= 100 || !!el.querySelector('table') || clean(el.closest('td')?.textContent) === text
+      || (graphic(el.previousElementSibling) || graphic(el.nextElementSibling) || drawn(el.parentElement) || !el.nextSibling && unit(el.parentElement?.nextElementSibling))
+        && !(el.closest('a[href]') && note.test(text));
   };
   // Text only a screen reader gets, such as Medium's "Press enter or click to view image in full size", sits in a box
   // clipped to nothing. Math keeps its readable copy in one, and a player can start in one.
@@ -785,7 +789,7 @@
   }
 
   // A part, such as a comment, is read as it is: no title, no X post rules, and nothing cut after a body.
-  function article(given = null, {part = false, figures = null} = {}) {
+  function article(given = null, {part = false, figures = null, tagged = true} = {}) {
     const xArticle = isX && !part ? document.querySelector('[data-testid="twitterArticleReadView"]') : null;
     // Anonymous status pages render the Article inline, marked by data-article-part instead of test IDs.
     const xBody = isX && !part ? document.querySelector('[data-testid="twitterArticleRichTextView"], [data-article-part="body"]') : null;
@@ -817,26 +821,33 @@
     const cards = several || widened ? [...root.querySelectorAll('article')].filter(card).concat(otherStories(root)) : [];
     // A post the page declares leaves out related posts, share buttons and comments too, unless they hold much of its text.
     // An author can give a section of their own such a name, so readers' comments need an entry and a box to reply in, and
-    // related posts several links to the site's other pages with no words or code beside them or series among them.
+    // related posts several links to the site's other pages with no sentences or code beside them or series among them.
+    const remarks = el => {
+      const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      while (texts.nextNode()) if (/\s\S.*[.!?:\u3002]$|.{60}/.test(clean(texts.currentNode.data)) && !texts.currentNode.parentElement.closest('a, h2, h3, h4, h5, h6, script, style')) return true;
+      return false;
+    };
     const added = el => {
       if (el.matches(comments)) return !!el.querySelector('form textarea') && [...el.querySelectorAll('.comment, [id^="comment-"]')]
         .some(entry => (entry.matches('.comment') || /^comment-\d/.test(entry.id)) && !entry.closest('form') && !entry.querySelector('form'));
       if (!el.matches('[class*="related" i]')) return true;
       return [...el.querySelectorAll('a[href]')].filter(elsewhere).length > 2 && !el.querySelector('pre, table, blockquote') && ![...el.querySelectorAll('h2, h3, h4, h5, h6, strong, b, a')].some(line => /\b(series|part|chapter)\b/i.test(line.textContent))
-        && ![...el.querySelectorAll('p')].some(p => !p.closest('a') && clean(p.textContent).length > [...p.querySelectorAll('a')].reduce((sum, a) => sum + a.textContent.length, 0) + 3);
+        && ![...el.querySelectorAll('p')].some(p => !p.closest('a') && clean(p.textContent).length > [...p.querySelectorAll('a')].reduce((sum, a) => sum + a.textContent.length, 0) + 3)
+        && !remarks(el);
     };
     if (!isX && !part && !several && !byText) cards.push(...[...root.querySelectorAll(extras)]
       .filter(el => widget(el) && el.textContent.length * 4 < root.textContent.length && added(el)));
-    const tags = isX || part ? [] : siteTags(root);
+    const tags = isX || part || tagged ? [] : siteTags(root);
     if (widened) cards.push(...[...root.querySelectorAll(widgets)].filter(widget));
     // A signup box is an email field with its button, under a line that asks you to subscribe. A tutorial's form isn't one, nor
-    // is a section of the post that ends in a signup form, such as "Get started".
+    // is a section of the post that ends in a signup form, such as "Get started", or explains one over a few sentences.
     const invites = /^(subscribe( now| today| for free)?\W*$|(subscribe|sign up|join|get|stay|never miss)\b[^.!?:]*\b(newsletters?|your inbox)\b|(our |the )?newsletter$)/i;
     if (!isX && !part) root.querySelectorAll('input[type="email"], input[name*="email" i], input[placeholder*="email" i]').forEach(field => {
       for (let box = field.parentElement; box && box !== root && clean(box.textContent).length <= 500; box = box.parentElement) {
-        if (box.matches(blogBody) || [...box.querySelectorAll('p, li')].some(line => clean(line.textContent).length > 160) || box.querySelector('pre, table, figure, blockquote, ' + endnotes + ', ' + blogBody)) return;
-        if ([...box.querySelectorAll('button, input[type="submit"]')].some(b => /subscri|sign (me )?up|join/i.test(b.value || b.textContent)) && box.querySelectorAll('h2, h3, h4').length < 2
-            && invites.test(clean(box.querySelector('h2, h3, h4, p')?.textContent)) && /subscri|newsletter/i.test(box.textContent)) {
+        if (box.matches(blogBody) || [...box.querySelectorAll('p, li')].some(line => clean(line.textContent).length > 160) || box.querySelector('pre, code, table, figure, blockquote, ' + endnotes + ', ' + blogBody)) return;
+        if ([...box.querySelectorAll('button, input[type="submit"]')].some(b => /\b(subscri|sign (me )?up|join)/i.test(b.value || b.textContent)) && box.querySelectorAll('h2, h3, h4').length < 2
+            && invites.test(clean(box.querySelector('h2, h3, h4, p')?.textContent)) && /subscri|newsletter/i.test(box.textContent)
+            && (/newsletter|inbox/i.test(box.textContent) || [...box.querySelectorAll('p, li')].filter(line => /[.!?:\u3002]$/.test(clean(line.textContent))).length < 2)) {
           cards.push(box);
           return;
         }
@@ -1006,9 +1017,10 @@
         && blocks[blocks.length-1].runs?.some(r => r.url && !r.code && /^subscrib(e|ing)\b/i.test(r.text.trim()))) blocks.pop();
     return {title, blocks};
   }
-  // What a post saves. readablePost() compares article()'s text before its labels go, since which go depends on the root.
+  // What a post saves. readablePost() compares article()'s text before its tags and labels go, since which go depends on
+  // the root.
   function labelless(post, options) {
-    const result = article(post, options);
+    const result = article(post, {...options, tagged: false});
     return isX ? result : {...result, blocks: withoutLabels(result.blocks)};
   }
 
@@ -1032,8 +1044,9 @@
       if (b.runs && !(b.kind === 'text' && siteLabel.test(b.text))) after = b.kind === 'heading' || b.kind !== 'listItem' && /[:\uff1a?]$/.test(b.text);
       return before;
     });
-    // A line of code is the author's, as is a command at the end that a sentence explains.
-    const explained = i => i > last && blocks[i + 1]?.kind === 'text' && /[.!?\u3002]$/.test(blocks[i + 1].text);
+    // A line of code is the author's, as is a command that a sentence explains, at the end or in a run of them.
+    const command = i => blocks[i]?.kind === 'text' && siteLabel.test(blocks[i].text) && blocks[i + 1]?.kind === 'text' && /[.!?\u3002]$/.test(blocks[i + 1].text);
+    const explained = i => command(i) && (i > last || command(i - 2) || command(i + 2));
     return blocks.filter((b, i) => b.kind !== 'text' || !b.runs || b.runs.some(r => r.code) || introduced[i] || explained(i)
       || !adLabel.test(b.text) && !((i < first || i > last) && siteLabel.test(b.text)));
   }
