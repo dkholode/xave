@@ -234,15 +234,18 @@
     if (post === blogPost() && !beside) return false;
     // A site can also name the box around a whole article for its paywall, or a listed story's label.
     const other = gate => beside && (gate.closest('a, li') || gate.innerText.length * 2 >= post.innerText.length);
+    const gates = beside ? meteredGate : meteredGate + ', ' + paywall;
     return [...document.querySelectorAll('script[type="application/ld+json"]')].some(s => /"isAccessibleForFree"\s*:\s*"?false/i.test(s.textContent))
-      || [...document.querySelectorAll(meteredGate)].some(gate => !gate.closest(pageChrome) && !gate.parentElement?.closest('aside') && shownGate(gate) && !other(gate));
+      || [...document.querySelectorAll(gates)].some(gate => !gate.closest(pageChrome) && !gate.parentElement?.closest('aside') && shownGate(gate) && !other(gate));
   };
   // A page with neither a feed nor an article declaration can still hold one article: the element whose paragraphs, list
   // items, and code hold the most text, as Readability scores it, with its <article> if it has one. Too little text, or
   // headings that link to other pages, as an index's do, mean it holds none.
-  // Comments and related posts on such a page. An element that holds the page's title is no widget, whatever its name.
+  // Comments and related posts on such a page. An element that holds the page's title, or is named for having related
+  // posts, is no widget.
   const widgets = extras + ', .related-content, [class*="__related-content"]';
-  const widget = el => el.matches(widgets) && !el.querySelector('h1');
+  const widget = el => el.matches(widgets) && !el.querySelector('h1') && !/\b(has|with|no)-related/i.test(el.getAttribute('class'));
+  const inWidget = el => { const near = el.closest(widgets); return !!near && widget(near); };
   function readablePost() {
     if (isX || severalPosts()) return null;
     const parts = [...document.querySelectorAll('p, pre, li, blockquote, td')].filter(el => !(el.matches('td') && el.querySelector('table, p, li, pre'))
@@ -265,15 +268,14 @@
     const base = pageBase(), here = location.href.split('#')[0];
     const holds = (el, from) => !!el && from.filter(part => el.contains(part.el)).length >= 3 && size(el, from) >= 500
       && [...el.querySelectorAll('h1 a[href], h2 a[href], h3 a[href], h4 a[href]')]
-        .filter(a => (safeLink(a.getAttribute('href'), base) || here).split('#')[0] !== here).length < 3;
+        .filter(a => (from === parts || !inWidget(a)) && (safeLink(a.getAttribute('href'), base) || here).split('#')[0] !== here).length < 3;
     const root = pick(parts);
     if (!holds(root, parts)) return null;
-    const own = parts.filter(({el}) => { const near = el.closest(widgets); return !near || !widget(near); });
+    const own = parts.filter(({el}) => !inWidget(el));
     // An article can be split over elements side by side, each a section of it, so the best one holds only part of the
     // text. The element around them is the article when it holds at least a fifth more. article() leaves out some
-    // elements, so one of those around the best element ends the search, and so does a Substack body, whose paywall sits
-    // beside it.
-    const ends = '[hidden], [aria-hidden="true"], ' + signupWidgets + ', ' + meteredGate + ', ' + substackBody;
+    // elements, so one of those around the best element ends the search.
+    const ends = 'button, [hidden], [aria-hidden="true"], ' + signupWidgets + ', ' + meteredGate;
     const whole = el => {
       let post = el;
       if (el && el.tagName !== 'ARTICLE') for (let up = el; up !== document.body && !up.matches(ends) && !widget(up) && visible(up); up = up.parentElement)
@@ -281,7 +283,7 @@
       return post;
     };
     // Comments can hold more text than their post.
-    if (2 * size(root, own) >= size(root, parts)) return whole(root);
+    if (holds(root, own)) return whole(root);
     const post = whole(pick(own));
     return holds(post, own) ? post : root;
   }

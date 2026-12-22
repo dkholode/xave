@@ -1103,6 +1103,32 @@ test('A sectioned Substack post without a feed waits when a paywall sits beside 
   assert(f.summary().paywall === true, 'Did not wait for a tap');
   f.close();
 });
+const longComments = count => `<div class="comments">${Array.from({length: count}, (_, i) => `<p>Comment ${i + 1}. ${paragraph}${paragraph}</p>`).join('')}</div>`;
+test('A short closing section saves when longer comments follow the article', () => {
+  const f = fixture(`<main><h1>Feature toggles</h1><div class="paper">${section('History', 6)}${section('Closing', 1)}${longComments(6)}</div></main>`, 'https://example.org/articles/toggles');
+  const text = JSON.stringify(f.capture().blocks);
+  assert(text.includes('History 6.') && text.includes('Closing 1.') && !text.includes('Comment 1.'), 'Saved the wrong part: ' + text.slice(0, 120));
+  f.close();
+});
+test('A paid preview waits when a paywall sits beside it and longer comments follow', () => {
+  const f = fixture(`<main><article><h1>Paid post</h1>${essay}</article><div data-testid="paywall">Subscribe to read on</div>${longComments(5)}</main>`, 'https://letters.example.org/p/paid');
+  assert(f.summary().paywall === true, 'Did not wait for a tap');
+  f.close();
+});
+test('An article body named for having related posts saves', () => {
+  const f = fixture(`<article><h1>Why plain text lasts</h1><div class="entry-content has-related-posts">${essay}</div></article>`, 'https://example.org/2026/plain-text');
+  assert(JSON.stringify(f.capture().blocks || '').includes('Paragraph 3.'), 'Lost the story');
+  f.close();
+});
+test('A split article leaves out the related posts and lists of stories between its sections', () => {
+  const links = [1, 2, 3].map(n => `<li><a href="/posts/${n}">Another story from the site, number ${n}</a></li>`).join('');
+  const related = [1, 2, 3].map(n => `<h3><a href="/more/${n}">Related post ${n}</a></h3>`).join('');
+  const f = fixture(`<main><h1>Feature toggles</h1>${section('History', 3)}<div><h4>More from the site</h4><ul>${links}</ul></div>${section('Closing', 2)}<div class="related-content">${related}</div></main>`, 'https://example.org/articles/toggles');
+  const text = JSON.stringify(f.capture().blocks);
+  assert(text.includes('History 3.') && text.includes('Closing 2.'), 'Lost a section');
+  assert(!/Another story|Related post/.test(text), 'Saved links to other posts');
+  f.close();
+});
 test('An MDN reference includes its introduction, later examples and code inside the example element', () => {
   const f = fixture('<main id="content"><div><h1>Article elements</h1>'
     + '<section class="content-section"><p>An article represents a self-contained composition.</p></section></div>'
