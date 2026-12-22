@@ -125,17 +125,24 @@
     });
     return lists;
   }
-  // One page of a post split over several links to its other pages.
-  const split = post => [...post.querySelectorAll('a[href]')].some(a => {
-    // Resolving every link of a long post is slow.
-    const href = a.getAttribute('href');
-    if (!/(^|\/)\d{1,2}\/?([?#]|$)|[?&]page=\d/.test(href)) return false;
-    const url = new URL(safeLink(href, pageBase()) || location.href);
-    const here = location.pathname.replace(/(\/page)?\/\d{1,2}\/?$/, '').replace(/\/+$/, '');
-    const rest = url.pathname.slice(here.length);
-    return url.origin === location.origin && url.pathname.startsWith(here)
-      && (/^(\/page)?\/\d{1,2}\/?$/.test(rest) || /^\/?$/.test(rest) && /[?&]page=\d/.test(url.search));
-  });
+  // One page of a post split over several links to its other pages. The first page may have no number, so on a numbered
+  // page a link back to the bare address counts when it is named 1 or as the page before.
+  const split = post => {
+    const bare = path => path.replace(/\/+$/, ''), paged = url => new URLSearchParams(url.search).getAll('page').find(n => /^\d+$/.test(n));
+    const here = bare(location.pathname.replace(/(\/page)?\/\d{1,2}\/?$/, ''));
+    const numbered = here !== bare(location.pathname) || !!paged(location);
+    return [...post.querySelectorAll('a[href]'), ...document.querySelectorAll(`link[rel~="${numbered ? 'prev' : 'next'}"][href]`)].some(a => {
+      const back = numbered && (a.matches('[rel~="prev"]') || /^\W*((page )?1|prev(ious)?( page)?)\W*$/i.test(clean(a.textContent)));
+      // Resolving every link of a long post is slow.
+      if (!back && !/(^|\/)\d{1,2}\/?([?#]|$)|[?&]page=\d/.test(a.getAttribute('href'))) return false;
+      const url = new URL(safeLink(a.getAttribute('href'), pageBase()) || location.href);
+      if (url.origin !== location.origin || !url.pathname.startsWith(here)
+          || bare(url.pathname) === bare(location.pathname) && paged(url) === paged(location)) return false;
+      const rest = url.pathname.slice(here.length);
+      // Posts can have numbers for addresses, and lead to the next in the page's head.
+      return !a.matches('link[rel~="prev"]') && /^(\/page)?\/\d{1,2}\/?$/.test(rest) || !bare(rest) && (paged(url) || back);
+    });
+  };
   // The post among a page's several <article>s, when the others are comments, sit beside the page's content, or are cards.
   // Anything else, such as a live blog's updates or a roundup's items, may be part of the post, so the page then holds none.
   function mainArticle() {
@@ -693,8 +700,9 @@
     const blocks = [];
     // The post among several <article>s leaves out these extras, and the cards and lists of other stories it holds.
     const cards = several ? [...root.querySelectorAll('article')].filter(card).concat(otherStories(root)) : [];
-    // Starlight docs put their notes, tips, and cautions in an <aside> inside the page body.
-    const excluded = 'nav,footer,aside:not(.starlight-aside),.sl-heading-wrapper > .sl-anchor-link,script,style,noscript,form,button,[role="navigation"],[hidden],[aria-hidden="true"]'
+    // Starlight docs put their notes, tips, and cautions in an <aside> inside the page body. Tom's Hardware hides most of an
+    // article's text from screen readers while it shows on the page.
+    const excluded = 'nav,footer,aside:not(.starlight-aside),.sl-heading-wrapper > .sl-anchor-link,script,style,noscript,form,button,[role="navigation"],[hidden],[aria-hidden="true"]:not(.kiosq-b)'
       + (isX ? '' : ',' + signupWidgets) + (several ? ',' + extras : '') + (!isX && !part && !several && root !== blogPost() ? ',' + meteredGate : '') + (substack ? ',.subscription-widget-wrap,.button-wrapper' : '');
     // A button can hold a question that opens its answer.
     const questions = several ? [...root.querySelectorAll('button')].filter(b => {

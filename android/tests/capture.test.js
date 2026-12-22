@@ -1445,7 +1445,19 @@ test('A post split over several pages is refused, but not one that links to the 
     assert(!!f.capture().error, 'Saved one page of several, with ' + link);
     f.close();
   }
-  for (const link of ['/other-post', '/post/comment-page-2/', '/post?replytocom=2']) {
+  for (const [last, back] of [['/post/2/', '<link rel="prev" href="/post/">'], ['/post/2/', '<a href="/post/"><div>1</div></a>'], ['/post/page/2', '<a rel="prev" href="/post">Back</a>'], ['/post?page=2', '<a href="/post">1</a>'],
+      ['/post/2/', '<a href="/post/">« Previous page</a>'], ['/post?page=2', '<a href="/post?page=3">More</a>']]) {
+    const f = fixture(page('/other-post').replace('<a rel="next"', back + '<a rel="next"'), 'https://example.org' + last);
+    assert(!!f.capture().error, 'Saved the last page of a post at ' + last + ', with ' + back);
+    f.close();
+  }
+  const first = fixture('<link rel="next" href="/post/2/">' + page('/other-post'));
+  assert(!!first.capture().error, 'Saved the first page of a post whose links to the others sit outside it');
+  first.close();
+  const numbered = fixture('<link rel="prev" href="/blog/11"><link rel="next" href="/blog/13">' + page('/blog').replace('<a rel="next"', '<a href="#note">1</a> <a href="/blog/12">Permalink</a> <a rel="next"'), 'https://example.org/blog/12');
+  assert(!numbered.capture().error, 'Refused a whole post with a number for its address');
+  numbered.close();
+  for (const link of ['/other-post', '/post/comment-page-2/', '/post?replytocom=2', '/post?page=2fa-help']) {
     const f = fixture(page(link));
     assert(!f.capture().error, 'Refused a whole post, with ' + link);
     f.close();
@@ -1477,6 +1489,14 @@ test('Questions that open their answers save with them', () => {
   assert(text.includes('heading:Is it safe?') && text.includes('heading:Is it new?'), 'Lost a question: ' + JSON.stringify(text));
   assert(text.includes('heading:Notes') && !text.join().includes('Share') && !/Copy link|By Sam/.test(text.join()), 'Saved a button: ' + JSON.stringify(text));
   f.close();
+});
+test('Text that Tom\'s Hardware hides from screen readers but shows on the page saves', () => {
+  const guide = `${declared}<article><h1>The post</h1><p>${paragraph}</p><p class="kiosq-b" aria-hidden="true">The first <a href="/pick">pick</a>.</p><p aria-hidden="true">An icon's name.</p></article>`;
+  for (const page of [guide, guide + '<article><h3><a href="/other">Another post</a></h3><p>A teaser.</p></article>']) {
+    const f = fixture(page), text = f.capture().blocks?.map(b => b.text).join('\n');
+    assert(text?.includes('The first pick.') && !text.includes('icon'), 'Wrong capture: ' + text?.slice(-200));
+    f.close();
+  }
 });
 test('A heading split into letters to animate it still titles the post', () => {
   const letters = [...'The post'].map(c => `<span style="display:block">${c}</span>`).join('');
