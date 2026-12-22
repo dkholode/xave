@@ -1398,6 +1398,32 @@ test('A post that holds cards for related posts saves', () => {
   assert(text.includes('The end.') && !text.includes('teaser') && !text.includes('Another post'), 'Wrong capture: ' + text.slice(-200));
   f.close();
 });
+test('A post saves without a labeled list of links to the site\'s other stories', () => {
+  const link = n => `<a href="/story-${n}">Another story, number ${n}</a>`;
+  const comment = '<div id="comments"><article class="comment"><p>A reader\'s reply.</p></article></div>';
+  for (const [where, list] of [['a box of its own', `<div><div><h2>More from the site</h2></div><div>${[1, 2, 3].map(n => `<div>\n${' '.repeat(120)}\n<h3>${link(n)}</h3><span>By Sam</span></div>`).join('')}</div></div>`],
+      ['the text itself', `<h3>The Latest from Sam</h3><ul>${[1, 2, 3].map(n => `<li>${link(n)}</li>`).join('')}</ul>`],
+      ['paragraphs', `<p><strong><em>Related Articles</em></strong></p>${[1, 2, 3].map(n => `<p>${link(n)}</p>`).join('')}`]]) {
+    const f = fixture(`${feed}<title>The post</title><article><h1>The post</h1><div class="entry-content">${`<p>${paragraph}</p>`.repeat(3)}${list}<p>The end.</p></div></article>${comment}`);
+    const text = f.capture().blocks?.map(b => b.text).join('\n');
+    assert(text?.includes('The end.') && text.includes(paragraph.trim()) && !/Another story|More from|Latest from|Related Articles|By Sam/.test(text), 'Wrong capture with the list in ' + where + ': ' + text?.slice(-200));
+    f.close();
+  }
+});
+test('A post keeps the links and sections that are its own', () => {
+  const comment = '<div id="comments"><article class="comment"><p>A reader\'s reply.</p></article></div>';
+  const items = (path, n) => Array.from({length: n}, (_, i) => `<li><a href="${path}${i}">A linked page, number ${i}</a></li>`).join('');
+  for (const [what, body, kept] of [['links to other sites', `<h2>More resources</h2><ul>${items('https://other.example/', 3)}</ul>`, 'A linked page, number 2'],
+      ['a list with no such label', `<h2>In this series</h2><ul>${items('/part-', 3)}</ul>`, 'A linked page, number 2'],
+      ['a section of text', `<h2>More on speed</h2><p>${paragraph} See <a href="/a">the first test</a> and <a href="/b">the second</a>.</p>`, 'More on speed'],
+      ['posts a sentence names', `<p>More details on those here</p>${[1, 2].map(n => `<figure><a href="/build-${n}">A linked page, number ${n}</a></figure>`).join('')}<p>${paragraph}</p>`, 'More details on those here'],
+      ['a post made of links', `<h2>Latest links</h2><ul>${items('/link-', 40)}</ul>`, 'A linked page, number 39']]) {
+    const f = fixture(`${feed}<title>The post</title><article><h1>The post</h1><div class="entry-content"><p>${paragraph}</p>${body}</div></article>${comment}`);
+    const text = f.capture().blocks?.map(b => b.text).join('\n');
+    assert(text?.includes(kept), 'Lost ' + what + ': ' + text?.slice(-200));
+    f.close();
+  }
+});
 test('A card a post holds is left out when its heading starts with a hidden link to itself', () => {
   const card = '<article id="card"><h3><a href="#card" aria-hidden="true" hidden>#</a> <a href="/other">Another post</a></h3><p>A teaser.</p></article>';
   const f = fixture(`${declared}<article><h1>The post</h1>${`<p>${paragraph}</p>`.repeat(5)}${card}<p>The end.</p></article>`);
@@ -1431,6 +1457,30 @@ test('A post beside others that says it is not free waits for you to save it', (
   assert(f.summary().paywall && !f.capture().error, 'Would save a preview without asking');
   assert(!free.summary().paywall, 'Held back a free post');
   f.close(); free.close();
+});
+test('A preview beside other posts waits for you, but not a post whose whole text is in a box named for a paywall', () => {
+  const other = '<article><h3><a href="/other">Another post</a></h3><p>A teaser.</p></article>';
+  const page = body => `${declared}<article><h1>The post</h1>${body}</article>${other}`;
+  for (const [body, waits] of [[`<p>${paragraph}</p><div id="paywall-form"><p>This article is for subscribers only.</p></div>`, true],
+      [`<div class="paywall-preview"><p>One idea.</p></div><p>This post is only for subscribers. Read all of it by subscribing below, for free, at any time.</p>`, true],
+      [`<div class="site-paywall">${`<p>${paragraph}</p>`.repeat(3)}</div><p>Tags</p>`, false],
+      [`<p>${paragraph}</p></article><ul><li><div class="hide-paywall-label"><a href="/next">Another story</a></div></li></ul><article><h3><a href="/third">A third post</a></h3>`, false]]) {
+    const f = fixture(page(body)), found = f.summary();
+    assert(found.article && found.paywall === waits, (waits ? 'Would save a preview without asking: ' : 'Held back a whole post: ') + body.slice(0, 40));
+    f.close();
+  }
+});
+test('Questions that open their answers save with them', () => {
+  const f = fixture(`${declared}<article><h1>The post</h1><p>${paragraph}</p><button><h3>Is it safe?</h3></button><p>Yes.</p><h3><button>Is it new?</button></h3><p>No.</p><h3>Notes <button>Copy link</button></h3><button>By Sam <h4>Latest</h4></button><button>Share</button></article><article><h3><a href="/other">Another post</a></h3><p>A teaser.</p></article>`);
+  const text = f.capture().blocks.map(b => b.kind + ':' + b.text);
+  assert(text.includes('heading:Is it safe?') && text.includes('heading:Is it new?'), 'Lost a question: ' + JSON.stringify(text));
+  assert(text.includes('heading:Notes') && !text.join().includes('Share') && !/Copy link|By Sam/.test(text.join()), 'Saved a button: ' + JSON.stringify(text));
+  f.close();
+});
+test('A post beside others is titled by the heading its page is, not a section', () => {
+  const f = fixture(`${feed}<title>Building the app, part 1 | A blog</title><article><h2>Building the app, part 1</h2><p>${paragraph}</p><h1>The server</h1><p>${paragraph}</p></article><article><h3><a href="/other">Another post</a></h3><p>A teaser.</p></article>`);
+  assert(f.capture().title === 'Building the app, part 1', 'Titled ' + f.capture().title);
+  f.close();
 });
 test('A script in a roundup does not make its introduction look like the post', () => {
   const item = `<article><h3>An item</h3><p>${paragraph}</p></article>`;
@@ -1512,6 +1562,9 @@ test('A blog\'s front page is refused even when its newest post is far longer th
 });
 test('A site\'s front page is refused beside its posts, but not a post the front page\'s address opens', () => {
   const page = `${declared}<article><h1>The post</h1>${`<p>${paragraph}</p>`.repeat(2)}</article><article><h3><a href="/other">Another post</a></h3><p>A teaser.</p></article>`;
+  const linked = fixture('<link rel="canonical" href="https://example.org/">' + page, 'https://example.org/?ref=a');
+  assert(!!linked.capture().error, 'Saved a front page that a link gave a query');
+  linked.close();
   for (const [url, refused] of [['https://example.org/', true], ['https://example.org/?utm_source=x', true], ['https://example.org/?p=12', false], ['https://example.org/#/post', false]]) {
     const f = fixture(page, url);
     assert(!!f.capture().error === refused, (refused ? 'Saved ' : 'Refused ') + url);
