@@ -123,8 +123,8 @@ test('An author\'s own topic links are kept', () => {
   lacks(texts, 'Python', 'Coast');
 });
 test('A short line of the author\'s that reads like a site label is kept', () => {
-  const texts = saved(queuesPost(`<dl><dt>Share</dt><dd>Sends a link.</dd><dt>12 comments</dt><dd>The limit.</dd><dt>Empty</dt><dd><p>No comments yet</p><p>Reply first.</p></dd></dl><p>${paragraph}</p><p><strong>Comments</strong></p><p>${paragraph}</p><p>3 comments</p><p>${paragraph}</p><ul><li>Advertisement</li></ul><p>It prints this.</p><p><code>2 comments</code></p><p><strong>Advertisement</strong></p><p><strong>9</strong> <strong>min read</strong></p><p>What did it cost?</p><p>5 min read</p><p><a href="https://example.com/more">More on this</a></p><p>8 min read</p>`));
-  has(texts, 'Share', '12 comments', 'No comments yet', 'Comments', '3 comments', '2 comments', '9 min read', '5 min read', '8 min read');
+  const texts = saved(queuesPost(`<dl><dt>Share</dt><dd>Sends a link.</dd><dt>12 comments</dt><dd>The limit.</dd><dt>Empty</dt><dd><p>No comments yet</p><p>Reply first.</p></dd></dl><p>${paragraph}</p><p><strong>Comments</strong></p><p>${paragraph}</p><p>3 comments</p><p>${paragraph}</p><ul><li>Advertisement</li></ul><p>It prints this.</p><p><code>2 comments</code></p><p><strong>Advertisement</strong></p><p><strong>9</strong> <strong>comments</strong></p><p>How many wrote back?</p><p>5 comments</p><p><a href="https://example.com/more">More on this</a></p><p>8 min read</p>`));
+  has(texts, 'Share', '12 comments', 'No comments yet', 'Comments', '3 comments', '2 comments', '9 comments', '5 comments', '8 min read');
   assert(texts.filter(text => text === 'Advertisement').length === 2, 'Lost a listed or a bold "Advertisement"');
 });
 test('Clipped text that says what a graphic shows is kept', () => {
