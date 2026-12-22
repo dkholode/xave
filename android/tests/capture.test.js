@@ -1167,6 +1167,23 @@ test('A widened article does not take the read time of a card it leaves out', ()
   assert(JSON.stringify(doc.blocks).includes('Closing 2.') && !('readMinutes' in doc), 'Took another post\'s read time: ' + doc.readMinutes);
   f.close();
 });
+test('An article whose body is named for its related posts is not replaced by, or joined to, a section about the site', () => {
+  const f = fixture(`<main><h1>Why plain text lasts</h1><div class="entry-content has-related-posts">${essay}<p>Paragraph 4. ${paragraph}</p></div></main>${aboutSite(3)}`, 'https://example.org/2026/plain-text');
+  const text = JSON.stringify(f.capture().blocks || '');
+  assert(text.includes('Paragraph 4.') && !text.includes('About this site'), 'Saved the wrong part: ' + text.slice(0, 120));
+  f.close();
+});
+test('An article written in plain divs with comments under it is not replaced by a section about the site', () => {
+  const f = fixture(`<main><div class="page"><h1>Why plain text lasts</h1><div>Opening. ${paragraph}</div><div>Ending. ${paragraph}</div><div class="comments">${`<p>${paragraph}</p>`.repeat(5)}</div></div></main>${aboutSite(3)}`, 'https://example.org/2026/plain-text');
+  const first = JSON.stringify(f.capture().blocks || '');
+  assert(!first.includes('About this site'), 'Saved a section about the site as the article');
+  f.close();
+});
+test('Comments with nothing to read do not let the text beside them save', () => {
+  const f = fixture(`<main><div class="story">${essay}</div><div class="comments" aria-hidden="true">${`<p>${paragraph}${paragraph}</p>`.repeat(5)}</div></main>`, 'https://example.org/2026/plain-text');
+  assert(!!f.capture().error, 'Saved a page that was refused');
+  f.close();
+});
 test('An MDN reference includes its introduction, later examples and code inside the example element', () => {
   const f = fixture('<main id="content"><div><h1>Article elements</h1>'
     + '<section class="content-section"><p>An article represents a self-contained composition.</p></section></div>'

@@ -87,8 +87,8 @@
     || !document.querySelector(substackBody) && postArticles().length > 1;
   // What a site adds to a post: its comments, the related posts and share buttons WordPress plugins put in the post's own
   // body, and Nature's job ads.
-  const extras = '.comments, #comments, .comment, .comment-list, .commentlist, '
-    + '[class*="relatedposts" i], [class*="related-posts" i], [class*="related_posts" i], [class*="related-stories" i], [class*="related-articles" i], .yarpp, .yarpp-related, .crp_related, .wp_rp_wrap, .sharedaddy, .js-jobs-career-wrapper';
+  const comments = '.comments, #comments, .comment, .comment-list, .commentlist';
+  const extras = comments + ', [class*="relatedposts" i], [class*="related-posts" i], [class*="related_posts" i], [class*="related-stories" i], [class*="related-articles" i], .yarpp, .yarpp-related, .crp_related, .wp_rp_wrap, .sharedaddy, .js-jobs-career-wrapper';
   const heading = el => el.querySelector('h1, h2, h3, h4, h5, h6');
   // A card for another post: its heading links to another page of the site. Another query, as a live blog's updates have,
   // is still the same page.
@@ -276,18 +276,28 @@
     const root = pick(parts);
     if (!holds(root, parts)) return null;
     firstPick = core = root;
-    // Comments can hold more text than their post.
-    const own = parts.filter(({el}) => !inWidget(el));
-    if (!own.some(({el}) => root.contains(el))) {
-      const post = pick(own);
-      if (holds(post, own)) core = post;
-    }
-    const saved = article(core);
+    let saved = article(core);
     if (readable(saved) < 100) return core;
+    // Comments can hold more text than the post above them.
+    const box = root.closest(comments);
+    if (box && widget(box)) {
+      const others = parts.filter(({el}) => !inWidget(el)), post = pick(others);
+      if (!holds(post, others) || !(post.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING)) return core;
+      core = post;
+      saved = article(core);
+      if (readable(saved) < 100) return core = root;
+    }
+    const own = parts.filter(({el}) => core.contains(el) || !inWidget(el));
     // article() skips some elements, such as buttons and hidden ones, which can sit between the core and one around it.
     const keeps = el => {
       const {title, blocks} = article(el), text = blocks.map(b => b.text).join('\n');
-      return saved.blocks.every(b => b.kind === 'image' || b.text === title || text.includes(b.text));
+      let from = 0;
+      return saved.blocks.every(b => {
+        if (b.kind === 'image') return true;
+        const at = text.indexOf(b.text, from);
+        if (at >= 0) from = at + b.text.length;
+        return at >= 0 || b.text === title;
+      });
     };
     // An article can be split over elements side by side, each a section of it, so the best one holds only part of the
     // text. The element around them is the article when it holds at least a fifth more.
