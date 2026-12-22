@@ -274,7 +274,24 @@ public final class DocumentFilesTest {
         JSONObject noRoom = new JSONObject().put("blocks", new JSONArray().put(new JSONObject().put("kind", "image"))
             .put(image("https://example.org/b.png", "999.png")));
         assertNull(DocumentFiles.keepImages(old, noRoom, root, 100, true));
+        // A new inline image that saved doesn't make up for one that didn't.
+        JSONObject another = new JSONObject().put("blocks", new JSONArray().put(new JSONObject().put("kind", "image"))
+            .put(new JSONObject().put("kind", "image").put("file", "998.png")).put(image("https://example.org/b.png", "999.png")));
+        assertNull(DocumentFiles.keepImages(old, another, root, 100, true));
         JSONObject removed = new JSONObject().put("blocks", new JSONArray().put(image("https://example.org/b.png", "999.png")));
+        assertEquals(java.util.Collections.emptySet(), DocumentFiles.keepImages(old, removed, root, 100, true));
+    }
+
+    @Test public void anInlineImageThatNeverSavesDoesNotHoldUpdatesBack() throws Exception {
+        for (String name : new String[]{"0.png", "1.png"}) Files.write(new File(root, name).toPath(), new byte[]{1});
+        JSONObject placeholder = new JSONObject().put("kind", "image"), link = image("https://example.org/b.png", null);
+        JSONObject old = new JSONObject().put("blocks", new JSONArray().put(new JSONObject().put("kind", "image").put("file", "0.png"))
+            .put(placeholder).put(image("https://example.org/b.png", "1.png")));
+        JSONObject fresh = new JSONObject().put("blocks", new JSONArray().put(new JSONObject().put("kind", "image").put("file", "999.png"))
+            .put(placeholder).put(link));
+        assertEquals(java.util.Collections.singleton("1.png"), DocumentFiles.keepImages(old, fresh, root, 100, false));
+        // The author took the stored inline image out, and everything else downloaded.
+        JSONObject removed = new JSONObject().put("blocks", new JSONArray().put(placeholder).put(image("https://example.org/b.png", "998.png")));
         assertEquals(java.util.Collections.emptySet(), DocumentFiles.keepImages(old, removed, root, 100, true));
     }
 

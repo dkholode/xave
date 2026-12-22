@@ -89,25 +89,27 @@ final class DocumentFiles {
      * Gives fresh's images that have no file the one old stored for the same address, when images still holds it, each
      * file to one image. Returns the names it reused, or null when they don't fit in room bytes. Null too when fresh lacks
      * an image old stored and a download failed, so whole is false, since the page may show a placeholder in its slot.
+     * An inline image keeps no link, so when old stored any, fresh may not have more of them unsaved than old did.
      */
     static Set<String> keepImages(JSONObject old, JSONObject fresh, File images, long room, boolean whole) throws JSONException {
         Set<String> kept = new HashSet<>();
         for (String[] field : new String[][]{{"url", "file"}, {"video", "clip"}}) {
             Map<String, Deque<String>> stored = new HashMap<>();
             JSONArray before = old.getJSONArray("blocks"), after = fresh.getJSONArray("blocks");
+            int unsaved = 0;
             for (int i = 0; i < before.length(); i++) {
                 JSONObject block = before.optJSONObject(i);
-                String name = block == null ? "" : block.optString(field[1]);
+                if (block == null || !"image".equals(block.optString("kind"))) continue;
+                String name = block.optString(field[1]), link = block.optString(field[0]);
                 if ((ReaderDocument.imageFile(name) || ReaderDocument.clipFile(name)) && new File(images, name).isFile())
-                    stored.computeIfAbsent(block.optString(field[0]), link -> new ArrayDeque<>()).add(name);
+                    stored.computeIfAbsent(link, key -> new ArrayDeque<>()).add(name);
+                else if (link.isEmpty()) unsaved--;
             }
-            boolean unsaved = false;
             for (int i = 0; i < after.length(); i++) {
                 JSONObject block = after.optJSONObject(i);
                 if (block == null || !"image".equals(block.optString("kind"))) continue;
                 String link = block.optString(field[0]);
-                // An inline image keeps no link, so one that wasn't saved can't tell which stored file was its own.
-                if (link.isEmpty() && !block.has(field[1])) { unsaved = true; continue; }
+                if (link.isEmpty() && !block.has(field[1])) { unsaved++; continue; }
                 Deque<String> names = stored.get(link);
                 String name = names == null ? null : names.poll();
                 if (name == null || block.has(field[1])) continue;
@@ -117,8 +119,8 @@ final class DocumentFiles {
                 kept.add(name);
                 block.put(field[1], name);
             }
-            for (Map.Entry<String, Deque<String>> left : stored.entrySet())
-                if (!left.getValue().isEmpty() && (!whole || unsaved && left.getKey().isEmpty())) return null;
+            if (unsaved > 0 && stored.containsKey("")) return null;
+            if (!whole) for (Deque<String> left : stored.values()) if (!left.isEmpty()) return null;
         }
         return kept;
     }
