@@ -817,12 +817,12 @@
     const cards = several || widened ? [...root.querySelectorAll('article')].filter(card).concat(otherStories(root)) : [];
     // A post the page declares leaves out related posts, share buttons and comments too, unless they hold much of its text.
     // An author can give a section of their own such a name, so readers' comments need an entry and a box to reply in, and
-    // related posts several links to the site's other pages with no words beside them or series among them.
+    // related posts several links to the site's other pages with no words or code beside them or series among them.
     const added = el => {
       if (el.matches(comments)) return !!el.querySelector('form textarea') && [...el.querySelectorAll('.comment, [id^="comment-"]')]
         .some(entry => (entry.matches('.comment') || /^comment-\d/.test(entry.id)) && !entry.closest('form') && !entry.querySelector('form'));
       if (!el.matches('[class*="related" i]')) return true;
-      return [...el.querySelectorAll('a[href]')].filter(elsewhere).length > 2 && ![...el.querySelectorAll('h2, h3, h4, h5, h6, strong, b, a')].some(line => /\b(series|part|chapter)\b/i.test(line.textContent))
+      return [...el.querySelectorAll('a[href]')].filter(elsewhere).length > 2 && !el.querySelector('pre, table, blockquote') && ![...el.querySelectorAll('h2, h3, h4, h5, h6, strong, b, a')].some(line => /\b(series|part|chapter)\b/i.test(line.textContent))
         && ![...el.querySelectorAll('p')].some(p => !p.closest('a') && clean(p.textContent).length > [...p.querySelectorAll('a')].reduce((sum, a) => sum + a.textContent.length, 0) + 3);
     };
     if (!isX && !part && !several && !byText) cards.push(...[...root.querySelectorAll(extras)]
