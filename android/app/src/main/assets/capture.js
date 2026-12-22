@@ -130,12 +130,12 @@
   // these as tags: with rel="tag", in a box named for them, or in the address, as Medium does.
   const topicPath = /\/(t|tags?|topics?|categor(y|ies))\/[^/?#]+\/?([?#]|$)/i;
   function siteTags(root) {
-    const words = /[\p{L}\p{N}]/u, base = pageBase();
+    const words = /[\p{L}\p{N}]/u, base = pageBase(), boxes = new Map();
     const marked = a => {
       const box = a.closest('[class*="tags" i]');
-      return a.matches('[rel~="tag"], [href*="source=post_page---header_tags"], [href*="source=post_page---footer_tags"]')
-        || !!box && box !== root && root.contains(box) && clean(box.textContent).length < 400
-          && !box.querySelector('h2, h3, h4, p, dl, pre, table, blockquote, form');
+      if (box && !boxes.has(box)) boxes.set(box, box !== root && root.contains(box) && clean(box.textContent).length < 400
+        && !box.querySelector('h2, h3, h4, p, dl, pre, table, blockquote, form'));
+      return a.matches('[rel~="tag"], [href*="source=post_page---header_tags"], [href*="source=post_page---footer_tags"]') || !!box && boxes.get(box);
     };
     // A blog can sit on a subdomain of the site that holds its topics.
     const tags = new Set([...root.querySelectorAll('a[href]')].filter(a => {
@@ -150,8 +150,9 @@
     // The whole line goes, with the commas between its links, unless it holds a picture.
     const lines = new Map();
     return [...tags].flatMap(a => {
-      let line = a.closest('ul, ol') || a.parentElement;
-      while (line !== root && getComputedStyle(line).display === 'inline') line = line.parentElement;
+      let line = a.closest('ul, ol') || a.closest('p, dt, dd, td, h2, h3, h4, blockquote') || a.parentElement;
+      if (!root.contains(line)) line = a.parentElement;
+      while (line !== root && getComputedStyle(line).display.startsWith('inline')) line = line.parentElement;
       if (!lines.has(line)) lines.set(line, !only(line) ? null : line === root || line.querySelector('img') ? [] : [line]);
       const whole = lines.get(line);
       return !whole ? [] : whole.length ? whole : [a];
@@ -159,12 +160,12 @@
   }
   // A signup box is an email field with its button, under a line that offers a newsletter. A tutorial's form isn't one, nor is
   // a section of the post that ends in a signup form, such as "Get started".
-  const invites = /^((subscribe|sign up|join|get|stay|never miss)\b[^.!?:]*\b(newsletters?|your inbox)\b|(our |the )?newsletter$)/i;
+  const invites = /^((subscribe|sign up|join|get|stay|never miss)\b[^.!?:]*\b(newsletters?( subscribers)?|your inbox)|(our |the )?newsletter)\W*$/i;
   function signupBoxes(root) {
     return [...root.querySelectorAll('input[type="email"], input[name*="email" i], input[placeholder*="email" i]')].flatMap(field => {
       for (let box = field.parentElement; box && box !== root && clean(box.textContent).length <= 500; box = box.parentElement) {
         const lines = [...box.querySelectorAll('p, li')].map(line => clean(line.textContent));
-        if (box.matches(blogBody) || box.querySelector('pre, code, table, figure, blockquote, ' + endnotes + ', ' + blogBody)
+        if (box.matches(blogBody) || box.querySelector('ol, pre, code, table, figure, blockquote, ' + endnotes + ', ' + blogBody)
             || lines.some(line => line.length > 160) || (lines.join(' ').match(/[.!?](?=\s|$)|[\u3002\uff01\uff1f]/g) || []).length > 2) return [];
         if ([...box.querySelectorAll('button, input[type="submit"]')].some(b => /\b(subscri|sign (me )?up|join)/i.test(b.value || b.textContent)) && box.querySelectorAll('h2, h3, h4').length < 2
             && invites.test(clean(box.querySelector('h2, h3, h4, p')?.textContent)) && /subscri|newsletter/i.test(box.textContent)) return [box];
@@ -779,7 +780,7 @@
   }
 
   // A part, such as a comment, is read as it is: no title, no X post rules, and nothing cut after a body.
-  function article(given = null, {part = false, figures = null} = {}) {
+  function article(given = null, {part = false, figures = null, final = false} = {}) {
     const xArticle = isX && !part ? document.querySelector('[data-testid="twitterArticleReadView"]') : null;
     // Anonymous status pages render the Article inline, marked by data-article-part instead of test IDs.
     const xBody = isX && !part ? document.querySelector('[data-testid="twitterArticleRichTextView"], [data-article-part="body"]') : null;
@@ -811,8 +812,8 @@
     const cards = several || widened ? [...root.querySelectorAll('article')].filter(card).concat(otherStories(root)) : [];
     // A post the page declares leaves out the boxes a plugin adds to it, too. A class such as "related-articles" can be the
     // author's own.
-    if (!isX && !part && !several && !byText) cards.push(...[...root.querySelectorAll(plugins)].filter(widget));
-    const site = isX || part ? [] : siteTags(root).concat(signupBoxes(root));
+    const site = isX || !final ? [] : siteTags(root).concat(signupBoxes(root), several || byText ? [] : [...root.querySelectorAll(plugins)].filter(widget));
+    let removedAfter = false;
     if (widened) cards.push(...[...root.querySelectorAll(widgets)].filter(widget));
     // Starlight docs put their notes, tips, and cautions in an <aside> inside the page body. Tom's Hardware hides most of an
     // article's text from screen readers while it shows on the page.
@@ -849,6 +850,7 @@
     }
     function append(text, marks, context) {
       if (!text) return;
+      if (text.trim()) removedAfter = false;
       if (!pending.length) pendingContext = context;
       const last = pending[pending.length-1];
       if (last && ['bold','italic','code','url'].every(key => last[key] === marks[key])) last.text += text;
@@ -911,7 +913,8 @@
         if (figures) { const block = {kind: 'image', text: describe(node)}; blocks.push(block); figures.push({node, block}); }
         return;
       }
-      if (node.nodeType !== Node.ELEMENT_NODE || node.matches(excluded) && !questions.includes(node) || site.includes(node) || cards.includes(node) && !(widened && core.contains(node)) || !visible(node)) return;
+      if (node.nodeType !== Node.ELEMENT_NODE || node.matches(excluded) && !questions.includes(node) || cards.includes(node) && !(widened && core.contains(node)) || !visible(node)) return;
+      if (site.includes(node)) { removedAfter = true; return; }
       if (xArticle && (node.matches('[data-testid="twitter-article-title"]')
           || node.getAttribute('role') === 'group' && !xBody?.contains(node))) return;
       if (isX && !part && node !== root && !node.contains(xBody) && node.matches('article, [data-testid="tweet"], [data-testid="quoteTweet"]')) { flush(); blocks.push(quotePlaceholder(node)); return; }
@@ -974,38 +977,37 @@
     walk(root); flush();
     // A blog post often ends with the author asking you to subscribe, as a paragraph whose link starts with the invitation,
     // as in "Subscribe to my newsletter". "Subscriber growth" and code such as PushManager.subscribe() don't count.
-    while (!isX && !part && blocks[blocks.length-1]?.kind === 'text'
+    // Nor does a paragraph that only ends the post because the site's text after it went.
+    while (!isX && !part && !removedAfter && blocks[blocks.length-1]?.kind === 'text'
         && blocks[blocks.length-1].runs?.some(r => r.url && !r.code && /^subscrib(e|ing)\b/i.test(r.text.trim()))) blocks.pop();
     return {title, blocks};
   }
-  // What a post saves. readablePost() compares article()'s text before the site's labels go, since which go depends on
-  // the root.
+  // What a post saves. The site's own text goes only here, since what readablePost() compares to choose the post must not
+  // depend on it.
   function labelless(post, options) {
-    const result = article(post, options);
-    return isX ? result : {...result, blocks: withoutLabels(result.blocks)};
+    const result = article(post, {...options, final: true});
+    return isX ? result : {...result, blocks: withoutLabels(result.blocks, [...(post?.querySelectorAll('dt') || [])].map(term => clean(term.textContent)))};
   }
 
   // A line that is nothing but a site's own label. Only an ad's can sit inside the post. The others come before its second
-  // paragraph, since the first can be a subtitle, or after its last. A manual can name a command "Share", so one like that
-  // goes only from above the text. A label is the whole line, since an author can end on "Listen to your users".
+  // paragraph, since the first can be a subtitle, or after its last. A label is the whole line, since an author can end on
+  // "Listen to your users". A bare "Share" or "Comments" can be a command or a term the author explains, so it stays.
   const adLabel = /^advertisement$/i;
-  const siteLabel = new RegExp('^(' + ['\\d+ ?min(ute)?s? (read|listen)', '(top |view |no )?(\\d+ )?comments( yet)?( \\(\\d+\\))?', '(view )?1 comment',
+  const siteLabel = new RegExp('^(' + ['\\d+ ?min(ute)?s? (read|listen)', '(top |view |no )?\\d+ comments', 'no comments( yet)?', '(top )?comments \\(\\d+\\)', '(view )?1 comment',
     'share on (facebook|twitter|x|linkedin|flipboard|reddit|whatsapp)', 'listen to (this )?(article|essay|story)'].join('|') + ')$', 'i');
-  const buttonLabel = /^(share|follow us|copy link|[#/|])$/i;
-  function withoutLabels(blocks) {
+  function withoutLabels(blocks, terms) {
     const linked = b => (b.runs || []).filter(r => r.url).reduce((sum, r) => sum + r.text.trim().length, 0);
     const paragraph = b => ['code', 'table', 'quote'].includes(b.kind) || b.runs && b.kind !== 'heading' && b.text.length - linked(b) >= 100;
     const own = [...blocks.keys()].filter(i => paragraph(blocks[i]));
-    const first = own[1] ?? own[0], last = own[own.length - 1], heading = blocks.findIndex(b => b.kind === 'heading');
-    const top = heading < 0 ? own[0] : Math.min(own[0], heading);
+    const first = own[1] ?? own[0], last = own[own.length - 1];
     // The author introduces a line, such as "The board said:", answers a question with it, or gives it a heading.
     let after = false;
     return blocks.filter((b, i) => {
-      const introduced = after, label = b.kind === 'text' && !!b.runs && (adLabel.test(b.text) || siteLabel.test(b.text) || buttonLabel.test(b.text));
+      const introduced = after, label = b.kind === 'text' && !!b.runs && (adLabel.test(b.text) || siteLabel.test(b.text));
       if (b.runs && !label) after = b.kind === 'heading' || b.kind !== 'listItem' && /[:\uff1a?\uff1f]$/.test(b.text);
-      // A bold line or one of code is the author's.
-      if (!label || introduced || !siteLabel.test(b.text) && b.runs.every(r => r.bold || r.code)) return true;
-      return !(adLabel.test(b.text) || i < top || (i < first || i > last) && siteLabel.test(b.text));
+      // A term being defined, or a line of code, is the author's. So is a bold "Advertisement".
+      if (!label || introduced || terms.includes(b.text) || b.runs.every(r => r.code || r.bold && adLabel.test(b.text))) return true;
+      return !adLabel.test(b.text) && i >= first && i <= last;
     });
   }
 
