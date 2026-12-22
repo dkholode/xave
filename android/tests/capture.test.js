@@ -1462,6 +1462,7 @@ test('A preview beside other posts waits for you, but not a post whose whole tex
   const other = '<article><h3><a href="/other">Another post</a></h3><p>A teaser.</p></article>';
   const page = body => `${declared}<article><h1>The post</h1>${body}</article>${other}`;
   for (const [body, waits] of [[`<p>${paragraph}</p><div id="paywall-form"><p>This article is for subscribers only.</p></div>`, true],
+      [`<div class="article__teaser"><p>${paragraph}</p><h2>A turning point</h2></div><div id="registration-wall-site" class="app-access-wall"><h2>Log in or create an account to continue</h2></div>`, true],
       [`<div class="paywall-preview"><p>One idea.</p></div><p>This post is only for subscribers. Read all of it by subscribing below, for free, at any time.</p>`, true],
       [`<div class="site-paywall">${`<p>${paragraph}</p>`.repeat(3)}</div><p>Tags</p>`, false],
       [`<p>${paragraph}</p></article><ul><li><div class="hide-paywall-label"><a href="/next">Another story</a></div></li></ul><article><h3><a href="/third">A third post</a></h3>`, false]]) {
@@ -1475,6 +1476,12 @@ test('Questions that open their answers save with them', () => {
   const text = f.capture().blocks.map(b => b.kind + ':' + b.text);
   assert(text.includes('heading:Is it safe?') && text.includes('heading:Is it new?'), 'Lost a question: ' + JSON.stringify(text));
   assert(text.includes('heading:Notes') && !text.join().includes('Share') && !/Copy link|By Sam/.test(text.join()), 'Saved a button: ' + JSON.stringify(text));
+  f.close();
+});
+test('A heading split into letters to animate it still titles the post', () => {
+  const letters = [...'The post'].map(c => `<span style="display:block">${c}</span>`).join('');
+  const f = fixture(`${declared}<article><h1 aria-label="The post">${letters}</h1><p>${paragraph}</p></article><article><h3><a href="/other">Another post</a></h3><p>A teaser.</p></article>`);
+  assert(f.capture().title === 'The post', 'Titled ' + JSON.stringify(f.capture().title));
   f.close();
 });
 test('A post beside others is titled by the heading its page is, not a section', () => {

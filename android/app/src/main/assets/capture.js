@@ -85,9 +85,10 @@
   const postArticles = () => [...document.querySelectorAll('article')].filter(a => [...a.children].some(child => child.tagName !== 'HEADER'));
   const severalPosts = () => document.querySelectorAll(substackBody).length > 1
     || !document.querySelector(substackBody) && postArticles().length > 1;
-  // What a blog adds to a post: its comments, and the related posts and share buttons WordPress plugins put in the post's own body.
+  // What a site adds to a post: its comments, the related posts and share buttons WordPress plugins put in the post's own
+  // body, and Nature's job ads.
   const extras = '.comments, #comments, .comment, .comment-list, .commentlist, '
-    + '[class*="relatedposts" i], [class*="related-posts" i], [class*="related_posts" i], [class*="related-stories" i], [class*="related-articles" i], .yarpp, .yarpp-related, .crp_related, .wp_rp_wrap, .sharedaddy';
+    + '[class*="relatedposts" i], [class*="related-posts" i], [class*="related_posts" i], [class*="related-stories" i], [class*="related-articles" i], .yarpp, .yarpp-related, .crp_related, .wp_rp_wrap, .sharedaddy, .js-jobs-career-wrapper';
   const heading = el => el.querySelector('h1, h2, h3, h4, h5, h6');
   // A card for another post: its heading links to another page of the site. Another query, as a live blog's updates have,
   // is still the same page.
@@ -218,7 +219,7 @@
   // News sites without a feed name their gates in their own words, and Google asks a paid article to declare itself not
   // free, which it does even for a subscriber, who then decides whether to save. A news post beside others may have both a
   // feed and such a gate or declaration.
-  const meteredGate = '[class*="paywall" i], [id*="paywall" i], [class*="regwall" i]';
+  const meteredGate = '[class*="paywall" i], [id*="paywall" i], [class*="regwall" i], [id*="registration-wall" i], [class*="access-wall" i]';
   const paid = post => {
     if (paywalled(post)) return true;
     const beside = severalPosts();
@@ -681,7 +682,9 @@
     const named = lead && inTitle(lead) ? lead : null;
     const heading = isX ? document.querySelector('[data-testid="twitter-article-title"], [data-article-part="title"]')
       : substack ? document.querySelector('h1.post-title') : named || (root.tagName !== 'ARTICLE' && h1s.length === 1 ? h1s[0] : null);
-    const title = part ? '' : clean(heading?.innerText || h1?.innerText || document.title);
+    // An animated heading can put each letter in a box, and so on a line, of its own, and keep its text in a label.
+    const words = h => h && (/^\S\n/.test(h.innerText) && h.getAttribute('aria-label') || h.innerText);
+    const title = part ? '' : clean(words(heading) || words(h1) || document.title);
     // A blog can switch posts in place (a hash route or pushState), so its links follow the page as it is now.
     const here = isX ? source : location.href;
     // Relative links resolve as the page resolves them, which a <base> element changes.
