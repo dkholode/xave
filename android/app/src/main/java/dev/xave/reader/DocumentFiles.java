@@ -87,8 +87,8 @@ final class DocumentFiles {
 
     /**
      * Gives fresh's images that have no file the one old stored for the same address, when images still holds it, each
-     * file to one image. Returns the names it reused, or null when they don't fit in room bytes. Null too when a download
-     * failed, so whole is false, and fresh lacks an image old stored: the page may show a placeholder in its slot.
+     * file to one image. Returns the names it reused, or null when they don't fit in room bytes. Null too when fresh lacks
+     * an image old stored and a download failed, so whole is false, since the page may show a placeholder in its slot.
      */
     static Set<String> keepImages(JSONObject old, JSONObject fresh, File images, long room, boolean whole) throws JSONException {
         Set<String> kept = new HashSet<>();
@@ -101,21 +101,24 @@ final class DocumentFiles {
                 if ((ReaderDocument.imageFile(name) || ReaderDocument.clipFile(name)) && new File(images, name).isFile())
                     stored.computeIfAbsent(block.optString(field[0]), link -> new ArrayDeque<>()).add(name);
             }
+            boolean unsaved = false;
             for (int i = 0; i < after.length(); i++) {
                 JSONObject block = after.optJSONObject(i);
                 if (block == null || !"image".equals(block.optString("kind"))) continue;
                 String link = block.optString(field[0]);
+                // An inline image keeps no link, so one that wasn't saved can't tell which stored file was its own.
+                if (link.isEmpty() && !block.has(field[1])) { unsaved = true; continue; }
                 Deque<String> names = stored.get(link);
                 String name = names == null ? null : names.poll();
-                // An inline image keeps no link once stored, so one without a file can't tell which was its own.
-                if (name == null || link.isEmpty() || block.has(field[1])) continue;
+                if (name == null || block.has(field[1])) continue;
                 long size = new File(images, name).length();
                 if (size > room) return null;
                 room -= size;
                 kept.add(name);
                 block.put(field[1], name);
             }
-            if (!whole) for (Deque<String> left : stored.values()) if (!left.isEmpty()) return null;
+            for (Map.Entry<String, Deque<String>> left : stored.entrySet())
+                if (!left.getValue().isEmpty() && (!whole || unsaved && left.getKey().isEmpty())) return null;
         }
         return kept;
     }

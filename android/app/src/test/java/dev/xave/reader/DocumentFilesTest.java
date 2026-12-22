@@ -255,7 +255,7 @@ public final class DocumentFilesTest {
         assertEquals(java.util.Collections.emptySet(), DocumentFiles.keepImages(old, chartGone, root, 100, true));
     }
 
-    @Test public void anInlineImageStillInThePageIsNotDropped() throws Exception {
+    @Test public void anUpdateWithoutASavedInlineImageWaitsUnlessTheAuthorRemovedIt() throws Exception {
         for (String name : new String[]{"0.png", "1.png"}) Files.write(new File(root, name).toPath(), new byte[]{1});
         // A stored inline image has no link.
         JSONObject inline = new JSONObject().put("kind", "image").put("file", "0.png");
@@ -264,9 +264,18 @@ public final class DocumentFilesTest {
             .put(new JSONObject().put("kind", "image").put("file", "999.png")).put(image("https://example.org/b.png", null)));
         assertEquals(java.util.Collections.singleton("1.png"), DocumentFiles.keepImages(old, fresh, root, 100, false));
         assertFalse(fresh.getJSONArray("blocks").getJSONObject(0).has("file"));
-        fresh.getJSONArray("blocks").remove(1);
-        fresh.getJSONArray("blocks").getJSONObject(1).remove("file");
-        assertNull(DocumentFiles.keepImages(old, fresh, root, 100, false));
+        // Neither a page without it nor one whose inline image didn't save, such as a placeholder, has the stored one.
+        JSONObject without = new JSONObject().put("blocks", new JSONArray().put(image("https://example.org/b.png", null)));
+        assertNull(DocumentFiles.keepImages(old, without, root, 100, false));
+        JSONObject unsaved = new JSONObject().put("blocks", new JSONArray().put(new JSONObject().put("kind", "image"))
+            .put(image("https://example.org/b.png", null)));
+        assertNull(DocumentFiles.keepImages(old, unsaved, root, 100, false));
+        // It can also fail alone, when the page's other images fill the space.
+        JSONObject noRoom = new JSONObject().put("blocks", new JSONArray().put(new JSONObject().put("kind", "image"))
+            .put(image("https://example.org/b.png", "999.png")));
+        assertNull(DocumentFiles.keepImages(old, noRoom, root, 100, true));
+        JSONObject removed = new JSONObject().put("blocks", new JSONArray().put(image("https://example.org/b.png", "999.png")));
+        assertEquals(java.util.Collections.emptySet(), DocumentFiles.keepImages(old, removed, root, 100, true));
     }
 
     @Test public void aSavedImageStandsInForOnlyOneImage() throws Exception {
