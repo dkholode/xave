@@ -131,41 +131,53 @@
   const topicPath = /\/(t|tags?|topics?|categor(y|ies))\/[^/?#]+\/?([?#]|$)/i;
   const labels = [
     ['[data-testid="storyReadTime"], [class*="read-time" i], [class*="readtime" i], [class*="reading-time" i], [class*="readingtime" i]', /^\d+[ -]min(ute)?s? read$/i],
-    ['a[href*="#comment" i], a[href*="#respond" i]', /^\d+ comments?$/i],
     ['[data-testid="ad-label"], [class*="adunit" i] *', /^advertisement$/i],
   ];
+  const mediumTag = '[href*="source=post_page---header_tags"], [href*="source=post_page---footer_tags"]';
+  const inline = el => /^(inline|contents)/.test(getComputedStyle(el).display);
   function siteLines(root) {
-    const words = /[\p{L}\p{N}]/u, base = pageBase(), boxes = new Map();
+    const words = /[\p{L}\p{N}]/u, base = pageBase(), boxes = new Map(), bare = url => url.split('#')[0].replace(/\/$/, '');
     const tagged = a => {
       const box = a.closest('[class*="tags" i]');
       if (box && !boxes.has(box)) boxes.set(box, box !== root && root.contains(box) && clean(box.textContent).length < 400
         && !box.querySelector('h2, h3, h4, p, dl, pre, table, blockquote, form'));
-      return a.matches('[rel~="tag"], [href*="source=post_page---header_tags"], [href*="source=post_page---footer_tags"]') || !!box && boxes.get(box);
+      return a.matches('[rel~="tag"], ' + mediumTag) || !!box && boxes.get(box);
     };
     // A blog can sit on a subdomain of the site that holds its topics.
     const topic = a => {
       const to = topicPath.test(a.getAttribute('href')) && words.test(a.textContent) && tagged(a) && safeLink(a.getAttribute('href'), base);
       return !!to && ('.' + location.hostname).endsWith('.' + new URL(to).hostname);
     };
-    const structures = 'h1, h2, h3, h4, h5, h6, dl, figure, blockquote, table, pre';
-    const marks = new Set([...root.querySelectorAll('a[href]')].filter(topic)
+    const count = a => /^\d+ comments?$/i.test(clean(a.textContent)) && /#(comments|respond)$/.test(a.getAttribute('href'))
+      && bare(safeLink(a.getAttribute('href'), base) || '') === bare(location.href);
+    const structures = 'h1, h2, h3, h4, h5, h6, ol, dl, figure, blockquote, q, table, pre, code, kbd, samp';
+    const marks = new Set([...root.querySelectorAll('a[href]')].filter(a => topic(a) || count(a))
       .concat(...labels.map(([selector, text]) => [...root.querySelectorAll(selector)].filter(el => text.test(clean(el.textContent)))))
       .filter(el => !el.closest(structures) && !el.querySelector(structures + ', img')));
     const marked = el => { while (el && el !== root && !marks.has(el)) el = el.parentElement; return marks.has(el); };
+    // Only the marks between a site's links can sit beside them: a row of stars is a rating.
     const only = el => {
       const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-      while (texts.nextNode()) if (words.test(texts.currentNode.data) && !marked(texts.currentNode.parentElement)) return false;
+      while (texts.nextNode()) if (/[^\s\u200b,.:;\u00b7\u2022|\/#&\u2013\u2014-]/.test(texts.currentNode.data) && !marked(texts.currentNode.parentElement)) return false;
       return true;
     };
-    // An inline element shares its line, as does one in a row that has words of its own.
-    const shares = el => /^(inline|contents)/.test(getComputedStyle(el).display) || /flex|grid/.test(getComputedStyle(el.parentElement).display)
-      && [...el.parentElement.childNodes].some(node => node.nodeType === Node.TEXT_NODE && words.test(node.data));
+    // An inline element shares its line, as does one in a row with other words. A row can hold a byline beside a label or a
+    // Medium tag, which are the site's wherever they sit, unless the row has words of its own.
+    const rows = new Map();
+    const shares = (el, sure) => {
+      if (inline(el)) return true;
+      const row = el.parentElement;
+      if (!rows.has(row)) rows.set(row, !/flex|grid/.test(getComputedStyle(row).display) ? [false, false]
+        : [[...row.childNodes].some(node => node.nodeType === Node.TEXT_NODE && words.test(node.data)), !only(row)]);
+      return rows.get(row)[sure ? 0 : 1];
+    };
     // The whole line goes, with the commas between its links, unless it holds a picture or a player.
     const lines = new Map();
     return [...marks].flatMap(el => {
       let line = el.closest('ul, ol') || el.closest('p, td') || el;
       if (!root.contains(line)) line = el;
-      while (line !== root && shares(line)) line = line.parentElement;
+      const sure = !el.matches('a') || el.matches(mediumTag);
+      while (line !== root && shares(line, sure)) line = line.parentElement;
       if (!lines.has(line)) lines.set(line, !only(line) ? null : line === root || line.querySelector('img, picture, video, audio, iframe') ? [] : [line]);
       const whole = lines.get(line);
       return !whole ? [] : whole.length ? whole : [el];
@@ -512,7 +524,8 @@
   // a recipe's checkbox. Other clipped text can be all that says what a graphic shows, such as "4 out of 5 stars".
   const readerNote = /^([\s\p{P}\p{S}]*(this |external )?(link )?((will )?opens? )?(in )?(an? )?new (browser )?(tab|window)[\s\p{P}\p{S}]*|press enter or click to view image in full size|[\u25a2\u2610])$/iu;
   const clipped = el => {
-    if (el.childElementCount || !readerNote.test(clean(el.textContent))) return false;
+    const note = clean(el.textContent), link = el.closest('a[href]');
+    if (el.childElementCount || !readerNote.test(note) || /new /i.test(note) && (!link || clean(link.textContent) === note)) return false;
     const style = getComputedStyle(el), box = el.getBoundingClientRect(), sides = (style.clip.match(/-?[\d.]+px/g) || []).map(parseFloat);
     return /^(absolute|fixed)$/.test(style.position) && (sides.length === 4 && sides[2] - sides[0] <= 1 && sides[1] - sides[3] <= 1
       || /^inset\((50|100)%\)/.test(style.clipPath) || box.width <= 1 && box.height <= 1 && style.overflow !== 'visible');
@@ -923,7 +936,11 @@
         return;
       }
       if (node.nodeType !== Node.ELEMENT_NODE || node.matches(excluded) && !questions.includes(node) || cards.includes(node) && !(widened && core.contains(node)) || !visible(node)) return;
-      if (site.has(node) || final && !isX && clipped(node)) { cut = blocks.length; return; }
+      if (site.has(node) || final && !isX && clipped(node)) {
+        if (site.has(node) && !inline(node)) flush();
+        cut = blocks.length;
+        return;
+      }
       if (xArticle && (node.matches('[data-testid="twitter-article-title"]')
           || node.getAttribute('role') === 'group' && !xBody?.contains(node))) return;
       if (isX && !part && node !== root && !node.contains(xBody) && node.matches('article, [data-testid="tweet"], [data-testid="quoteTweet"]')) { flush(); blocks.push(quotePlaceholder(node)); return; }
