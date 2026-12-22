@@ -244,6 +244,10 @@
   const widgets = extras + ', .related-content, [class*="__related-content"]';
   const widget = el => el.matches(widgets) && !el.closest('pre, code') && !(el.id && el.querySelector(`a[href="#${CSS.escape(el.id)}"]`));
   const inWidget = el => { const near = el.closest(widgets); return !!near && widget(near); };
+  // An article can have a section of its own named "comments". Readers' comments name their parts too, or come
+  // with a form to reply.
+  const discussion = box => widget(box) && (!box.matches('.comments, #comments')
+    || [...box.querySelectorAll('[class*="comment" i], form textarea')].some(el => !el.closest('pre, code')));
   // The best element readablePost() found, and the one it widened to the whole article: the same, unless the best held only
   // comments.
   let firstPick = null, core = null;
@@ -280,7 +284,7 @@
     if (readable(saved) < 100) return core;
     // Comments can hold more text than the post above them.
     const box = root.closest(comments);
-    if (box && widget(box)) {
+    if (box && discussion(box)) {
       const others = parts.filter(({el}) => !inWidget(el)), post = pick(others);
       if (!holds(post, others) || !(post.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING)) return core;
       core = post;
@@ -290,7 +294,7 @@
     const own = parts.filter(({el}) => core.contains(el) || !inWidget(el));
     // article() skips some elements, such as buttons and hidden ones, which can sit between the core and one around it.
     const keeps = el => {
-      const {title, blocks} = article(el), text = blocks.map(b => b.text).join('\n');
+      const {title, blocks} = article(el), text = blocks.filter(b => b.kind !== 'image').map(b => b.text).join('\n');
       let from = 0;
       return saved.blocks.every(b => {
         if (b.kind === 'image') return true;

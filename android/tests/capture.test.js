@@ -1072,11 +1072,17 @@ test('An article beside a list of other posts saves without the list', () => {
   f.close();
 });
 test('A page without a feed saves its post, not the longer comments under it', () => {
-  const comments = Array.from({length: 12}, (_, i) => `<p>Comment ${i + 1}. ${paragraph}</p>`).join('');
+  const comments = Array.from({length: 12}, (_, i) => `<p class="comment-text">Comment ${i + 1}. ${paragraph}</p>`).join('');
   const f = fixture(`<main><div class="page"><h1>Why plain text lasts</h1><div class="story">${essay}</div><div class="comments">${comments}</div></div></main>`, 'https://example.org/2026/plain-text');
   const text = JSON.stringify(f.capture().blocks);
   assert(text.includes('Paragraph 1.') && text.includes('Paragraph 3.'), 'Lost the post');
   assert(!text.includes('Comment 1.'), 'Saved the comments');
+  f.close();
+});
+test('A page without a feed saves its post when only a reply form marks the longer comments under it', () => {
+  const f = fixture(`<main><div class="page"><h1>Why plain text lasts</h1><div class="story">${essay}</div><section id="comments"><form><textarea></textarea></form><div>${`<p>Reader. ${paragraph}</p>`.repeat(12)}</div></section></div></main>`, 'https://example.org/2026/plain-text');
+  const text = JSON.stringify(f.capture().blocks);
+  assert(text.includes('Paragraph 3.') && !text.includes('Reader.'), 'Saved the comments');
   f.close();
 });
 test('A split article with a few comments under it saves every section', () => {
@@ -1101,7 +1107,7 @@ test('A sectioned Substack post without a feed waits when a paywall sits beside 
   assert(f.summary().paywall === true, 'Did not wait for a tap');
   f.close();
 });
-const longComments = count => `<div class="comments">${Array.from({length: count}, (_, i) => `<p>Comment ${i + 1}. ${paragraph}${paragraph}</p>`).join('')}</div>`;
+const longComments = count => `<div class="comments">${Array.from({length: count}, (_, i) => `<p class="comment-text">Comment ${i + 1}. ${paragraph}${paragraph}</p>`).join('')}</div>`;
 test('A short closing section saves when longer comments follow the article', () => {
   const f = fixture(`<main><h1>Feature toggles</h1><div class="paper">${section('History', 6)}${section('Closing', 1)}${longComments(6)}</div></main>`, 'https://example.org/articles/toggles');
   const text = JSON.stringify(f.capture().blocks);
@@ -1151,6 +1157,19 @@ test('Widening an article keeps a section on comments that the page already save
   assert(text.includes('Strings 2.') && text.includes('Two dashes start one.'), 'Lost a section');
   f.close();
 });
+test('An article whose longest section is on comments is not replaced by the section before it', () => {
+  const f = fixture(`<main><h1>SQL syntax</h1>${section('Strings', 3)}<section id="comments"><h2>Comments</h2>${Array.from({length: 5}, (_, i) => `<p>Dashes ${i + 1}. ${paragraph}</p>`).join('')}<pre><code><span class="token comment">-- one</span></code></pre></section></main>`, 'https://docs.example.org/sql/syntax');
+  const text = JSON.stringify(f.capture().blocks);
+  assert(text.includes('Dashes 1.') && text.includes('Dashes 5.'), 'Lost the section on comments: ' + text.slice(0, 120));
+  f.close();
+});
+test('Image descriptions that repeat an article\'s text do not stand in for it', () => {
+  const lines = [1, 2, 3].map(n => `Step ${n}. ${paragraph.trim()}`);
+  const f = fixture(`<main><h1>Setup</h1><div aria-hidden="true"><div class="story">${lines.map(line => `<p>${line}</p>`).join('')}</div></div><div>${lines.map((line, i) => `<img src="https://example.org/${i}.png" alt="${line}" width="600" height="400">`).join('')}</div>${section('After', 1)}</main>`, 'https://example.org/setup');
+  const doc = f.capture();
+  assert(!doc.error && doc.blocks.some(b => b.kind === 'text' && b.text.startsWith('Step 3.')), 'Lost the text: ' + JSON.stringify(doc).slice(0, 160));
+  f.close();
+});
 test('A story inside a button keeps its text beside other text', () => {
   const f = fixture(`<main><h1>Why plain text lasts</h1><div class="lead"><p>Lead. ${paragraph}</p><p>Lead. ${paragraph}</p></div><button><div class="story">${essay}</div></button></main>`, 'https://example.org/2026/plain-text');
   assert(JSON.stringify(f.capture().blocks).includes('Paragraph 3.'), 'Lost the story');
@@ -1175,8 +1194,8 @@ test('An article whose body is named for its related posts is not replaced by, o
 });
 test('An article written in plain divs with comments under it is not replaced by a section about the site', () => {
   const f = fixture(`<main><div class="page"><h1>Why plain text lasts</h1><div>Opening. ${paragraph}</div><div>Ending. ${paragraph}</div><div class="comments">${`<p>${paragraph}</p>`.repeat(5)}</div></div></main>${aboutSite(3)}`, 'https://example.org/2026/plain-text');
-  const first = JSON.stringify(f.capture().blocks || '');
-  assert(!first.includes('About this site'), 'Saved a section about the site as the article');
+  const doc = f.capture();
+  assert(!doc.error && !JSON.stringify(doc.blocks).includes('About this site'), 'Refused it, or saved a section about the site as the article');
   f.close();
 });
 test('Comments with nothing to read do not let the text beside them save', () => {
