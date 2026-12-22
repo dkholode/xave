@@ -13,7 +13,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.zip.CRC32;
-import java.util.zip.Deflater;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -54,8 +53,6 @@ final class Epub {
         String href = imageHref("");
         int number = titles.size() + 1;
         for (Map.Entry<String, File> image : images.entrySet()) {
-            // Only an SVG gets smaller; the others are compressed already.
-            zip.setLevel(image.getKey().endsWith(".svg") ? Deflater.DEFAULT_COMPRESSION : Deflater.NO_COMPRESSION);
             zip.putNextEntry(new ZipEntry("OEBPS/" + href + image.getKey()));
             Files.copy(image.getValue().toPath(), zip);
             zip.closeEntry();
@@ -91,7 +88,6 @@ final class Epub {
     }
 
     private void write(String name, String text) throws IOException {
-        zip.setLevel(Deflater.DEFAULT_COMPRESSION);
         zip.putNextEntry(new ZipEntry(name));
         zip.write(text.getBytes(StandardCharsets.UTF_8));
         zip.closeEntry();

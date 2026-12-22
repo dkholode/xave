@@ -14,7 +14,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.zip.Deflater;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
@@ -39,8 +38,6 @@ final class LibraryBackup {
     private static final Pattern IMAGE = Pattern.compile("images/([0-9a-f-]{36})/(\\d{1,3}\\.(mp4|" + ReaderDocument.IMAGE_TYPES + "))");
     private static final Pattern NOTES = Pattern.compile("notes/([0-9a-f-]{36})\\.json");
     private static final Pattern FIGURE = Pattern.compile("notes/([0-9a-f-]{36})/(\\d{1,3}\\.(" + ReaderDocument.IMAGE_TYPES + "))");
-    // Already compressed, so compressing them again only takes time.
-    private static final Pattern COMPRESSED = Pattern.compile(".*\\.(png|jpg|gif|webp|avif|mp4)");
 
     /** Something past a limit read() holds a backup to. The message says what, for the person backing up. */
     static final class TooBig extends Exception {
@@ -332,7 +329,6 @@ final class LibraryBackup {
     private static void put(ZipOutputStream zip, String name, byte[] bytes, long time) throws Exception {
         ZipEntry entry = new ZipEntry(name);
         if (time > 0) entry.setTime(time);
-        zip.setLevel(COMPRESSED.matcher(name).matches() ? Deflater.NO_COMPRESSION : Deflater.DEFAULT_COMPRESSION);
         zip.putNextEntry(entry);
         zip.write(bytes);
         zip.closeEntry();
