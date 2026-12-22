@@ -113,9 +113,23 @@ test('A signup box inside a post is left out, but not a section that ends in a s
   has(texts, 'Get started', 'Install the queue first.', 'Here is the finished field:');
 });
 test('A declared post leaves out related stories, share buttons and comments, but not the author\'s own links and notes', () => {
-  const texts = saved(queuesPost(`<p>${paragraph.repeat(2)}</p><h2>More evidence</h2><ul><li><a href="/map">Flood map</a></li><li><a href="/log">Rescue log</a></li></ul><div class="comment"><p>My notes disagree.</p></div><p>${paragraph}</p><div class="sharedaddy"><p>Send to a friend</p></div><div><h3>Related</h3><ul><li><a href="/one">Another story</a></li><li><a href="/two">A third story</a></li></ul></div><section id="comments"><p>First!</p><textarea></textarea></section>`));
+  const texts = saved(queuesPost(`<p>${paragraph.repeat(2)}</p><h2>More evidence</h2><ul><li><a href="/map">Flood map</a></li><li><a href="/log">Rescue log</a></li></ul><div class="comment"><p>My notes disagree.</p></div><p>${paragraph}</p><div class="sharedaddy"><p>Send to a friend</p><a href="/share">Mail</a></div><div><h3>Related</h3><ul><li><a href="/one">Another story</a></li><li><a href="/two">A third story</a></li></ul></div><section id="comments"><p>First!</p><textarea></textarea></section>`));
   has(texts, 'More evidence', 'Flood map', 'Rescue log', 'My notes disagree.');
   lacks(texts, 'Send to a friend', 'Another story', 'A third story', 'First!');
+});
+test('A list or note of the author\'s is kept when it is named like a site\'s', () => {
+  const texts = saved(queuesPost(`<p>${paragraph.repeat(3)}</p><h2>Read next</h2><ul><li><a href="/one">Chapter one</a></li><li><a href="/two">Chapter two</a></li></ul><section><h2>Keep reading</h2><p>Skip part three.</p><ul><li><a href="/three">Chapter three</a></li><li><a href="/four">Chapter four</a></li></ul></section><div class="related-stories"><p>Correction: the date was wrong.</p></div><p>Which controls are missing?</p><ul><li>Share</li><li>Copy link</li></ul><ul><li><a href="https://github.com/topics/queues">Queue projects</a></li></ul>`));
+  has(texts, 'Chapter one', 'Skip part three.', 'Chapter four', 'Correction: the date was wrong.', 'Share', 'Copy link', 'Queue projects');
+});
+test('A site label beside unmarked sections does not cost the post one of them', () => {
+  const short = Array.from({length: 8}, (_, i) => `<p>Short paragraph ${i} says one more thing about the queue and its workers.</p>`).join('');
+  const texts = saved(fixture(`<meta property="og:type" content="article"><main><h1>Queues</h1><section><p>7 min read</p>${short}</section><section><p>Correction: the limit is ten.</p><p>${paragraph.repeat(2)}</p></section></main>`, 'https://example.org/blog/queues'));
+  has(texts, 'Correction: the limit is ten.');
+  lacks(texts, '7 min read');
+});
+test('A marked post body that opens with "Subscribe" and holds a form is not a signup box', () => {
+  const texts = saved(fixture(`<meta property="og:type" content="article"><article><h1>Queues</h1><div class="entry-content"><p>Subscribe to the newsletter service by sending it a POST request with the address in its body, then keep the token that it sends.</p><p>Try it here:</p><form><input type="email"><button>Send</button></form></div></article>`, 'https://example.org/blog/queues'));
+  has(texts, 'Try it here:');
 });
 test('A site\'s labels around a post are left out, but not an author\'s short lines', () => {
   const texts = saved(queuesPost(`<div><a href="/tag/python">Python</a></div><div>7 min read</div><div>Share</div><p>${paragraph}</p><p>${paragraph}</p><div>Advertisement</div><p>Comments</p><p>${paragraph}</p><p>詳しくは<a href="/t/42">こちら</a>をご覧ください。</p><ol><li>Follow us</li></ol><p>Listen to your users.</p><div>12 Comments</div>`));
