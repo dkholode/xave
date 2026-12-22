@@ -3999,7 +3999,7 @@ public class MainActivity extends Activity {
             });
         } else if ((request == 2 || request == 3) && result == RESULT_OK && data != null && data.getData() != null) {
             Uri target = data.getData();
-            files.execute(() -> {
+            Runnable work = () -> {
                 try {
                     int[] written = {0};
                     int count;
@@ -4024,7 +4024,10 @@ public class MainActivity extends Activity {
                     runOnUiThread(() -> error(request == 2 ? "Couldn't save the backup. " + (limit != null ? limit : "Check available storage.")
                         : "Couldn't read this backup. " + (limit != null ? limit : "Choose an Xave backup file.")));
                 }
-            });
+            };
+            if (request == 2) files.execute(work);
+            // Opening an item waits for a restore, since closing it would save its place over the one the restore brought.
+            else io.execute(() -> { try { files.submit(work).get(); } catch (Exception ignored) { } });
         }
     }
 

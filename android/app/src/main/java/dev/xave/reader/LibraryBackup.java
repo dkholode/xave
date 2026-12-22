@@ -132,9 +132,11 @@ final class LibraryBackup {
 
     /** Adds the library's articles that aren't in listed yet to both. */
     private static void list(File root, Set<String> listed, Collection<File> articles) {
-        File[] files = new File(root, "library").listFiles();
-        if (files != null) for (File file : files)
-            if (file.isFile() && ARTICLE.matcher("library/" + file.getName()).matches() && listed.add(file.getName())) articles.add(file);
+        synchronized (DocumentFiles.changing) {
+            File[] files = new File(root, "library").listFiles();
+            if (files != null) for (File file : files)
+                if (file.isFile() && ARTICLE.matcher("library/" + file.getName()).matches() && listed.add(file.getName())) articles.add(file);
+        }
     }
 
     /**
