@@ -152,25 +152,21 @@
     return [...tags].flatMap(a => {
       let line = a.closest('ul, ol') || a.closest('p, dt, dd, td, h2, h3, h4, blockquote') || a.parentElement;
       if (!root.contains(line)) line = a.parentElement;
-      while (line !== root && getComputedStyle(line).display.startsWith('inline')) line = line.parentElement;
+      while (line !== root && /^(inline|contents)/.test(getComputedStyle(line).display)) line = line.parentElement;
       if (!lines.has(line)) lines.set(line, !only(line) ? null : line === root || line.querySelector('img') ? [] : [line]);
       const whole = lines.get(line);
       return !whole ? [] : whole.length ? whole : [a];
     });
   }
-  // A signup box is an email field with its button, under a line that offers a newsletter. A tutorial's form isn't one, nor is
-  // a section of the post that ends in a signup form, such as "Get started".
-  const invites = /^((subscribe|sign up|join|get|stay|never miss)\b[^.!?:]*\b(newsletters?( subscribers)?|your inbox)|(our |the )?newsletter)\W*$/i;
+  // Medium's signup box: its email field under "Get <author>'s stories in your inbox". Other wording can be a tutorial's.
+  const invites = /^get .{1,100}['\u2019]s? stories in your inbox$/i;
   function signupBoxes(root) {
-    return [...root.querySelectorAll('input[type="email"], input[name*="email" i], input[placeholder*="email" i]')].flatMap(field => {
-      for (let box = field.parentElement; box && box !== root && clean(box.textContent).length <= 500; box = box.parentElement) {
-        const lines = [...box.querySelectorAll('p, li')].map(line => clean(line.textContent));
-        if (box.matches(blogBody) || box.querySelector('ol, pre, code, table, figure, blockquote, ' + endnotes + ', ' + blogBody)
-            || lines.some(line => line.length > 160) || (lines.join(' ').match(/[.!?](?=\s|$)|[\u3002\uff01\uff1f]/g) || []).length > 2) return [];
-        if ([...box.querySelectorAll('button, input[type="submit"]')].some(b => /\b(subscri|sign (me )?up|join)/i.test(b.value || b.textContent)) && box.querySelectorAll('h2, h3, h4').length < 2
-            && invites.test(clean(box.querySelector('h2, h3, h4, p')?.textContent)) && /subscri|newsletter/i.test(box.textContent)) return [box];
-      }
-      return [];
+    return [...root.querySelectorAll('h2, h3, h4')].filter(line => invites.test(clean(line.textContent))).flatMap(line => {
+      const field = [...root.querySelectorAll('input[type="email"], input[placeholder*="email" i]')]
+        .find(input => line.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING) || null;
+      let box = line;
+      while (box !== root && !box.contains(field)) box = box.parentNode;
+      return box !== root && clean(box.textContent).length <= 300 && !box.querySelector('pre, table, figure, blockquote') && box.querySelectorAll('h2, h3, h4').length < 2 ? [box] : [];
     });
   }
   // One page of a post split over several links to its other pages. The first page may have no number, so on a numbered
@@ -498,7 +494,7 @@
   const clean = s => (s || '').replace(/\u00a0/g, ' ').trim();
   // display:contents wrappers have no boxes of their own but still show their children.
   const visible = el => !!(el.getClientRects().length || getComputedStyle(el).display === 'contents')
-    && !['hidden', 'collapse'].includes(getComputedStyle(el).visibility) && (isX || !clipped(el));
+    && !['hidden', 'collapse'].includes(getComputedStyle(el).visibility);
   // A note that only a screen reader gets, clipped to nothing: that a link opens a new tab, how to enlarge a Medium image, or
   // a recipe's checkbox. Other clipped text can be all that says what a graphic shows, such as "4 out of 5 stars".
   const readerNote = /^(\W*(this |external )?(link )?((will )?opens? )?(in )?(an? )?new (browser )?(tab|window)\W*|press enter or click to view image in full size|[\u25a2\u2610])$/i;
@@ -813,7 +809,7 @@
     // A post the page declares leaves out the boxes a plugin adds to it, too. A class such as "related-articles" can be the
     // author's own.
     const site = isX || !final ? [] : siteTags(root).concat(signupBoxes(root), several || byText ? [] : [...root.querySelectorAll(plugins)].filter(widget));
-    let removedAfter = false;
+    let removedAfter = false, noted = -1;
     if (widened) cards.push(...[...root.querySelectorAll(widgets)].filter(widget));
     // Starlight docs put their notes, tips, and cautions in an <aside> inside the page body. Tom's Hardware hides most of an
     // article's text from screen readers while it shows on the page.
@@ -915,6 +911,7 @@
       }
       if (node.nodeType !== Node.ELEMENT_NODE || node.matches(excluded) && !questions.includes(node) || cards.includes(node) && !(widened && core.contains(node)) || !visible(node)) return;
       if (site.includes(node)) { removedAfter = true; return; }
+      if (final && !isX && clipped(node)) { noted = blocks.length; return; }
       if (xArticle && (node.matches('[data-testid="twitter-article-title"]')
           || node.getAttribute('role') === 'group' && !xBody?.contains(node))) return;
       if (isX && !part && node !== root && !node.contains(xBody) && node.matches('article, [data-testid="tweet"], [data-testid="quoteTweet"]')) { flush(); blocks.push(quotePlaceholder(node)); return; }
@@ -977,8 +974,8 @@
     walk(root); flush();
     // A blog post often ends with the author asking you to subscribe, as a paragraph whose link starts with the invitation,
     // as in "Subscribe to my newsletter". "Subscriber growth" and code such as PushManager.subscribe() don't count.
-    // Nor does a paragraph that only ends the post because the site's text after it went.
-    while (!isX && !part && !removedAfter && blocks[blocks.length-1]?.kind === 'text'
+    // Nor does a paragraph that only reads so because the site's text after it, or a note inside it, went.
+    while (!isX && !part && !removedAfter && noted !== blocks.length - 1 && blocks[blocks.length-1]?.kind === 'text'
         && blocks[blocks.length-1].runs?.some(r => r.url && !r.code && /^subscrib(e|ing)\b/i.test(r.text.trim()))) blocks.pop();
     return {title, blocks};
   }
@@ -986,16 +983,16 @@
   // depend on it.
   function labelless(post, options) {
     const result = article(post, {...options, final: true});
-    return isX ? result : {...result, blocks: withoutLabels(result.blocks, [...(post?.querySelectorAll('dt') || [])].map(term => clean(term.textContent)))};
+    return isX ? result : {...result, blocks: withoutLabels(result.blocks, [...(post?.querySelectorAll('dt, dd') || [])].map(line => clean(line.textContent).replace(/\s+/g, ' ')))};
   }
 
   // A line that is nothing but a site's own label. Only an ad's can sit inside the post. The others come before its second
   // paragraph, since the first can be a subtitle, or after its last. A label is the whole line, since an author can end on
-  // "Listen to your users". A bare "Share" or "Comments" can be a command or a term the author explains, so it stays.
+  // "Listen to your users". "Share on X" or a bare "Comments" can be a command or a term the author explains, so it stays.
   const adLabel = /^advertisement$/i;
   const siteLabel = new RegExp('^(' + ['\\d+ ?min(ute)?s? (read|listen)', '(top |view |no )?\\d+ comments', 'no comments( yet)?', '(top )?comments \\(\\d+\\)', '(view )?1 comment',
-    'share on (facebook|twitter|x|linkedin|flipboard|reddit|whatsapp)', 'listen to (this )?(article|essay|story)'].join('|') + ')$', 'i');
-  function withoutLabels(blocks, terms) {
+    'listen to (this )?(article|essay|story)'].join('|') + ')$', 'i');
+  function withoutLabels(blocks, defined) {
     const linked = b => (b.runs || []).filter(r => r.url).reduce((sum, r) => sum + r.text.trim().length, 0);
     const paragraph = b => ['code', 'table', 'quote'].includes(b.kind) || b.runs && b.kind !== 'heading' && b.text.length - linked(b) >= 100;
     const own = [...blocks.keys()].filter(i => paragraph(blocks[i]));
@@ -1005,8 +1002,8 @@
     return blocks.filter((b, i) => {
       const introduced = after, label = b.kind === 'text' && !!b.runs && (adLabel.test(b.text) || siteLabel.test(b.text));
       if (b.runs && !label) after = b.kind === 'heading' || b.kind !== 'listItem' && /[:\uff1a?\uff1f]$/.test(b.text);
-      // A term being defined, or a line of code, is the author's. So is a bold "Advertisement".
-      if (!label || introduced || terms.includes(b.text) || b.runs.every(r => r.code || r.bold && adLabel.test(b.text))) return true;
+      // A definition, or a line of code or in bold, is the author's.
+      if (!label || introduced || defined.includes(b.text) || b.runs.every(r => r.code || r.bold)) return true;
       return !adLabel.test(b.text) && i >= first && i <= last;
     });
   }
