@@ -64,7 +64,7 @@ During the import:
 
 ## Paid posts
 
-A paid Substack or Ghost post that shows only its free part waits for you. Sign in with the link on the page to save all of it. If the free part is long enough to save, you can tap **Capture** to save just that. A news article that its site marks as paid waits the same way, even when all of it shows.
+A paid Substack or Ghost post that shows only its free part waits for you. Sign in with the link on the page to save all of it. If the free part is long enough to save, you can tap **Capture** to save just that. A news article that its site marks as paid, or that shows a paywall, can wait the same way, even when all of it shows. Xave doesn't recognize every paywall, so some previews save by themselves.
 
 ## Fix a capture
 

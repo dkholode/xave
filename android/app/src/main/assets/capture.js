@@ -129,18 +129,19 @@
   const split = post => [...post.querySelectorAll('a[href]')].some(a => {
     // Resolving every link of a long post is slow.
     const href = a.getAttribute('href');
-    if (!/(^|\/)\d{1,2}\/?(#|$)|[?&]page=\d/.test(href)) return false;
+    if (!/(^|\/)\d{1,2}\/?([?#]|$)|[?&]page=\d/.test(href)) return false;
     const url = new URL(safeLink(href, pageBase()) || location.href);
     const here = location.pathname.replace(/(\/page)?\/\d{1,2}\/?$/, '').replace(/\/+$/, '');
+    const rest = url.pathname.slice(here.length);
     return url.origin === location.origin && url.pathname.startsWith(here)
-      && /^((\/page)?\/\d{1,2}\/?|\/?\?(.*&)?page=\d+(&.*)?)$/.test(url.pathname.slice(here.length) + url.search);
+      && (/^(\/page)?\/\d{1,2}\/?$/.test(rest) || /^\/?$/.test(rest) && /[?&]page=\d/.test(url.search));
   });
   // The post among a page's several <article>s, when the others are comments, sit beside the page's content, or are cards.
   // Anything else, such as a live blog's updates or a roundup's items, may be part of the post, so the page then holds none.
   function mainArticle() {
     // A site's front page can hold an introduction beside its posts.
-    const canonical = document.querySelector('link[rel="canonical"]')?.href;
-    if ([location.href, canonical].some(url => url && route(url) === location.origin)) return null;
+    const canonical = document.querySelector('link[rel="canonical"][href]');
+    if ([location.href, canonical && safeLink(canonical.getAttribute('href'), pageBase())].some(url => url && route(url) === location.origin)) return null;
     const aside = extras + ', aside, ' + pageChrome;
     const all = postArticles().filter(a => !a.closest(aside));
     const outer = outermost(all), candidates = outer.filter(a => !card(a)), post = candidates[0];

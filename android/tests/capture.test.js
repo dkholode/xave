@@ -1440,7 +1440,7 @@ test('A news article saves with the answers in its body and without the headline
 });
 test('A post split over several pages is refused, but not one that links to the next post', () => {
   const page = link => `${declared}<article><h1>The post</h1>${`<p>${paragraph}</p>`.repeat(5)}<a rel="next" href="${link}">Next</a></article><article><h3><a href="/other">Another post</a></h3><p>A teaser.</p></article>`;
-  for (const link of ['/post/2', '/post/page/2/', '/post?page=2']) {
+  for (const link of ['/post/2', '/post/page/2/', '/post?page=2', '/post/2/?utm_source=pages']) {
     const f = fixture(page(link));
     assert(!!f.capture().error, 'Saved one page of several, with ' + link);
     f.close();
@@ -1572,6 +1572,9 @@ test('A site\'s front page is refused beside its posts, but not a post the front
   const linked = fixture('<link rel="canonical" href="https://example.org/">' + page, 'https://example.org/?ref=a');
   assert(!!linked.capture().error, 'Saved a front page that a link gave a query');
   linked.close();
+  const broken = fixture('<link rel="canonical" href="https://[">' + page, 'https://example.org/post');
+  assert(broken.capture().title === 'The post', 'Refused a post whose canonical address is broken');
+  broken.close();
   for (const [url, refused] of [['https://example.org/', true], ['https://example.org/?utm_source=x', true], ['https://example.org/?p=12', false], ['https://example.org/#/post', false]]) {
     const f = fixture(page, url);
     assert(!!f.capture().error === refused, (refused ? 'Saved ' : 'Refused ') + url);
