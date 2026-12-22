@@ -87,8 +87,8 @@
     || !document.querySelector(substackBody) && postArticles().length > 1;
   // What a site adds to a post: its comments, the related posts and share buttons WordPress plugins put in the post's own
   // body, and Nature's job ads.
-  const extras = '.comments, #comments, .comment, .comment-list, .commentlist, '
-    + '[class*="relatedposts" i], [class*="related-posts" i], [class*="related_posts" i], [class*="related-stories" i], [class*="related-articles" i], .yarpp, .yarpp-related, .crp_related, .wp_rp_wrap, .sharedaddy, .js-jobs-career-wrapper';
+  const comments = '.comments, #comments, .comment, .comment-list, .commentlist';
+  const extras = comments + ', [class*="relatedposts" i], [class*="related-posts" i], [class*="related_posts" i], [class*="related-stories" i], [class*="related-articles" i], .yarpp, .yarpp-related, .crp_related, .wp_rp_wrap, .sharedaddy, .js-jobs-career-wrapper';
   const heading = el => el.querySelector('h1, h2, h3, h4, h5, h6');
   // A card for another post: its heading links to another page of the site. Another query, as a live blog's updates have,
   // is still the same page.
@@ -229,14 +229,24 @@
   // feed and such a gate or declaration.
   const meteredGate = '[class*="paywall" i], [id*="paywall" i], [class*="regwall" i], [id*="registration-wall" i], [class*="access-wall" i]';
   const paid = post => {
-    if (paywalled(post)) return true;
+    const marked = post === blogPost();
+    // Widening a post doesn't change whether it is paid.
+    if (paywalled(marked ? post : firstPick)) return true;
     const beside = severalPosts();
-    if (post === blogPost() && !beside) return false;
+    if (marked && !beside) return false;
     // A site can also name the box around a whole article for its paywall, or a listed story's label.
     const other = gate => beside && (gate.closest('a, li') || gate.innerText.length * 2 >= post.innerText.length);
     return [...document.querySelectorAll('script[type="application/ld+json"]')].some(s => /"isAccessibleForFree"\s*:\s*"?false/i.test(s.textContent))
       || [...document.querySelectorAll(meteredGate)].some(gate => !gate.closest(pageChrome) && !gate.parentElement?.closest('aside') && shownGate(gate) && !other(gate));
   };
+  // Comments and related posts beside a post found by its text. A highlighted comment in code is neither, nor is a section
+  // on comments that links to itself.
+  const widgets = extras + ', .related-content, [class*="__related-content"]';
+  const widget = el => el.matches(widgets) && !el.closest('pre, code') && !(el.id && el.querySelector(`a[href="#${CSS.escape(el.id)}"]`));
+  const inWidget = el => { const near = el.closest(widgets); return !!near && widget(near); };
+  // The best element readablePost() found, and the one it widened to the whole article: the same, unless the best held only
+  // comments.
+  let firstPick = null, core = null;
   // A page with neither a feed nor an article declaration can still hold one article: the element whose paragraphs, list
   // items, and code hold the most text, as Readability scores it, with its <article> if it has one. Too little text, or
   // headings that link to other pages, as an index's do, mean it holds none.
@@ -246,22 +256,61 @@
         && !el.closest(pageChrome + ', aside, form, header') && visible(el))
       .map(el => ({el, length: clean(el.innerText).length, linked: [...el.querySelectorAll('a')].reduce((sum, a) => sum + clean(a.innerText).length, 0)}))
       .filter(({length, linked}) => length >= 25 && linked <= length / 2);
-    const scores = new Map();
-    parts.forEach(({el, length}) => {
-      const score = 1 + Math.min(length / 100, 3);
-      [el.parentElement, el.parentElement?.parentElement].forEach((up, i) => {
-        if (up && up !== document.body && up !== document.documentElement) scores.set(up, (scores.get(up) || 0) + score / (i + 1));
+    const pick = from => {
+      const scores = new Map();
+      from.forEach(({el, length}) => {
+        const score = 1 + Math.min(length / 100, 3);
+        [el.parentElement, el.parentElement?.parentElement].forEach((up, i) => {
+          if (up && up !== document.body && up !== document.documentElement) scores.set(up, (scores.get(up) || 0) + score / (i + 1));
+        });
       });
-    });
-    let best = null;
-    scores.forEach((score, el) => { if (!best || score > scores.get(best)) best = el; });
-    const root = best && (best.closest('article') || best);
-    const inside = root ? parts.filter(({el}) => root.contains(el)) : [];
-    if (inside.length < 3 || inside.reduce((sum, {length}) => sum + length, 0) < 500) return null;
-    const here = location.href.split('#')[0];
-    const elsewhere = [...root.querySelectorAll('h1 a[href], h2 a[href], h3 a[href], h4 a[href]')]
-      .filter(a => (safeLink(a.getAttribute('href'), pageBase()) || here).split('#')[0] !== here);
-    return elsewhere.length >= 3 ? null : root;
+      let best = null;
+      scores.forEach((score, el) => { if (!best || score > scores.get(best)) best = el; });
+      return best && (best.closest('article') || best);
+    };
+    const size = (el, from) => from.reduce((sum, part) => el.contains(part.el) ? sum + part.length : sum, 0);
+    const base = pageBase(), here = location.href.split('#')[0];
+    const holds = (el, from) => !!el && from.filter(part => el.contains(part.el)).length >= 3 && size(el, from) >= 500
+      && [...el.querySelectorAll('h1 a[href], h2 a[href], h3 a[href], h4 a[href]')]
+        .filter(a => (from === parts || !inWidget(a)) && (safeLink(a.getAttribute('href'), base) || here).split('#')[0] !== here).length < 3;
+    const root = pick(parts);
+    if (!holds(root, parts)) return null;
+    firstPick = core = root;
+    let saved = article(core);
+    if (readable(saved) < 100) return core;
+    // Comments can hold more text than the post above them.
+    const box = root.closest(comments);
+    // An article can have a section of its own named "comments". Readers' comments have nearly all their text in parts
+    // named for them too, or come with an empty box to reply in.
+    const prose = parts.filter(({el}) => box?.contains(el) && !el.matches('pre') && !el.querySelector('p, pre, li, blockquote, td'));
+    const inComment = ({el}) => { const near = el.closest('[class*="comment" i]'); return near !== box && box.contains(near); };
+    const discussion = () => !box.matches('.comments, #comments') || size(box, prose.filter(inComment)) > 0.9 * size(box, prose)
+      || [...box.querySelectorAll('textarea:is([id*="comment" i], [name*="comment" i])')].some(field => !field.value.trim());
+    if (box && widget(box) && discussion()) {
+      const others = parts.filter(({el}) => !inWidget(el)), post = pick(others);
+      if (!holds(post, others) || !(post.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING)) return core;
+      core = post;
+      saved = article(core);
+      if (readable(saved) < 100) return core = root;
+    }
+    const own = parts.filter(({el}) => core.contains(el) || !inWidget(el));
+    // article() skips some elements, such as buttons and hidden ones, which can sit between the core and one around it.
+    const keeps = el => {
+      const whole = article(el), text = whole.blocks.filter(b => b.kind !== 'image').map(b => b.text).join('\n');
+      let from = 0;
+      return readable(whole) >= 100 && saved.blocks.every(b => {
+        if (b.kind === 'image') return true;
+        const at = text.indexOf(b.text, from);
+        if (at >= 0) from = at + b.text.length;
+        return at >= 0;
+      });
+    };
+    // An article can be split over elements side by side, each a section of it, so the best one holds only part of the
+    // text. The element around them is the article when it holds at least a fifth more.
+    let post = core;
+    if (core.tagName !== 'ARTICLE') for (let up = core.parentElement; up && up !== document.body; up = up.parentElement)
+      if (size(up, own) >= 1.2 * size(post, own) && holds(up, own) && keeps(up)) post = up;
+    return post;
   }
 
   // Some sites hold a post with its comments, or a video's transcript, instead of one article. sitePage() returns what such a
@@ -679,17 +728,19 @@
     // Anonymous status pages render the Article inline, marked by data-article-part instead of test IDs.
     const xBody = isX && !part ? document.querySelector('[data-testid="twitterArticleRichTextView"], [data-article-part="body"]') : null;
     const root = given || (isX ? xArticle || xBody : blogPost() || readablePost());
-    const substack = root.matches(substackBody);
+    // Widening a post doesn't change its title: a heading around it can name the site.
+    const titled = !isX && !part && root !== blogPost() && core || root;
+    const substack = titled.matches(substackBody);
     // Substack's title sits above its post body, outside root, as does the title of a post without <article>: the page's
     // only h1. A post without an h1 of its own, where that h1 names the site or book, is titled by its first heading when
     // the tab's title holds it.
     const h1s = document.querySelectorAll('h1');
     const several = !isX && !part && !substack && postArticles().length > 1;
-    const h1 = root.querySelector('h1'), inTitle = h => document.title.toLowerCase().includes(clean(h.innerText).toLowerCase());
-    const lead = !isX && !part && !substack && (!h1 || several && !inTitle(h1)) && [...root.querySelectorAll('h2, h3')].find(h => visible(h) && clean(h.innerText));
+    const h1 = titled.querySelector('h1'), inTitle = h => document.title.toLowerCase().includes(clean(h.innerText).toLowerCase());
+    const lead = !isX && !part && !substack && (!h1 || several && !inTitle(h1)) && [...titled.querySelectorAll('h2, h3')].find(h => visible(h) && clean(h.innerText));
     const named = lead && inTitle(lead) ? lead : null;
     const heading = isX ? document.querySelector('[data-testid="twitter-article-title"], [data-article-part="title"]')
-      : substack ? document.querySelector('h1.post-title') : named || (root.tagName !== 'ARTICLE' && h1s.length === 1 ? h1s[0] : null);
+      : substack ? document.querySelector('h1.post-title') : named || (titled.tagName !== 'ARTICLE' && h1s.length === 1 ? h1s[0] : null);
     // An animated heading can put each letter in a box, and so on a line, of its own, and keep its text in a label.
     const words = h => h && (/^\S\n/.test(h.innerText) && h.getAttribute('aria-label') || h.innerText);
     const title = part ? '' : clean(words(heading) || words(h1) || document.title);
@@ -698,12 +749,15 @@
     // Relative links resolve as the page resolves them, which a <base> element changes.
     const base = document.querySelector('base[href]') ? document.baseURI : here;
     const blocks = [];
-    // The post among several <article>s leaves out these extras, and the cards and lists of other stories it holds.
-    const cards = several ? [...root.querySelectorAll('article')].filter(card).concat(otherStories(root)) : [];
+    // The post among several <article>s leaves out these extras, and the cards and lists of other stories it holds. So does
+    // the element around a post found by its text, which can hold more than the post.
+    const byText = !isX && !part && !several && root !== blogPost(), widened = byText && root !== core;
+    const cards = several || widened ? [...root.querySelectorAll('article')].filter(card).concat(otherStories(root)) : [];
+    if (widened) cards.push(...[...root.querySelectorAll(widgets)].filter(widget));
     // Starlight docs put their notes, tips, and cautions in an <aside> inside the page body. Tom's Hardware hides most of an
     // article's text from screen readers while it shows on the page.
     const excluded = 'nav,footer,aside:not(.starlight-aside),.sl-heading-wrapper > .sl-anchor-link,script,style,noscript,form,button,[role="navigation"],[hidden],[aria-hidden="true"]:not(.kiosq-b)'
-      + (isX ? '' : ',' + signupWidgets) + (several ? ',' + extras : '') + (!isX && !part && !several && root !== blogPost() ? ',' + meteredGate : '') + (substack ? ',.subscription-widget-wrap,.button-wrapper' : '');
+      + (isX ? '' : ',' + signupWidgets) + (several ? ',' + extras : '') + (byText ? ',' + meteredGate : '') + (substack ? ',.subscription-widget-wrap,.button-wrapper' : '');
     // A button can hold a question that opens its answer.
     const questions = several ? [...root.querySelectorAll('button')].filter(b => {
       const asked = b.querySelector('h2, h3, h4, h5, h6') || b.closest('h2, h3, h4, h5, h6');
@@ -797,12 +851,14 @@
         if (figures) { const block = {kind: 'image', text: describe(node)}; blocks.push(block); figures.push({node, block}); }
         return;
       }
-      if (node.nodeType !== Node.ELEMENT_NODE || node.matches(excluded) && !questions.includes(node) || cards.includes(node) || !visible(node)) return;
+      if (node.nodeType !== Node.ELEMENT_NODE || node.matches(excluded) && !questions.includes(node) || cards.includes(node) && !(widened && core.contains(node)) || !visible(node)) return;
       if (xArticle && (node.matches('[data-testid="twitter-article-title"]')
           || node.getAttribute('role') === 'group' && !xBody?.contains(node))) return;
       if (isX && !part && node !== root && !node.contains(xBody) && node.matches('article, [data-testid="tweet"], [data-testid="quoteTweet"]')) { flush(); blocks.push(quotePlaceholder(node)); return; }
       const tag = node.tagName;
       if (/^H[1-6]$/.test(tag) && !skippedTitle && clean(node.innerText) === title) { skippedTitle = true; return; }
+      // A post titled by its tab, such as "Post - Site", can have either name in an h1 above it.
+      if (tag === 'H1' && widened && !core.contains(node) && clean(node.innerText) && title.includes(clean(node.innerText))) return;
       if (tag === 'IMG') {
         if (emoji(node)) { append(node.alt, marks, context); return; }
         // naturalWidth stays 0 until a lazy image loads, so an unloaded one is judged by its layout width instead.
@@ -926,7 +982,7 @@
     if (readable(result) < 100)
       return JSON.stringify({error:'Not enough text to save. Wait for the page to load, then try again.'});
     // A blog keeps no state between polls, so its source is the page as it is now, including a route in its fragment.
-    held = {doc: {...result, source: isX ? source : location.href, ...(isX ? {} : feedOf()), ...readTime(post)}, figures};
+    held = {doc: {...result, source: isX ? source : location.href, ...(isX ? {} : feedOf()), ...readTime(post && post !== blogPost() ? core : post)}, figures};
     figures.forEach(({node}) => draw(node));
     drawUntil = Date.now() + 4000;
     return finish(false);
