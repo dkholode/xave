@@ -196,37 +196,15 @@
   // A page with neither a feed nor an article declaration can still hold one article: the element whose paragraphs, list
   // items, and code hold the most text, as Readability scores it, with its <article> if it has one. Too little text, or
   // headings that link to other pages, as an index's do, mean it holds none.
-  // An old page can hold its whole text in one table cell or box, so when that finds nothing, blank lines there break it
-  // into paragraphs. A forum's posts look the same, so the box must hold most of the page and be the only one of its class,
-  // and the page can't be one of several, as the last page of a thread may hold one reply.
   function readablePost() {
     if (isX || severalPosts()) return null;
-    const post = mostReadable([]);
-    if (post) return post;
-    if (document.querySelector('a[rel~="prev"], a[rel~="next"], [class*="pagination" i] a, [class*="pagenav" i] a, .pagelinks a')) return null;
-    const broken = [...new Set([...document.querySelectorAll('br + br')].map(br => br.closest('p, td') || br.parentElement))]
-      .filter(el => !el.closest('pre, li, blockquote') && !el.querySelector('table, p, li, pre'));
-    const essay = broken.length ? mostReadable(broken) : null;
-    // Formatting around the text doesn't tell its box, which is the nearest block with a class.
-    const repeated = el => {
-      let box = el;
-      while (box && (!box.classList.length || getComputedStyle(box).display === 'inline')) box = box.parentElement;
-      // One post can have a class more than the others, such as a highlight. Around the text, a class can be any layout's.
-      const names = !box ? [] : essay.contains(box) ? [...box.classList] : [box.className];
-      return names.some(name => [...document.getElementsByClassName(name)].some(other => other !== box && !essay.contains(other)));
-    };
-    return essay && clean(essay.innerText).length * 2 > clean(document.body.innerText).length
-      && ![essay, ...broken.filter(el => essay.contains(el))].some(repeated) ? essay : null;
-  }
-  function mostReadable(broken) {
-    const paragraphs = el => (broken.includes(el) ? el.innerText.split(/\n\s*\n/) : [el.innerText]).map(text => clean(text).length).filter(n => n >= 25);
-    const parts = [...new Set([...document.querySelectorAll('p, pre, li, blockquote, td'), ...broken])].filter(el => !(el.matches('td') && el.querySelector('table, p, li, pre'))
+    const parts = [...document.querySelectorAll('p, pre, li, blockquote, td')].filter(el => !(el.matches('td') && el.querySelector('table, p, li, pre'))
         && !el.closest(pageChrome + ', aside, form, header') && visible(el))
-      .map(el => ({el, length: clean(el.innerText).length, paragraphs: paragraphs(el), linked: [...el.querySelectorAll('a')].reduce((sum, a) => sum + clean(a.innerText).length, 0)}))
+      .map(el => ({el, length: clean(el.innerText).length, linked: [...el.querySelectorAll('a')].reduce((sum, a) => sum + clean(a.innerText).length, 0)}))
       .filter(({length, linked}) => length >= 25 && linked <= length / 2);
     const scores = new Map();
-    parts.forEach(({el, paragraphs}) => {
-      const score = paragraphs.reduce((sum, length) => sum + 1 + Math.min(length / 100, 3), 0);
+    parts.forEach(({el, length}) => {
+      const score = 1 + Math.min(length / 100, 3);
       [el.parentElement, el.parentElement?.parentElement].forEach((up, i) => {
         if (up && up !== document.body && up !== document.documentElement) scores.set(up, (scores.get(up) || 0) + score / (i + 1));
       });
@@ -235,7 +213,7 @@
     scores.forEach((score, el) => { if (!best || score > scores.get(best)) best = el; });
     const root = best && (best.closest('article') || best);
     const inside = root ? parts.filter(({el}) => root.contains(el)) : [];
-    if (inside.reduce((sum, {paragraphs}) => sum + paragraphs.length, 0) < 3 || inside.reduce((sum, {length}) => sum + length, 0) < 500) return null;
+    if (inside.length < 3 || inside.reduce((sum, {length}) => sum + length, 0) < 500) return null;
     const here = location.href.split('#')[0];
     const elsewhere = [...root.querySelectorAll('h1 a[href], h2 a[href], h3 a[href], h4 a[href]')]
       .filter(a => (safeLink(a.getAttribute('href'), pageBase()) || here).split('#')[0] !== here);

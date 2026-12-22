@@ -1509,14 +1509,6 @@ test('A page of two full articles is refused though it declares itself one', () 
   assert(!!f.capture().error, 'Picked one of two articles');
   f.close();
 });
-for (const [where, before, after] of [['a table cell', '<table><tr><td><font>', '</font></td></tr></table>'], ['a box', '<main><h1>Essay</h1><div><div>', '</div></div></main>'], ['one paragraph', '<table><tr><td><p>', '</p></td></tr></table>'],
-    ['a page container', '<div class="container page"><main><div><div>', '</div></div></main></div><div class="container">Menu</div>']])
-  test('An essay in ' + where + ' whose paragraphs are only line breaks saves', () => {
-    const f = fixture(before + Array(4).fill(paragraph).join('<br><br>') + `<blockquote>${paragraph}</blockquote>` + after);
-    assert(f.summary().article, 'Did not find the essay');
-    assert(f.capture().blocks.map(b => b.text).join('').split('An article should remain').length - 1 === 25, 'Lost part of the essay');
-    f.close();
-  });
 test('Code and bare text folded away in a post save apart from their label', () => {
   const f = fixture(`${feed}<article><h1>The post</h1><p>${paragraph}</p><details><summary>Show the proof</summary>The hidden proof.<pre>let x = 1;\nlet y = 2;</pre></details></article>`);
   const text = f.capture().blocks.map(b => b.text);
@@ -1527,35 +1519,6 @@ test('A live blog is not saved as its introduction alone', () => {
   const update = `<article><h2><a href="/post?block=2">Goal!</a></h2><p>${paragraph}</p></article>`;
   const f = fixture(`${declared}<main><article><h1>The post</h1>${`<p>${paragraph}</p>`.repeat(8)}</article>${update.repeat(5)}</main>`);
   assert(!!f.capture().error, 'Saved the introduction: ' + JSON.stringify(f.capture()).slice(0, 200));
-  f.close();
-});
-test('One reply is not saved as a forum thread', () => {
-  const said = (text, n) => `<div class="postbody"><div class="content">${Array(n).fill(text).join('<br><br>')}</div></div>`;
-  for (const replies of [said('A short reply to the thread.', 1).repeat(4), said('A short reply.', 1)]) {
-    const f = fixture(`<title>Forums</title><main>${said('The announcement.', 2)}${said(paragraph, 5)}${replies}</main>`);
-    assert(!!f.capture().error, 'Saved a reply: ' + JSON.stringify(f.capture()).slice(0, 200));
-    f.close();
-  }
-  // A thread's last page can hold one long reply and nothing to compare it with but links to the pages before it.
-  for (const pages of ['<div class="pagination"><a rel="prev" href="?start=20">Previous</a></div>', '<div class="pagelinks"><a href="?topic=1.0">1</a></div>']) {
-    const f = fixture(`<title>Forums</title><main>${pages}${said(paragraph, 5)}</main>`);
-    assert(!!f.capture().error, 'Saved the last reply: ' + JSON.stringify(f.capture()).slice(0, 200));
-    f.close();
-  }
-  // One post can have a class the others don't, such as a highlight.
-  const marked = fixture(`<title>Forums</title><main>${said(paragraph, 5).replace('"postbody"', '"postbody first"').replace('"content"', '"content highlighted"')}${said('A short reply.', 1)}</main>`);
-  assert(!!marked.capture().error, 'Saved a highlighted post: ' + JSON.stringify(marked.capture()).slice(0, 200));
-  marked.close();
-  // Formatting around a whole post hides the class its box shares with the replies.
-  for (const [open, close] of [['<span style="color:red">', '</span>'], ['<span><b>', '</b></span>'], ['<strong class="text-strong"><span style="font-size:150%">', '</span></strong>']]) {
-    const f = fixture(`<title>Forums</title><main>${said(paragraph, 5).replace('"content">', '"content">' + open).replace('</div>', close + '</div>')}${said('A short reply.', 1)}</main>`);
-    assert(!!f.capture().error, 'Saved a formatted post: ' + JSON.stringify(f.capture()).slice(0, 200));
-    f.close();
-  }
-  // Without a class to tell posts apart, one that holds less than half the page's text isn't the page's.
-  const f = fixture(`<table>${`<tr><td>${Array(4).fill(paragraph).join('<br><br>')}</td></tr>`.repeat(3)}</table>`);
-  const saved = f.capture();
-  assert(!!saved.error || saved.blocks.map(b => b.text).join('').split('An article should remain').length - 1 === 60, 'Saved part of the thread');
   f.close();
 });
 testAsync('A chart that changes while it draws saves its picture and description from the same moment', async () => {
