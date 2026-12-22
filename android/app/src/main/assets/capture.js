@@ -106,17 +106,18 @@
   const storyLabel = /^(more\b|related\b|latest\b|the latest\b|recent (posts|articles|stories|news)|recommended\b|most (read|popular|viewed)|popular (posts|articles|stories|on|in|now)|trending\b|read (next|more|also)|up next|keep reading|you (may|might) (also )?(like|enjoy)|see also)/i;
   // A single post's own list can start "More evidence", so there a label must be the whole heading.
   const siteStoryLabel = /^(related( (articles|stories|posts|coverage))?|keep reading|read (next|more)|up next|you (may|might) also like|more (from|in) (?!my\b).{1,40}|recommended( for you)?|most (read|popular)|trending( now)?|latest (on|from)\b.{0,40}|explore more( on)?( these)?( topics)?|see more)\W*$/i;
-  // A box named like a site's can be the author's: it then has a sentence of its own, words around a link in a line, or the
-  // parts of a series. A card's date or byline is not such words.
-  const ownWords = box => [...box.querySelectorAll('p, li')].some(line => {
-    if (line.closest('a')) return false;
+  // A box named like a site's can be the author's: it then has a sentence of its own, words around a link in a line, numbers
+  // that order its links, or the parts of a series. A card's date or byline is not such words.
+  const stamp = /^\W*([Bb]y( \p{Lu}[\p{L}.'\u2019-]*){0,4}|\d+ ?([Mm]in|[Hh]our|[Dd]ay|[Ww]eek|[Mm]onth|[Yy]ear|[Cc]omment)\w*( (read|ago))?|(\d+ )?(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?( \d+)?(,? \d+)?)\W*$/u;
+  const ownWords = box => [...box.querySelectorAll('p, li, div')].some(line => {
+    if (line.closest('a') || line.matches('div') && (!line.querySelector('a') || line.querySelector('div, p, ul, ol, h1, h2, h3, h4, h5, h6, section, article, img'))) return false;
     if (!line.querySelector('a')) return /[.!?\u3002]$/.test(clean(line.textContent));
     const texts = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
     while (texts.nextNode()) {
       const {data, parentElement} = texts.currentNode;
-      if (/\p{L}/u.test(data) && !/^\W*(by\b|\d|(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? \d)/i.test(data) && !parentElement.closest('a, time, style, script')) return true;
+      if (/\p{L}/u.test(data) && !stamp.test(data) && !parentElement.closest('a, time, style, script')) return true;
     }
-  }) || [...box.querySelectorAll('a')].some(a => /^\W*(part|chapter)\b/i.test(clean(a.textContent)))
+  }) || !!box.querySelector('ol') && !/^(most|trending|popular|top)\b/i.test(clean(box.textContent)) || [...box.querySelectorAll('a')].some(a => /^\W*(part|chapter)\b|\b(part|chapter) (\d|[ivx]+\b)/i.test(clean(a.textContent)))
     || [...box.querySelectorAll('h2, h3, h4, h5, h6, strong, b')].some(h => /\b(series|parts|chapters)\b/i.test(h.textContent));
   function otherStories(root, named = storyLabel) {
     // The page's own indentation is not text.
@@ -145,9 +146,10 @@
   // before the text and its headings, outside any paragraph or list.
   const topicPath = /\/(t|tags?|topics?|categor(y|ies))\/[^/?#]+\/?([?#]|$)/i;
   function siteTags(root) {
+    const words = /[\p{L}\p{N}]/u;
     // A blog can sit on a subdomain of the site that holds its topics.
     const topics = [...root.querySelectorAll('a[href]')].filter(a => {
-      const to = topicPath.test(a.getAttribute('href')) && safeLink(a.getAttribute('href'), pageBase());
+      const to = topicPath.test(a.getAttribute('href')) && words.test(a.textContent) && !a.querySelector('img') && safeLink(a.getAttribute('href'), pageBase());
       return !!to && ('.' + location.hostname).endsWith('.' + new URL(to).hostname);
     });
     if (!topics.length) return [];
@@ -156,9 +158,15 @@
       const box = a.closest('[class*="tags" i], [class*="topics" i], [class*="categories" i]');
       return a.matches('[rel~="tag"]') || !!box && box !== root && root.contains(box) && clean(box.textContent).length < 400;
     };
-    const before = a => !!start && !a.closest('p, li') && !!(a.compareDocumentPosition(start) & Node.DOCUMENT_POSITION_FOLLOWING);
+    // A line that ends in a colon introduces the link after it.
+    const introduced = a => {
+      let line = a;
+      while (line !== root && !(line.previousElementSibling && words.test(line.previousElementSibling.textContent))) line = line.parentElement;
+      return line !== root && /[:\uff1a]$/.test(clean(line.previousElementSibling.textContent));
+    };
+    const before = a => !!start && clean(a.textContent).length <= 30 && !a.closest('p, li') && !!(a.compareDocumentPosition(start) & Node.DOCUMENT_POSITION_FOLLOWING) && !introduced(a);
     const tags = new Set(topics.filter(a => marked(a) || before(a)));
-    const words = /[\p{L}\p{N}]/u, only = el => {
+    const only = el => {
       const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
       while (texts.nextNode()) if (words.test(texts.currentNode.data) && !tags.has(texts.currentNode.parentElement.closest('a'))) return false;
       return true;
@@ -497,14 +505,13 @@
   // display:contents wrappers have no boxes of their own but still show their children.
   const visible = el => !!(el.getClientRects().length || getComputedStyle(el).display === 'contents')
     && !['hidden', 'collapse'].includes(getComputedStyle(el).visibility) && (isX || !clipped(el));
-  // A clipped copy that says what the hidden graphic beside it shows, such as "4 out of 5 stars", is all that a save can keep
-  // of it. A note after a link's own words and arrow, such as "opens a new tab", is not.
+  // Clipped text can be all that a save can keep of what it describes: the graphic beside it, as "4 out of 5 stars" is of the
+  // stars, or a chart, in a long description or a table. A note such as "opens a new tab" only describes a link.
   const standsIn = el => {
-    const graphic = node => !!node && (node.matches('[aria-hidden="true"], svg') || !!node.querySelector('svg') && !clean(node.textContent));
-    const beside = [el.previousElementSibling, el.nextElementSibling].filter(graphic), link = el.closest('a');
-    if (!beside.length || !link) return beside.length > 0;
-    const letters = node => (node.textContent.match(/[\p{L}\p{N}\u2600-\u2793\u2b50]/gu) || []).length;
-    return beside.some(letters) || letters(link) === letters(el);
+    const text = clean(el.textContent), graphic = node => !!node && (node.matches('[aria-hidden="true"], svg, canvas')
+      || !clean(node.textContent) && !node.matches('br, hr, img, picture, script, style') && !node.querySelector('img'));
+    return text.length >= 100 || !!el.querySelector('table')
+      || (graphic(el.previousElementSibling) || graphic(el.nextElementSibling)) && !/\b(opens?|external|new (tab|window))\b/i.test(text);
   };
   // Text only a screen reader gets, such as Medium's "Press enter or click to view image in full size", sits in a box
   // clipped to nothing. Math keeps its readable copy in one, and a player can start in one.
@@ -824,8 +831,8 @@
     // text. An author can class a section of their own as comments or related stories, so comments need a reader's
     // comment and a box to reply in, and the rest a link or button.
     if (!isX && !part && !several && !byText) cards.push(...otherStories(root, siteStoryLabel), ...[...root.querySelectorAll(extras)]
-      .filter(el => widget(el) && el.textContent.length * 4 < root.textContent.length && (el.matches(comments) ? !el.matches('.comment') && el.querySelector('form textarea') && [...el.querySelectorAll('.comment, [id^="comment-"]')].some(entry => !entry.closest('form') && !entry.querySelector('form')) : el.querySelector('a[href], button, iframe') && !(el.matches('[class*="related" i]') && ownWords(el)))));
-    if (!isX && !part) cards.push(...siteTags(root));
+      .filter(el => widget(el) && el.textContent.length * 4 < root.textContent.length && (el.matches(comments) ? !el.matches('.comment') && el.querySelector('form textarea') && [...el.querySelectorAll('.comment, [id^="comment-"]')].some(entry => (entry.matches('.comment') || /^comment-\d/.test(entry.id)) && !entry.closest('form') && !entry.querySelector('form')) : el.querySelector('a[href], button, iframe') && !(el.matches('[class*="related" i]') && ownWords(el)))));
+    const tags = isX || part ? [] : siteTags(root);
     if (widened) cards.push(...[...root.querySelectorAll(widgets)].filter(widget));
     // A signup box is an email field with its button, under a line that asks you to subscribe. A tutorial's form isn't one, nor
     // is a section of the post that ends in a signup form, such as "Get started".
@@ -833,7 +840,7 @@
     if (!isX && !part) root.querySelectorAll('input[type="email"], input[name*="email" i], input[placeholder*="email" i]').forEach(field => {
       for (let box = field.parentElement; box && box !== root && clean(box.textContent).length <= 500; box = box.parentElement) {
         if (box.matches(blogBody) || [...box.querySelectorAll('p, li')].some(line => clean(line.textContent).length > 160) || box.querySelector('pre, table, figure, blockquote, ' + endnotes + ', ' + blogBody)) return;
-        if (box.querySelector('button, input[type="submit"]') && box.querySelectorAll('h2, h3, h4').length < 2
+        if ([...box.querySelectorAll('button, input[type="submit"]')].some(b => /^\W*$|subscri|sign (me )?up|join|get|submit/i.test(b.value || b.textContent)) && box.querySelectorAll('h2, h3, h4').length < 2
             && invites.test(clean(box.querySelector('h2, h3, h4, p')?.textContent)) && /subscri|newsletter/i.test(box.textContent)) {
           cards.push(box);
           return;
@@ -937,7 +944,7 @@
         if (figures) { const block = {kind: 'image', text: describe(node)}; blocks.push(block); figures.push({node, block}); }
         return;
       }
-      if (node.nodeType !== Node.ELEMENT_NODE || node.matches(excluded) && !questions.includes(node) || cards.includes(node) && !(widened && core.contains(node)) || !visible(node)) return;
+      if (node.nodeType !== Node.ELEMENT_NODE || node.matches(excluded) && !questions.includes(node) || tags.includes(node) || cards.includes(node) && !(widened && core.contains(node)) || !visible(node)) return;
       if (xArticle && (node.matches('[data-testid="twitter-article-title"]')
           || node.getAttribute('role') === 'group' && !xBody?.contains(node))) return;
       if (isX && !part && node !== root && !node.contains(xBody) && node.matches('article, [data-testid="tweet"], [data-testid="quoteTweet"]')) { flush(); blocks.push(quotePlaceholder(node)); return; }
@@ -1023,11 +1030,11 @@
     const paragraph = b => ['code', 'table', 'quote'].includes(b.kind) || b.runs && b.kind !== 'heading' && b.text.length - linked(b) >= 100;
     const own = [...blocks.keys()].filter(i => paragraph(blocks[i]));
     const first = own[1] ?? own[0], last = own[own.length - 1];
-    // The author introduces a line, such as "The board said:", or answers a question with it.
+    // The author introduces a line, such as "The board said:", answers a question with it, or gives it a heading.
     let after = false;
     const introduced = blocks.map(b => {
       const before = after;
-      if (b.runs) after = b.kind !== 'listItem' && /[:\uff1a?]$/.test(b.text);
+      if (b.runs && !(b.kind === 'text' && siteLabel.test(b.text))) after = b.kind === 'heading' || b.kind !== 'listItem' && /[:\uff1a?]$/.test(b.text);
       return before;
     });
     // A line of code is the author's.
