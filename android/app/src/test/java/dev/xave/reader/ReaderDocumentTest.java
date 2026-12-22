@@ -655,11 +655,14 @@ public final class ReaderDocumentTest {
         assertFalse(ReaderDocument.sameHost("https://example.org/post", "not a url"));
     }
 
-    @Test public void onlyRasterImageTypesAreKept() {
+    @Test public void onlyImageTypesTheReaderCanShowAreKept() {
         assertEquals("jpg", ReaderDocument.imageExtension("image/jpg"));
         assertEquals("jpg", ReaderDocument.imageExtension("image/jpeg; charset=binary"));
         assertEquals("webp", ReaderDocument.imageExtension("IMAGE/WEBP"));
-        assertNull(ReaderDocument.imageExtension("image/svg+xml"));
+        assertEquals("avif", ReaderDocument.imageExtension("image/avif"));
+        assertEquals("svg", ReaderDocument.imageExtension("image/svg+xml; charset=utf-8"));
+        assertNull(ReaderDocument.imageExtension("image/tiff"));
+        assertNull(ReaderDocument.imageExtension("text/html"));
         assertNull(ReaderDocument.imageExtension(null));
     }
 
@@ -707,5 +710,35 @@ public final class ReaderDocumentTest {
     @Test public void aShortLinkDropsTheSchemeWwwAndTheTrackingQuery() {
         assertEquals("x.com/jack/status/20", ReaderDocument.shortLink("https://www.x.com/jack/status/20?s=20&t=abc"));
         assertEquals("writer.substack.com/p/productive-friction", ReaderDocument.shortLink("https://writer.substack.com/p/productive-friction"));
+    }
+
+    private static void samePost(String a, String b) { assertEquals(a + " and " + b, ReaderDocument.postKey(a), ReaderDocument.postKey(b)); }
+
+    private static void otherPost(String a, String b) { assertNotEquals(a + " and " + b, ReaderDocument.postKey(a), ReaderDocument.postKey(b)); }
+
+    @Test public void aLinkSharedFromANewsletterOrAnAppIsTheSamePost() {
+        samePost("https://example.org/a", "https://example.org/a?mc_cid=1f2e&mc_eid=9a8b");
+        samePost("https://example.org/a", "https://example.org/a?ref=weekly.example.com");
+        samePost("https://writer.substack.com/p/essay", "https://writer.substack.com/p/essay?r=1a2b3&utm_campaign=post&triedRedirect=true");
+        samePost("https://writer.substack.com/p/essay", "https://open.substack.com/pub/writer/p/essay?r=1a2b3");
+        samePost("https://writer.example.com/p/essay", "https://writer.example.com/p/essay?publication_id=12&post_id=34&isFreemail=true&r=1a2b3");
+        samePost("https://medium.com/@bob/essay-1f2e", "https://medium.com/@bob/essay-1f2e?source=rss-1a2b------2");
+    }
+
+    @Test public void aParameterThatCanNameAPageStillTellsPostsApart() {
+        otherPost("https://example.org/docs?ref=main", "https://example.org/docs?ref=next");
+        otherPost("https://example.org/a?source=print", "https://example.org/a?source=web");
+        otherPost("https://example.org/p/item?post_id=1", "https://example.org/p/item?post_id=2");
+        otherPost("https://example.org/p/item?r=one", "https://example.org/p/item?r=two");
+        otherPost("https://writer.substack.com/archive?r=one", "https://writer.substack.com/archive?r=two");
+        otherPost("https://open.substack.com/pub/writer/p/essay", "https://open.substack.com/pub/other/p/essay");
+    }
+
+    @Test public void chineseAndJapaneseTextCountsItsCharactersTowardTheReadTime() throws Exception {
+        // 1,500 characters at 500 a minute, then 400 English words at 200 a minute.
+        String japanese = String.join("", Collections.nCopies(300, "漢字かなカ"));
+        assertEquals(3, ReaderDocument.readMinutes(new JSONObject().put("blocks", new JSONArray().put(text(japanese)))));
+        assertEquals(5, ReaderDocument.readMinutes(new JSONObject().put("blocks", new JSONArray().put(text(japanese))
+            .put(text(String.join(" ", Collections.nCopies(400, "word")))))));
     }
 }

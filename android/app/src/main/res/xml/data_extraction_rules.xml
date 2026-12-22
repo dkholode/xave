@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Android 12 and later. Nothing goes to cloud backup. A phone-to-phone transfer copies the library, highlights,
-     and reading settings, but not the browser's data, so X sign-ins stay on the old device. -->
+     reading settings, what you follow, and links waiting to save, but not the browser's data, so X sign-ins stay on the old device. -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="root" path="." />
@@ -13,6 +13,8 @@
         <include domain="file" path="library/" />
         <include domain="file" path="images/" />
         <include domain="file" path="notes/" />
+        <include domain="file" path="shared-later.txt" />
         <include domain="sharedpref" path="MainActivity.xml" />
+        <include domain="sharedpref" path="subscriptions.xml" />
     </device-transfer>
 </data-extraction-rules>

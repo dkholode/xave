@@ -119,6 +119,10 @@ public class MainActivity extends Activity {
     // Reads and changes of the "Xave later" queue, in order and never behind an image download, so a link you discarded
     // is gone before the next look at the queue.
     private static final ExecutorService queueing = Executors.newSingleThreadExecutor();
+    // Backups, restores and exports can take minutes, so they run apart from io, which opens and deletes items. Static so
+    // one that outlives its screen finishes.
+    private static final ExecutorService files = Executors.newSingleThreadExecutor();
+    private static final LibraryIndex index = new LibraryIndex();
     // Held while deleting, restoring, or rewriting an article, so a deleted save never comes back and a retry never
     // publishes into the middle of a restore.
     private static final Object deleting = DocumentFiles.changing;
@@ -271,6 +275,7 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         CaptureJob.foreground(true);
         UpdateJob.schedule(this);
+        UpdateJob.catchUp(this);
         onScreen = new WeakReference<>(this);
         zoom = getPreferences(0).getInt("zoom", systemZoom());
         try (InputStream in = getAssets().open("capture.js")) {
@@ -309,7 +314,8 @@ public class MainActivity extends Activity {
         showLibrary();
         // Also when Android restarts Xave from saved state, which is how you often come back after sharing to "Xave later".
         checkShared = true;
-        if (state == null) handleIntent(getIntent());
+        // Opened again from Recents, Android repeats the intent that first opened Xave, such as a share already saved.
+        if (state == null) { if ((getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) handleIntent(getIntent()); }
         else {
             pendingExportFile = state.getString("pendingExportFile");
             pendingEpub = state.getStringArrayList("pendingEpub");
@@ -396,7 +402,7 @@ public class MainActivity extends Activity {
         if (Intent.ACTION_PROCESS_TEXT.equals(intent.getAction())) {
             CharSequence selected = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT);
             if (selected != null && selected.toString().trim().length() > 0)
-                importLocal(() -> LocalImport.selection(this, selected.toString().trim()));
+                importLocal(() -> LocalImport.selection(this, selected.toString().trim()), TEXT_FAILED);
             return;
         }
         if (Intent.ACTION_SEND.equals(intent.getAction()) && "application/pdf".equals(intent.getType())) {
@@ -412,10 +418,13 @@ public class MainActivity extends Activity {
         if (text == null) return;
         String link = ReaderDocument.sharedLink(text);
         if (link != null) open(link);
-        else if (!text.trim().isEmpty()) importLocal(() -> LocalImport.selection(this, text.trim()));
+        else if (!text.trim().isEmpty()) importLocal(() -> LocalImport.selection(this, text.trim()), TEXT_FAILED);
     }
 
-    private void importLocal(java.util.concurrent.Callable<File> action) {
+    private static final String PDF_FAILED = "Couldn't save this PDF. It must be unlocked, under 64 MB and at most 250 pages.";
+    private static final String TEXT_FAILED = "Couldn't save this text. Check available storage.";
+
+    private void importLocal(java.util.concurrent.Callable<File> action, String failure) {
         int token = generation;
         Toast.makeText(this, "Saving offline…", Toast.LENGTH_SHORT).show();
         captures.execute(() -> {
@@ -426,7 +435,7 @@ public class MainActivity extends Activity {
                     else if ("library".equals(mode) && !isDestroyed()) fillLibrary();
                 });
             } catch (Exception e) {
-                runOnUiThread(() -> error("Couldn't save this item. PDFs must be unlocked, under 64 MB and at most 250 pages."));
+                runOnUiThread(() -> error(failure));
             }
         });
     }
@@ -441,7 +450,7 @@ public class MainActivity extends Activity {
             try (InputStream in = getContentResolver().openInputStream(uri)) {
                 return LocalImport.pdf(this, in, title, "");
             }
-        });
+        }, PDF_FAILED);
     }
 
     private int dp(int value) { return (int)(value * getResources().getDisplayMetrics().density); }
@@ -715,7 +724,7 @@ public class MainActivity extends Activity {
         List<File> shown = new ArrayList<>(), rest = new ArrayList<>();
         for (File file : files) {
             if (unread && "Read".equals(readState(file))) continue;
-            if (query.isEmpty() || matches(file, query)) shown.add(file); else rest.add(file);
+            if (query.isEmpty() || index.titled(file, query)) shown.add(file); else rest.add(file);
         }
         TextView title = heading(!query.isEmpty() ? "Matches · " + shown.size() + " of " + files.length
             : unread ? "Unread · " + shown.size() + " of " + files.length : "Saved · " + files.length, files.length > 0, unread);
@@ -764,7 +773,7 @@ public class MainActivity extends Activity {
                 for (File file : files) {
                     if (run != searchRun) return;
                     try {
-                        String match = ReaderDocument.findText(readSavedDocument(file), query);
+                        String match = index.find(file, query);
                         if (match != null) { found.add(file); matches.add(match); }
                     } catch (Exception ignored) { }
                 }
@@ -808,17 +817,6 @@ public class MainActivity extends Activity {
         SharedPreferences prefs = getPreferences(0);
         return ReaderDocument.readState(prefs.contains(key) ? prefs.getFloat(key, 0) : null,
             prefs.getBoolean("updated:" + file.getName(), false));
-    }
-
-    /** Search reads each row's summary, so it finds titles, first posts, and authors without opening the articles. */
-    private static boolean matches(File file, String query) {
-        try {
-            JSONObject summary = new JSONObject(new String(Files.readAllBytes(new File(file + ".meta").toPath()), StandardCharsets.UTF_8));
-            String q = query.toLowerCase(java.util.Locale.ROOT);
-            String detail = ReaderDocument.searchableDetail(summary);
-            return summary.optString("title").toLowerCase(java.util.Locale.ROOT).contains(q)
-                || detail.toLowerCase(java.util.Locale.ROOT).contains(q);
-        } catch (Exception e) { return false; }
     }
 
     private ListView articleList(LinearLayout header) {
@@ -914,12 +912,7 @@ public class MainActivity extends Activity {
             if (textCount > 0) header.setText(String.format(java.util.Locale.getDefault(), "IN THE TEXT · %d", textCount));
             quote.setVisibility(match == null ? GONE : VISIBLE);
             quote.setText(match);
-            JSONObject cached;
-            try {
-                cached = new JSONObject(new String(Files.readAllBytes(new File(file + ".meta").toPath()), StandardCharsets.UTF_8));
-            } catch (Exception e) {
-                cached = null;
-            }
+            JSONObject cached = index.summary(file);
             // A row from an older summary() still shows its title while it is rebuilt.
             title(cached == null ? new JSONObject() : cached);
             if (ReaderDocument.currentSummary(cached)) return;
@@ -1140,7 +1133,7 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (token != generation || isFinishing()) return;
                 if (saved == null) {
-                    if (LocalImport.isPdf(target)) importLocal(() -> LocalImport.remotePdf(this, target));
+                    if (LocalImport.isPdf(target)) importLocal(() -> LocalImport.remotePdf(this, target), PDF_FAILED);
                     else openOnline(target);
                     return;
                 }
@@ -1459,9 +1452,12 @@ public class MainActivity extends Activity {
                 }
                 if (replaces != null) {
                     try {
+                        boolean lacks;
                         synchronized (deleting) {
-                            if (file.isFile()) DocumentFiles.delete(replaces);
+                            lacks = replaces.isFile() && DocumentFiles.lacksSaved(readSavedDocument(replaces), saved, DocumentFiles.images(replaces));
+                            if (file.isFile() && !lacks) DocumentFiles.delete(replaces);
                         }
+                        if (lacks) ui.post(() -> Toast.makeText(app, "Kept both copies.\nSome images are only in the old one.", Toast.LENGTH_LONG).show());
                         if (!replaces.exists()) getPreferences(0).edit().remove("position:" + replaces.getName())
                             .remove("updated:" + replaces.getName()).apply();
                     } catch (Exception e) {
@@ -2382,12 +2378,13 @@ public class MainActivity extends Activity {
 
     /**
      * Each stored image's pixel size, the first frame of an animated one, and, when light is set, the factor that
-     * whitens its off-white paper, plus the address of each stored GIF clip. It decodes image files, so it runs off the
-     * UI thread.
+     * whitens its off-white paper, plus the address of each stored GIF clip. It decodes image files the first time, so it
+     * runs off the UI thread.
      */
-    private static Map<String, ReaderDocument.Picture> pictures(JSONObject doc, File file, boolean light) {
+    private Map<String, ReaderDocument.Picture> pictures(JSONObject doc, File file, boolean light) {
         Map<String, ReaderDocument.Picture> pictures = new HashMap<>();
         File images = DocumentFiles.images(file);
+        ImageSizes sizes = new ImageSizes(new File(new File(getCacheDir(), "sizes"), file.getName()));
         JSONArray blocks = doc.optJSONArray("blocks");
         for (int i = 0; blocks != null && i < blocks.length(); ++i) {
             JSONObject block = blocks.optJSONObject(i);
@@ -2395,38 +2392,48 @@ public class MainActivity extends Activity {
             String clip = block.optString("clip");
             if (ReaderDocument.clipFile(clip) && new File(images, clip).isFile()) pictures.put(clip, new ReaderDocument.Picture("images/" + clip, 0, 0, 1));
             String name = block.optString("file");
-            if (!ReaderDocument.imageFile(name) || !new File(images, name).isFile()) continue;
-            String path = new File(images, name).getPath();
-            BitmapFactory.Options size = new BitmapFactory.Options();
-            size.inJustDecodeBounds = true;
-            BitmapFactory.decodeFile(path, size);
-            float lift = 1;
-            // Even a downsampled decode can hold the full image in memory, so very large ones keep their paper.
-            if (light && size.outWidth > 0 && size.outHeight > 0 && (long) size.outWidth * size.outHeight <= 8_000_000) {
-                BitmapFactory.Options sample = new BitmapFactory.Options();
-                sample.inSampleSize = Integer.highestOneBit(Math.max(1, Math.max(size.outWidth, size.outHeight) / 200));
-                Bitmap small = null;
-                // The lift is optional, so running out of memory here leaves the image as it is instead of closing Xave.
-                try {
-                    small = BitmapFactory.decodeFile(path, sample);
-                    if (small != null) {
-                        int[] pixels = new int[small.getWidth() * small.getHeight()];
-                        small.getPixels(pixels, 0, small.getWidth(), 0, 0, small.getWidth(), small.getHeight());
-                        lift = ImagePaper.lift(pixels, small.getWidth(), small.getHeight());
-                    }
-                } catch (OutOfMemoryError ignored) {
-                } finally {
-                    if (small != null) small.recycle();
-                }
-            }
-            String still = name.endsWith(".gif") || name.endsWith(".webp") ? stillFrame(path, size) : null;
-            pictures.put(name, new ReaderDocument.Picture("images/" + name, size.outWidth, size.outHeight, lift, still));
+            File image = new File(images, name);
+            if (!ReaderDocument.imageFile(name) || !image.isFile()) continue;
+            ImageSizes.Size size = sizes.get(image, light);
+            if (size == null) sizes.put(image, size = measure(image.getPath(), light));
+            // BitmapFactory reads no SVG, and AVIF only on newer Android, so those keep the size the page gave them.
+            boolean measured = size.width > 0 && size.height > 0;
+            String still = name.endsWith(".gif") || name.endsWith(".webp") ? stillFrame(image.getPath(), size.width) : null;
+            pictures.put(name, new ReaderDocument.Picture("images/" + name, measured ? size.width : block.optInt("width"),
+                measured ? size.height : block.optInt("height"), Math.max(1, size.lift), still));
         }
+        sizes.save();
         return pictures;
     }
 
+    private static ImageSizes.Size measure(String path, boolean light) {
+        BitmapFactory.Options size = new BitmapFactory.Options();
+        size.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(path, size);
+        float lift = light ? 1 : 0;
+        // Even a downsampled decode can hold the full image in memory, so very large ones keep their paper.
+        if (light && size.outWidth > 0 && size.outHeight > 0 && (long) size.outWidth * size.outHeight <= 8_000_000) {
+            BitmapFactory.Options sample = new BitmapFactory.Options();
+            sample.inSampleSize = Integer.highestOneBit(Math.max(1, Math.max(size.outWidth, size.outHeight) / 200));
+            Bitmap small = null;
+            // The lift is optional, so running out of memory here leaves the image as it is instead of closing Xave.
+            try {
+                small = BitmapFactory.decodeFile(path, sample);
+                if (small != null) {
+                    int[] pixels = new int[small.getWidth() * small.getHeight()];
+                    small.getPixels(pixels, 0, small.getWidth(), 0, 0, small.getWidth(), small.getHeight());
+                    lift = ImagePaper.lift(pixels, small.getWidth(), small.getHeight());
+                }
+            } catch (OutOfMemoryError ignored) {
+            } finally {
+                if (small != null) small.recycle();
+            }
+        }
+        return new ImageSizes.Size(size.outWidth, size.outHeight, lift);
+    }
+
     /** An animated image's first frame as a PNG address, at most about 1200 pixels wide, or null for a still image. */
-    private static String stillFrame(String path, BitmapFactory.Options size) {
+    private static String stillFrame(String path, int width) {
         Bitmap frame = null;
         // Without a frame the image shows as saved, moving, so a decode failure costs stillness, not the image.
         try {
@@ -2434,7 +2441,7 @@ public class MainActivity extends Activity {
                 if (!ReaderDocument.animated(in)) return null;
             }
             BitmapFactory.Options sample = new BitmapFactory.Options();
-            sample.inSampleSize = Integer.highestOneBit(Math.max(1, size.outWidth / 1200));
+            sample.inSampleSize = Integer.highestOneBit(Math.max(1, width / 1200));
             frame = BitmapFactory.decodeFile(path, sample);
             if (frame == null) return null;
             ByteArrayOutputStream png = new ByteArrayOutputStream();
@@ -2844,7 +2851,7 @@ public class MainActivity extends Activity {
         });
         // min-height lets an image taller than the screen grow the page instead of centering its top out of reach.
         view.loadDataWithBaseURL("https://offline.xave.invalid/", "<!doctype html><meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=5'>"
-            + "<style>html{height:100%}body{margin:0;min-height:100%;display:flex;align-items:center}img{width:100%;height:auto}</style>"
+            + "<style>html{height:100%}body{margin:0;min-height:100%;display:flex;align-items:center}img{width:100%;height:auto" + (name.endsWith(".svg") ? ";background:#fff" : "") + "}</style>"
             + "<img src=\"images/" + name + "\"" + (lift > 1 ? " style=\"filter:brightness(" + String.format(java.util.Locale.ROOT, "%.3f", lift) + ")\"" : "") + ">",
             "text/html", "UTF-8", null);
         viewer.show();
@@ -3281,11 +3288,14 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** summary gives the title and link the shared text ends with. A figure goes with its image. */
+    /**
+     * summary gives the title and link the shared text ends with. A figure goes with its image, but not an SVG, whose
+     * scripts another app might run.
+     */
     private void shareHighlight(JSONObject summary, String group, JSONObject mark) {
         String text = Highlights.shareText(summary, mark);
         File image = Highlights.image(notes(), group, mark);
-        if (image == null) { share(text); return; }
+        if (image == null || image.getName().endsWith(".svg")) { share(text); return; }
         io.execute(() -> {
             try {
                 Uri uri = LibraryShare.image(this, image);
@@ -3614,8 +3624,10 @@ public class MainActivity extends Activity {
             figure.setContentDescription(mark.optString("quote").isEmpty() ? "Figure" : mark.optString("quote"));
             text.addView(figure);
         }
-        if (!mark.optString("quote").isEmpty()) {
-            TextView quote = label(mark.optString("quote"), entry[3] != null ? 14 : 16);
+        // An SVG has no thumbnail, since BitmapFactory can't draw one, so its caption stands for it.
+        String words = mark.optString("quote").isEmpty() && entry[3] == null ? "Figure" : mark.optString("quote");
+        if (!words.isEmpty()) {
+            TextView quote = label(words, entry[3] != null ? 14 : 16);
             quote.setPadding(0, entry[3] != null ? dp(4) : 0, 0, 0); quote.setMaxLines(8); quote.setEllipsize(TextUtils.TruncateAt.END);
             text.addView(quote);
         }
@@ -3826,6 +3838,9 @@ public class MainActivity extends Activity {
     private void changeZoom(int size) {
         zoom = Math.max(70, Math.min(190, size));
         getPreferences(0).edit().putInt("zoom", zoom).apply();
+        // Flip pages has a size of its own once you change it there, which this replaces.
+        getPreferences(0).edit().remove("paperSize").apply();
+        if (paper != null) paper.zoom(zoom);
         if ("reader".equals(mode) && browser != null) browser.getSettings().setTextZoom(zoom);
     }
 
@@ -3841,26 +3856,45 @@ public class MainActivity extends Activity {
             .setPositiveButton("Choose where", (dialog, which) -> {
                 int token = generation;
                 Toast.makeText(this, "Preparing library…", Toast.LENGTH_SHORT).show();
-                io.execute(() -> {
+                files.execute(() -> {
                     File file = LibraryShare.create(this);
                     try (OutputStream out = Files.newOutputStream(file.toPath())) {
                         LibraryBackup.write(getFilesDir(), out, positions(Arrays.asList(newestFirst(library()))));
                     } catch (Exception e) {
                         file.delete();
-                        runOnUiThread(() -> error("Couldn't prepare your library. Check available storage."));
+                        runOnUiThread(() -> error(e instanceof LibraryBackup.TooBig ? "Couldn't prepare your library. " + e.getMessage()
+                            : "Couldn't prepare your library. Check available storage."));
                         return;
                     }
                     runOnUiThread(() -> {
-                        if (token != generation || !foreground || isFinishing()) { file.delete(); return; }
-                        Uri uri = LibraryShare.uri(this, file);
-                        Intent send = new Intent(Intent.ACTION_SEND).setType("application/zip")
-                            .putExtra(Intent.EXTRA_STREAM, uri)
-                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                        send.setClipData(ClipData.newRawUri("Xave library", uri));
-                        startActivity(Intent.createChooser(send, "Send library"));
+                        if (token == generation && foreground) { chooseReceiver(file); return; }
+                        // Waits for you to return. Kept in storage, since Android can end the process while you're away.
+                        getPreferences(0).edit().putString("toSend", file.getPath()).apply();
+                        MainActivity now = onScreen.get();
+                        if (now != null && now.foreground) now.offerToSend();
                     });
                 });
             }));
+    }
+
+    private void chooseReceiver(File file) {
+        Uri uri = LibraryShare.uri(this, file);
+        Intent send = new Intent(Intent.ACTION_SEND).setType("application/zip")
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        send.setClipData(ClipData.newRawUri("Xave library", uri));
+        startActivity(Intent.createChooser(send, "Send library"));
+    }
+
+    private void offerToSend() {
+        String path = getPreferences(0).getString("toSend", null);
+        if (path == null) return;
+        getPreferences(0).edit().remove("toSend").apply();
+        File file = new File(path);
+        if (!file.isFile() || System.currentTimeMillis() - file.lastModified() >= LibraryShare.LIFETIME) return;
+        show(new AlertDialog.Builder(this).setMessage("Your library is ready to send.")
+            .setNegativeButton("Cancel", (dialog, which) -> file.delete())
+            .setPositiveButton("Choose where", (dialog, which) -> chooseReceiver(file)));
     }
 
     private void backUp() {
@@ -3933,22 +3967,19 @@ public class MainActivity extends Activity {
             String filename = pendingExportFile; pendingExportFile = null;
             if (result != RESULT_OK || data == null || data.getData() == null || filename == null) return;
             Uri target = data.getData();
-            io.execute(() -> {
+            files.execute(() -> {
                 try {
                     File saved = new File(library(), filename);
                     JSONObject doc = new JSONObject(new String(Files.readAllBytes(saved.toPath()), StandardCharsets.UTF_8));
                     File images = DocumentFiles.images(saved);
                     Map<String, ReaderDocument.Picture> sizes = pictures(doc, saved, false);
+                    // Random, so nothing in the article reads as one of its images.
+                    String token = UUID.randomUUID() + "/";
                     String html = ReaderDocument.html(doc, name -> {
                         ReaderDocument.Picture size = sizes.get(name);
-                        if (size == null) return null;
-                        try { return new ReaderDocument.Picture(DocumentFiles.dataUrl(new File(images, name)), size.width, size.height, 1); }
-                        catch (Exception e) { return null; }
+                        return size == null ? null : new ReaderDocument.Picture(token + name, size.width, size.height, 1);
                     });
-                    try (OutputStream out = getContentResolver().openOutputStream(target)) {
-                        if (out == null) throw new Exception("File picker returned no output stream");
-                        out.write(html.getBytes(StandardCharsets.UTF_8));
-                    }
+                    writeTo(target, out -> DocumentFiles.writeHtml(html, token, images, out));
                     runOnUiThread(() -> Toast.makeText(this, "Exported", Toast.LENGTH_SHORT).show());
                 } catch (Exception e) { runOnUiThread(() -> error("Couldn't export the file.")); }
             });
@@ -3956,9 +3987,11 @@ public class MainActivity extends Activity {
             ArrayList<String> names = pendingEpub; pendingEpub = null;
             if (result != RESULT_OK || data == null || data.getData() == null || names == null) return;
             Uri target = data.getData();
-            io.execute(() -> {
+            files.execute(() -> {
                 try {
-                    int added = exportBook(names, target);
+                    int[] count = {0};
+                    writeTo(target, out -> count[0] = exportBook(names, out));
+                    int added = count[0];
                     runOnUiThread(() -> Toast.makeText(this, "Exported " + added + (added == 1 ? " item" : " items"), Toast.LENGTH_SHORT).show());
                 } catch (Exception e) {
                     runOnUiThread(() -> error("Couldn't export the book. Check available storage."));
@@ -3966,14 +3999,13 @@ public class MainActivity extends Activity {
             });
         } else if ((request == 2 || request == 3) && result == RESULT_OK && data != null && data.getData() != null) {
             Uri target = data.getData();
-            io.execute(() -> {
+            Runnable work = () -> {
                 try {
+                    int[] written = {0};
                     int count;
                     if (request == 2) {
-                        try (OutputStream out = getContentResolver().openOutputStream(target)) {
-                            if (out == null) throw new Exception("File picker returned no output stream");
-                            count = LibraryBackup.write(getFilesDir(), out, positions(Arrays.asList(newestFirst(library()))));
-                        }
+                        writeTo(target, out -> written[0] = LibraryBackup.write(getFilesDir(), out, positions(Arrays.asList(newestFirst(library())))));
+                        count = written[0];
                     } else {
                         try (InputStream in = getContentResolver().openInputStream(target)) {
                             if (in == null) throw new Exception("File picker returned no input stream");
@@ -3988,18 +4020,35 @@ public class MainActivity extends Activity {
                         if (request == 3 && now != null && "library".equals(now.mode) && !now.isDestroyed()) now.fillLibrary();
                     });
                 } catch (Exception e) {
-                    runOnUiThread(() -> error(request == 2 ? "Couldn't save the backup. Check available storage."
-                        : "Couldn't read this backup. Choose an Xave backup file."));
+                    String limit = e instanceof LibraryBackup.TooBig ? e.getMessage() : null;
+                    runOnUiThread(() -> error(request == 2 ? "Couldn't save the backup. " + (limit != null ? limit : "Check available storage.")
+                        : "Couldn't read this backup. " + (limit != null ? limit : "Choose an Xave backup file.")));
                 }
-            });
+            };
+            if (request == 2) files.execute(work);
+            // Opening an item waits for a restore, since closing it would save its place over the one the restore brought.
+            else io.execute(() -> { try { files.submit(work).get(); } catch (Exception ignored) { } });
+        }
+    }
+
+    private interface Writing { void to(OutputStream out) throws Exception; }
+
+    private void writeTo(Uri target, Writing writing) throws Exception {
+        OutputStream opened = getContentResolver().openOutputStream(target);
+        if (opened == null) throw new Exception("File picker returned no output stream");
+        try (OutputStream out = opened) {
+            writing.to(out);
+        } catch (Exception e) {
+            // Writing had begun, so the file the picker gave, new or one being replaced, holds part of an export, which is a broken one.
+            try { android.provider.DocumentsContract.deleteDocument(getContentResolver(), target); } catch (Exception ignored) { }
+            throw e;
         }
     }
 
     /** Writes one chapter at a time, skipping items deleted since you chose them, and returns how many it added. */
-    private int exportBook(List<String> names, Uri target) throws Exception {
-        OutputStream opened = getContentResolver().openOutputStream(target);
-        if (opened == null) throw new Exception("File picker returned no output stream");
-        try (OutputStream out = opened) {
+    private int exportBook(List<String> names, OutputStream out) throws Exception {
+        List<File> drawn = new ArrayList<>();
+        try {
             Epub book = new Epub(out);
             String first = null;
             int added = 0;
@@ -4013,21 +4062,50 @@ public class MainActivity extends Activity {
                 String chapter = ReaderDocument.xhtml(doc, file -> {
                     ReaderDocument.Picture size = sizes.get(file);
                     if (size == null) return null;
-                    used.put(file, new File(images, file));
-                    return new ReaderDocument.Picture(book.imageHref(file), size.width, size.height, 1);
+                    File image = new File(images, file);
+                    String called = file;
+                    // Book readers needn't show AVIF, so it goes in as a PNG.
+                    if (file.endsWith(".avif")) {
+                        image = png(image);
+                        if (image == null) return null;
+                        drawn.add(image);
+                        called = file + ".png";
+                    }
+                    used.put(called, image);
+                    return new ReaderDocument.Picture(book.imageHref(called), size.width, size.height, 1);
                 });
                 String title = ReaderDocument.summary(doc).optString("title");
                 book.add(title, chapter, used);
+                for (File image : drawn) image.delete();
+                drawn.clear();
                 if (first == null) first = title;
                 added++;
             }
             if (added == 0) throw new Exception("Every item was deleted");
             book.finish(added == 1 ? first : "Xave · " + added + " items");
             return added;
-        } catch (Exception e) {
-            // Writing had begun, so the file the picker gave, new or one being replaced, holds half a book, which is a broken one.
-            try { android.provider.DocumentsContract.deleteDocument(getContentResolver(), target); } catch (Exception ignored) { }
-            throw e;
+        } finally {
+            for (File image : drawn) image.delete();
+        }
+    }
+
+    /** A PNG copy of an image in a temporary file, or null when this Android version can't decode it. */
+    private File png(File image) {
+        Bitmap bitmap = null;
+        File copy = null;
+        try {
+            bitmap = BitmapFactory.decodeFile(image.getPath());
+            if (bitmap == null) return null;
+            copy = File.createTempFile("export", ".png", getCacheDir());
+            try (OutputStream out = Files.newOutputStream(copy.toPath())) {
+                if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) throw new IOException("Couldn't convert an image");
+            }
+            return copy;
+        } catch (IOException | OutOfMemoryError e) {
+            if (copy != null) copy.delete();
+            return null;
+        } finally {
+            if (bitmap != null) bitmap.recycle();
         }
     }
 
@@ -4087,6 +4165,7 @@ public class MainActivity extends Activity {
     @Override protected void onRestart() {
         super.onRestart();
         CaptureJob.foreground(true);
+        UpdateJob.catchUp(this);
         if ("library".equals(mode) && libraryEntries != null) fillLibrary();
         // Coming back to an import isn't opening Xave, and the links it leaves for later must wait for the next time you do.
         if (!"import".equals(mode)) checkShared = true;
@@ -4096,6 +4175,11 @@ public class MainActivity extends Activity {
         foreground = true;
         if (browser != null) { browser.onResume(); syncTimers(); }
         if (checkShared && "library".equals(mode)) { checkShared = false; saveShared(); }
+        offerToSend();
+    }
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_BACKGROUND) index.clear();
     }
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);

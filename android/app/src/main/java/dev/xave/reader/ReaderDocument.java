@@ -32,14 +32,26 @@ final class ReaderDocument {
     // capture.js titles every thread capture this way, so it identifies threads in old and new saves alike.
     static final Pattern THREAD_TITLE = Pattern.compile("@([A-Za-z0-9_]{1,15}) · (\\d+) posts?");
     // Raised when summary() changes what a library row shows, so rows cached by an older version are rebuilt.
-    static final int SUMMARY_VERSION = 2;
-    private static final Pattern WORD = Pattern.compile("[\\p{L}\\p{N}]");
+    static final int SUMMARY_VERSION = 3;
+    // Chinese and Japanese write no spaces between words, so their characters count on their own.
+    private static final Pattern UNSPACED = Pattern.compile("[\\p{script=Han}\\p{script=Hiragana}\\p{script=Katakana}]");
+    private static final Pattern WORD = Pattern.compile("[\\p{L}\\p{N}&&[^\\p{script=Han}\\p{script=Hiragana}\\p{script=Katakana}]]");
+    /** The image formats a save can hold, by file extension. */
+    static final String IMAGE_TYPES = "png|jpg|gif|webp|avif|svg";
     private static final Pattern PLACEHOLDER = Pattern.compile("\\[(.+)\\]", Pattern.DOTALL);
     private static final Pattern STATUS_PATH = Pattern.compile("/(?:[^/]+|i/web)/status(?:es)?/(\\d+)");
     private static final Pattern ARTICLE_PATH = Pattern.compile("/(?:i|[^/]+)/article/(\\d+)");
     private static final Pattern SHARED_LINK = Pattern.compile("https?://[^\\s<>]+", Pattern.CASE_INSENSITIVE);
     // Shares of one post carry different tracking values. Only names no site uses to pick a page are dropped.
-    private static final Pattern TRACKING_PARAM = Pattern.compile("utm_.*|fbclid|gclid");
+    private static final Pattern TRACKING_PARAM = Pattern.compile("utm_.*|fbclid|gclid|dclid|gbraid|wbraid|msclkid|igshid|mc_cid|mc_eid|_hsenc|_hsmi|mkt_tok");
+    // Ghost adds the linking site to every link that leaves it, as ref=example.org. Other values can name a page, such as a branch.
+    private static final Pattern REFERRER = Pattern.compile("ref=[a-z0-9-]+(\\.[a-z0-9-]+)*\\.[a-z]{2,}", Pattern.CASE_INSENSITIVE);
+    private static final Pattern SUBSTACK_POST = Pattern.compile("/p/[^/]+/?");
+    // Marks a query as Substack's own, since a publication can have its own domain and other sites name posts /p/<slug> too.
+    private static final Pattern SUBSTACK_QUERY = Pattern.compile("(?:.*&)?(?:(?:publication_id|isFreemail|triedRedirect|showWelcomeOnShare)=|utm_campaign=post(?:&|$)).*");
+    private static final Pattern SUBSTACK_PARAM = Pattern.compile("r|publication_id|post_id|isFreemail|triedRedirect|token|showWelcomeOnShare");
+    private static final Pattern SUBSTACK_APP_PATH = Pattern.compile("/pub/([A-Za-z0-9-]+)(/p/[^/]+)/?");
+    private static final Pattern MEDIUM_PARAM = Pattern.compile("source|sk");
 
     /** Reading styles shared by the screen, print, and exported files. */
     private static final String STYLE = ""
@@ -192,13 +204,13 @@ final class ReaderDocument {
     }
 
     /**
-     * The read time the publisher states, or else one estimated from the saved text at 200 words a minute. A save with
-     * no text has none.
+     * The read time the publisher states, or else one estimated from the saved text at 200 words a minute, or 500
+     * characters of Chinese or Japanese. A save with no text has none.
      */
     static int readMinutes(JSONObject document) {
         int stated = document.optInt("readMinutes");
         if (stated > 0) return stated;
-        int words = words(Passages.text(document));
+        double words = words(Passages.text(document));
         // Passages repeats a table's cells after its text, which already holds them.
         JSONArray blocks = document.optJSONArray("blocks");
         for (int i = 0; blocks != null && i < blocks.length(); i++) {
@@ -212,13 +224,14 @@ final class ReaderDocument {
                 }
             }
         }
-        return words <= 0 ? 0 : Math.max(1, Math.round(words / 200f));
+        return words <= 0 ? 0 : (int) Math.max(1, Math.round(words / 200));
     }
 
-    private static int words(String text) {
-        int words = 0;
+    private static double words(String text) {
+        int words = 0, characters = 0;
         for (String word : text.split("\\s+")) if (WORD.matcher(word).find()) words++;
-        return words;
+        for (Matcher unspaced = UNSPACED.matcher(text); unspaced.find();) characters++;
+        return words + characters / 2.5;
     }
 
     /**
@@ -276,15 +289,42 @@ final class ReaderDocument {
      * them: it shows dates formatted.
      */
     static String findText(JSONObject document, String query) {
-        String q = query.trim();
+        return findText(searchable(document), query);
+    }
+
+    /** The text findText looks through, a string for each block that has any. */
+    static List<String> searchable(JSONObject document) {
+        List<String> texts = new ArrayList<>();
         JSONArray blocks = document.optJSONArray("blocks");
-        if (q.isEmpty() || blocks == null) return null;
-        Pattern words = Pattern.compile(Pattern.quote(q), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
-        for (int i = 0; i < blocks.length(); i++) {
+        for (int i = 0; blocks != null && i < blocks.length(); i++) {
             JSONObject block = blocks.optJSONObject(i);
             if (block == null || "image".equals(block.optString("kind")) || "link".equals(block.optString("kind"))) continue;
             String quote = quotation(document, block);
-            String text = (quote.isEmpty() ? plainText(block) : quote).replaceAll("\\s+", " ").trim();
+            String text = oneLine(quote.isEmpty() ? plainText(block) : quote);
+            if (!text.isEmpty()) texts.add(text);
+        }
+        return texts;
+    }
+
+    /** text with each run of whitespace as one space. A regex takes seconds to do this to a whole library. */
+    private static String oneLine(String text) {
+        StringBuilder line = new StringBuilder(text.length());
+        boolean gap = false;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (Character.isWhitespace(c)) { gap = true; continue; }
+            if (gap && line.length() > 0) line.append(' ');
+            gap = false;
+            line.append(c);
+        }
+        return line.toString();
+    }
+
+    static String findText(List<String> texts, String query) {
+        String q = query.trim();
+        if (q.isEmpty()) return null;
+        Pattern words = Pattern.compile(Pattern.quote(q), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+        for (String text : texts) {
             Matcher found = words.matcher(text);
             if (!found.find()) continue;
             if (text.length() <= 120) return text;
@@ -487,18 +527,26 @@ final class ReaderDocument {
             // A fragment is usually an anchor in the page, but #/ and #!/ name a route to another post.
             String fragment = uri.getRawFragment();
             String route = fragment != null && (fragment.startsWith("/") || fragment.startsWith("!/")) ? "#" + fragment : "";
-            return uri.getHost().toLowerCase(Locale.ROOT) + port + uri.getRawPath().replaceAll("/+$", "") + query(uri.getRawQuery()) + route;
+            // Substack's app shares a post under open.substack.com, which leads to the publication's own address.
+            Matcher app = SUBSTACK_APP_PATH.matcher(uri.getRawPath());
+            if (host.equals("open.substack.com") && app.matches()) return app.group(1).toLowerCase(Locale.ROOT) + ".substack.com" + app.group(2);
+            return host + port + uri.getRawPath().replaceAll("/+$", "") + query(uri.getRawQuery(), host, uri.getRawPath()) + route;
         } catch (Exception ignored) {
             return null;
         }
     }
 
     /** A query's parameters other than tracking ones, in order, since off X the query can name the post, as in /?p=123. */
-    private static String query(String raw) {
+    private static String query(String raw, String host, String path) {
         if (raw == null) return "";
+        boolean substack = SUBSTACK_POST.matcher(path).matches()
+            && (host.endsWith(".substack.com") || SUBSTACK_QUERY.matcher(raw).matches()), medium = host.equals("medium.com") || host.endsWith(".medium.com");
         List<String> kept = new ArrayList<>();
         for (String param : raw.split("&")) {
-            if (!param.isEmpty() && !TRACKING_PARAM.matcher(param.split("=", 2)[0]).matches()) kept.add(param);
+            String name = param.split("=", 2)[0];
+            if (param.isEmpty() || TRACKING_PARAM.matcher(name).matches() || REFERRER.matcher(param).matches()
+                || substack && SUBSTACK_PARAM.matcher(name).matches() || medium && MEDIUM_PARAM.matcher(name).matches()) continue;
+            kept.add(param);
         }
         return kept.isEmpty() ? "" : "?" + String.join("&", kept);
     }
@@ -689,6 +737,9 @@ final class ReaderDocument {
             case "image/jpeg": case "image/jpg": return "jpg";
             case "image/gif": return "gif";
             case "image/webp": return "webp";
+            case "image/avif": return "avif";
+            // Shown only as an image, where the browser runs none of its scripts and loads nothing it links to.
+            case "image/svg+xml": return "svg";
             default: return null;
         }
     }
@@ -701,12 +752,12 @@ final class ReaderDocument {
     static String fileType(String file) {
         String extension = file.substring(file.lastIndexOf('.') + 1);
         if ("mp4".equals(extension)) return "video/mp4";
-        return "image/" + ("jpg".equals(extension) ? "jpeg" : extension);
+        return "image/" + ("jpg".equals(extension) ? "jpeg" : "svg".equals(extension) ? "svg+xml" : extension);
     }
 
     /** Stored image names are generated by the app, so anything else in a document is ignored. */
     static boolean imageFile(String name) {
-        return name != null && name.matches("\\d{1,3}\\.(png|jpg|gif|webp)");
+        return name != null && name.matches("\\d{1,3}\\.(" + IMAGE_TYPES + ")");
     }
 
     /** A GIF's clip is stored beside the images, named the same way. */
@@ -757,7 +808,7 @@ final class ReaderDocument {
         Matcher thread = THREAD_TITLE.matcher(title);
         boolean isThread = thread.matches();
         StringBuilder html = new StringBuilder(xml ? "<?xml version='1.0' encoding='utf-8'?><!DOCTYPE html><html xmlns='http://www.w3.org/1999/xhtml'><head><meta charset='utf-8'/><title>"
-            + escape(title) + "</title><style>" + STYLE + "</style></head><body>" : "<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; img-src data: 'self'; media-src data: 'self'; style-src 'unsafe-inline'\"><title>" + escape(title) + "</title><style>" + STYLE + (export ? "" : ".print-info{display:none}@media print{.print-info{display:block}}" + MARKS) + (dark ? "@media screen{body{color:#eee;background:#000}a{color:#eee}hr{border-top-color:#eee}}" : "") + "</style></head><body>");
+            + escape(title) + "</title><style>" + STYLE + "</style></head><body>" : "<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; img-src data: 'self'; media-src data: 'self'; style-src 'unsafe-inline'\"><title>" + escape(title) + "</title><style>" + STYLE + (export ? "" : ".print-info{display:none}@media print{.print-info{display:block}}" + MARKS) + (dark ? "@media screen{body{color:#eee;background:#000}a{color:#eee}hr{border-top-color:#eee}img[src$='.svg']{background:#fff}}" : "") + "</style></head><body>");
         String source = document.optString("source");
         String open = webUrl(source) ? "<a href=\"" + escape(source) + "\">Open original</a>" : "";
         String byline;

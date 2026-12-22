@@ -103,6 +103,72 @@ public final class LibraryBackupTest {
         assertArrayEquals(new byte[]{6}, Files.readAllBytes(new File(restoredImages, "1.mp4").toPath()));
     }
 
+    @Test public void anArticleUpdatedDuringABackupIsBackedUpWithTheImagesItNames() throws Exception {
+        File library = folder.newFolder("source", "library");
+        File article = new File(library, A + ".json");
+        JSONObject before = doc("Article");
+        before.getJSONArray("blocks").put(new JSONObject().put("kind", "image").put("file", "0.png"));
+        DocumentFiles.writeAtomic(article, before.toString());
+        File images = DocumentFiles.images(article);
+        images.mkdirs();
+        Files.write(new File(images, "0.png").toPath(), new byte[]{1, 2, 3});
+
+        ByteArrayOutputStream backup = new ByteArrayOutputStream() {
+            private boolean updated;
+
+            @Override public synchronized void write(byte[] bytes, int offset, int length) {
+                super.write(bytes, offset, length);
+                if (updated) return;
+                updated = true;
+                // The backup has begun writing the article, and an update replaces it.
+                try {
+                    JSONObject after = doc("Article");
+                    after.getJSONArray("blocks").put(new JSONObject().put("kind", "image").put("file", "999.png"));
+                    Files.write(new File(images, "999.png").toPath(), new byte[]{4});
+                    DocumentFiles.writeAtomic(article, after.toString());
+                    Files.delete(new File(images, "0.png").toPath());
+                } catch (Exception e) { throw new AssertionError(e); }
+            }
+        };
+        LibraryBackup.write(library.getParentFile(), backup);
+
+        File restored = folder.newFolder("restored");
+        assertEquals(1, LibraryBackup.read(asInput(backup), restored));
+        File copy = new File(restored, "library/" + A + ".json");
+        assertEquals(before.toString(), text(copy));
+        assertArrayEquals(new byte[]{1, 2, 3}, Files.readAllBytes(new File(DocumentFiles.images(copy), "0.png").toPath()));
+    }
+
+    @Test public void articlesCapturedAgainDuringABackupAreNotLeftOut() throws Exception {
+        File library = folder.newFolder("source", "library");
+        DocumentFiles.writeAtomic(new File(library, A + ".json"), doc("One").toString());
+        DocumentFiles.writeAtomic(new File(library, B + ".json"), doc("Two").toString());
+        ByteArrayOutputStream backup = new ByteArrayOutputStream() {
+            private boolean replaced;
+
+            @Override public synchronized void write(byte[] bytes, int offset, int length) {
+                super.write(bytes, offset, length);
+                if (replaced) return;
+                replaced = true;
+                // The backup has read one article, and new copies replace both.
+                try {
+                    DocumentFiles.writeAtomic(new File(library, C + ".json"), doc("One").toString());
+                    DocumentFiles.writeAtomic(new File(library, "44444444-4444-4444-4444-444444444444.json"), doc("Two").toString());
+                    DocumentFiles.delete(new File(library, A + ".json"));
+                    DocumentFiles.delete(new File(library, B + ".json"));
+                } catch (Exception e) { throw new AssertionError(e); }
+            }
+        };
+        LibraryBackup.write(library.getParentFile(), backup);
+
+        File restored = folder.newFolder("restored");
+        LibraryBackup.read(asInput(backup), restored);
+        java.util.Set<String> titles = new java.util.HashSet<>();
+        for (File copy : new File(restored, "library").listFiles((dir, name) -> name.endsWith(".json")))
+            titles.add(new JSONObject(text(copy)).getString("title"));
+        assertEquals(new java.util.HashSet<>(java.util.Arrays.asList("One", "Two")), titles);
+    }
+
     @Test public void aBackupRestoresHighlightsIntoAnEmptyLibrary() throws Exception {
         File library = folder.newFolder("source", "library");
         DocumentFiles.writeAtomic(new File(library, A + ".json"), doc("Article").toString());
@@ -470,5 +536,21 @@ public final class LibraryBackupTest {
         LibraryBackup.read(asInput(backup), root);
         long restoredAt = new File(root, "library/" + A + ".json").lastModified();
         assertTrue("Restored with time " + restoredAt, Math.abs(restoredAt - savedAt) <= 2000);
+    }
+
+    @Test public void aBackupRestoresEveryImageFormatASaveCanHold() throws Exception {
+        File library = folder.newFolder("source", "library");
+        File article = new File(library, A + ".json");
+        DocumentFiles.writeAtomic(article, doc("Pictured").toString());
+        File images = DocumentFiles.images(article);
+        images.mkdirs();
+        String[] names = {"0.png", "1.jpg", "2.gif", "3.webp", "4.avif", "5.svg", "6.mp4"};
+        for (String name : names) Files.write(new File(images, name).toPath(), name.getBytes(StandardCharsets.UTF_8));
+        ByteArrayOutputStream backup = new ByteArrayOutputStream();
+        LibraryBackup.write(library.getParentFile(), backup);
+
+        File root = folder.newFolder("restored");
+        LibraryBackup.read(asInput(backup), root);
+        for (String name : names) assertEquals(name, text(new File(root, "images/" + A + "/" + name)));
     }
 }

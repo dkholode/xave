@@ -195,6 +195,22 @@ public final class ImageDownloadsTest {
         // The first image's file is named but absent, as in a backup missing it. The second GIF has its poster but not
         // its clip, and the third has neither.
         assertEquals(4, ImageDownloads.retryable(doc, Collections.singleton("1.jpg")::contains));
+        assertEquals(java.util.Arrays.asList("https://pbs.twimg.com/media/a.jpg", "https://video.twimg.com/tweet_video/b.mp4",
+            "https://pbs.twimg.com/media/c.jpg", "https://video.twimg.com/tweet_video/c.mp4"),
+            ImageDownloads.missing(doc, Collections.singleton("1.jpg")::contains));
+    }
+
+    @Test public void anUpdateMayLackOnlyWhatTheSavedCopyLacked() throws Exception {
+        String photo = "https://example.org/photo.jpg", placeholder = "https://example.org/loading.gif";
+        JSONObject saved = new JSONObject().put("blocks", new JSONArray()
+            .put(new JSONObject().put("kind", "image").put("url", photo).put("file", "0.jpg"))
+            .put(new JSONObject().put("kind", "image").put("url", placeholder)));
+        List<String> before = ImageDownloads.missing(saved, "0.jpg"::equals);
+        assertTrue(ImageDownloads.lacksOnly(before, before));
+        assertTrue(ImageDownloads.lacksOnly(Collections.emptyList(), before));
+        assertFalse(ImageDownloads.lacksOnly(Collections.singletonList(photo), before));
+        // The photo's slot now shows the placeholder too.
+        assertFalse(ImageDownloads.lacksOnly(java.util.Arrays.asList(placeholder, placeholder), before));
     }
 
     @Test public void aFileTheSaveNamesButLacksIsDownloadedAgain() throws Exception {
@@ -247,5 +263,29 @@ public final class ImageDownloadsTest {
             ImageDownloads.readLimited(new ByteArrayInputStream(ten), 9, Long.MAX_VALUE);
             fail("Read past the size limit");
         } catch (Exception expected) { }
+    }
+
+    @Test public void anInlineSvgSavesAsAFile() throws Exception {
+        JSONObject doc = capture("data:image/svg+xml;base64,PHN2Zy8+");
+        File images = new File(folder.getRoot(), "images");
+        ImageDownloads.save(doc, Collections.emptyMap(), "test", Collections.emptyMap(), images, (done, count) -> { });
+        assertEquals("0.svg", doc.getJSONArray("blocks").getJSONObject(1).getString("file"));
+        assertArrayEquals("<svg/>".getBytes("UTF-8"), Files.readAllBytes(new File(images, "0.svg").toPath()));
+    }
+
+    @Test public void anArticleSavesItsHundredthImage() throws Exception {
+        JSONArray blocks = new JSONArray();
+        for (int i = 0; i < 100; i++) blocks.put(new JSONObject().put("kind", "image").put("url", "data:image/png;base64,iVBORw=="));
+        ImageDownloads.save(new JSONObject().put("blocks", blocks), Collections.emptyMap(), "test", Collections.emptyMap(),
+            new File(folder.getRoot(), "images"), (done, count) -> { });
+        assertEquals("99.png", blocks.getJSONObject(99).getString("file"));
+    }
+
+    @Test public void anImageRedirectLeadsOnlyToAnotherSecureWebAddress() {
+        String link = "https://example.org/images/a.png";
+        assertEquals("https://cdn.example.net/a.png", ImageDownloads.redirected(link, "https://cdn.example.net/a.png"));
+        assertEquals("https://example.org/b.png", ImageDownloads.redirected(link, "/b.png"));
+        for (String refused : new String[]{null, "http://example.org/b.png", "file:///data/a.png", "https://bob:secret@example.org/b.png"})
+            assertEquals(refused, null, ImageDownloads.redirected(link, refused));
     }
 }

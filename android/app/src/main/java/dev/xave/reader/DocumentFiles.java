@@ -2,16 +2,30 @@ package dev.xave.reader;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 final class DocumentFiles {
@@ -45,9 +59,77 @@ final class DocumentFiles {
         return new File(new File(root, "images"), article.getName().replaceFirst("\\.json$", ""));
     }
 
-    static String dataUrl(File image) throws Exception {
-        return "data:" + ReaderDocument.fileType(image.getName()) + ";base64,"
-            + Base64.getEncoder().encodeToString(Files.readAllBytes(image.toPath()));
+    /**
+     * Writes html with each image it names, by token followed by the image's file name, as a data URL. It encodes in
+     * pieces, so an article's images never sit in memory together.
+     */
+    static void writeHtml(String html, String token, File images, OutputStream out) throws IOException {
+        int at = 0;
+        for (Matcher link = Pattern.compile(Pattern.quote(token) + "([0-9]+\\.[a-z0-9]+)").matcher(html); link.find(); at = link.end()) {
+            out.write(html.substring(at, link.start()).getBytes(StandardCharsets.UTF_8));
+            out.write(("data:" + ReaderDocument.fileType(link.group(1)) + ";base64,").getBytes(StandardCharsets.UTF_8));
+            // A whole number of 3-byte groups encodes without padding, so the pieces join into one encoding.
+            byte[] piece = new byte[3 * 16384];
+            try (InputStream in = Files.newInputStream(new File(images, link.group(1)).toPath())) {
+                for (int length = fill(in, piece); length > 0; length = fill(in, piece))
+                    out.write(Base64.getEncoder().encode(length == piece.length ? piece : Arrays.copyOf(piece, length)));
+            }
+        }
+        out.write(html.substring(at).getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** Reads until buffer is full or in ends, and returns how much it read. */
+    private static int fill(InputStream in, byte[] buffer) throws IOException {
+        int length = 0;
+        for (int n; length < buffer.length && (n = in.read(buffer, length, buffer.length - length)) != -1;) length += n;
+        return length;
+    }
+
+    /**
+     * Gives fresh's images that have no file the one old stored for the same address, when images still holds it, each
+     * file to one image. Returns the names it reused, or null when they don't fit in room bytes. Null too when fresh lacks
+     * an image old stored and a download failed, so whole is false, since the page may show a placeholder in its slot.
+     * An inline image keeps no link, so when old stored any, fresh may not have more of them unsaved than old did.
+     */
+    static Set<String> keepImages(JSONObject old, JSONObject fresh, File images, long room, boolean whole) throws JSONException {
+        Set<String> kept = new HashSet<>();
+        for (String[] field : new String[][]{{"url", "file"}, {"video", "clip"}}) {
+            Map<String, Deque<String>> stored = new HashMap<>();
+            JSONArray before = old.getJSONArray("blocks"), after = fresh.getJSONArray("blocks");
+            int unsaved = 0;
+            for (int i = 0; i < before.length(); i++) {
+                JSONObject block = before.optJSONObject(i);
+                if (block == null || !"image".equals(block.optString("kind"))) continue;
+                String name = block.optString(field[1]), link = block.optString(field[0]);
+                if ((ReaderDocument.imageFile(name) || ReaderDocument.clipFile(name)) && new File(images, name).isFile())
+                    stored.computeIfAbsent(link, key -> new ArrayDeque<>()).add(name);
+                else if (link.isEmpty()) unsaved--;
+            }
+            for (int i = 0; i < after.length(); i++) {
+                JSONObject block = after.optJSONObject(i);
+                if (block == null || !"image".equals(block.optString("kind"))) continue;
+                String link = block.optString(field[0]);
+                if (link.isEmpty() && !block.has(field[1])) { unsaved++; continue; }
+                Deque<String> names = stored.get(link);
+                String name = names == null ? null : names.poll();
+                if (name == null || block.has(field[1])) continue;
+                long size = new File(images, name).length();
+                if (size > room) return null;
+                room -= size;
+                kept.add(name);
+                block.put(field[1], name);
+            }
+            if (unsaved > 0 && stored.containsKey("")) return null;
+            if (!whole) for (Deque<String> left : stored.values()) if (!left.isEmpty()) return null;
+        }
+        return kept;
+    }
+
+    /** Whether old, whose files are in images, may hold an image or clip that fresh shows but didn't save. */
+    static boolean lacksSaved(JSONObject old, JSONObject fresh, File images) throws JSONException {
+        Set<String> lacking = keepImages(old, new JSONObject(fresh.toString()), images, Long.MAX_VALUE,
+            ImageDownloads.missing(fresh, name -> true).isEmpty());
+        return lacking == null || !lacking.isEmpty();
     }
 
     // A refreshed capture must never overwrite the images the current article still references.

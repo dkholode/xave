@@ -77,7 +77,7 @@ public final class CaptureJob extends JobService {
         JobScheduler jobs = context.getSystemService(JobScheduler.class);
         if (links.isEmpty() && UpdateJob.urls(context, "pending").isEmpty()) { jobs.cancel(ID); return; }
         jobs.schedule(new JobInfo.Builder(ID, new ComponentName(context, CaptureJob.class))
-            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).build());
+            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true).build());
     }
 
     /**
@@ -106,7 +106,7 @@ public final class CaptureJob extends JobService {
         Run run = current;
         if (run == null) return false;
         run.stop();
-        return run.retryLeft();
+        return run.retryLeft() || !UpdateJob.urls(this, "pending").isEmpty();
     }
 
     // Android may reuse the service while callbacks from a stopped job are still arriving.
@@ -474,8 +474,10 @@ public final class CaptureJob extends JobService {
         private boolean store(JSONObject doc, Map<String, String> cookies, String userAgent, File file, File staging, boolean update) {
             try {
                 int change = -1;
+                Set<String> kept = new HashSet<>();
+                JSONObject old = null;
                 if (update) {
-                    JSONObject old = new JSONObject(read(file));
+                    old = new JSONObject(read(file));
                     change = Subscriptions.firstChange(old, doc);
                     if (change < 0) return true;
                     String before = Passages.text(old);
@@ -486,8 +488,19 @@ public final class CaptureJob extends JobService {
                 }
                 List<String> downloaded = ImageDownloads.save(doc, cookies, userAgent, Collections.emptyMap(), staging, (finished, count) -> { });
                 if (update) {
-                    if (ImageDownloads.retryable(doc, downloaded::contains) > 0) return false;
-                    downloaded = DocumentFiles.newNames(doc, staging, DocumentFiles.images(file), downloaded);
+                    File images = DocumentFiles.images(file);
+                    downloaded = DocumentFiles.newNames(doc, staging, images, downloaded);
+                    long room = ImageDownloads.MAX_TOTAL_BYTES;
+                    for (String name : downloaded) room -= new File(staging, name).length();
+                    // An image that didn't download this time stays as it was saved.
+                    Set<String> reused = DocumentFiles.keepImages(old, doc, images, room,
+                        ImageDownloads.missing(doc, downloaded::contains).isEmpty());
+                    if (reused == null) return false;
+                    kept.addAll(reused);
+                    kept.addAll(downloaded);
+                    // An update that lacks an image the saved copy doesn't already lack waits for a later try.
+                    if (!ImageDownloads.lacksOnly(ImageDownloads.missing(doc, kept::contains),
+                        ImageDownloads.missing(old, name -> new File(images, name).isFile()))) return false;
                 }
                 staging.mkdirs();
                 File article = new File(staging, file.getName());
@@ -510,8 +523,8 @@ public final class CaptureJob extends JobService {
                             float start = change / (float)Math.max(1, Passages.text(doc).length());
                             prefs.edit().putFloat(position, Math.min(start, prefs.getFloat(position, 0)))
                                 .putBoolean("updated:" + file.getName(), true).apply();
-                            File[] old = images.listFiles();
-                            if (old != null) for (File image : old) if (!downloaded.contains(image.getName())) image.delete();
+                            File[] stored = images.listFiles();
+                            if (stored != null) for (File image : stored) if (!kept.contains(image.getName())) image.delete();
                         }
                         return true;
                     }

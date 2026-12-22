@@ -16,7 +16,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * Highlights and their notes, one file per article in files/notes. A file keys on the article's source, since a recapture
+ * Highlights and their notes, one file per article in files/notes. A file keys on the post its source names, since a recapture
  * saves the article under a new name, and on the article's name when it has no source.
  */
 final class Highlights {
@@ -252,7 +252,7 @@ final class Highlights {
     private static File copy(File image, File folder) throws Exception {
         String name = image.getName();
         String extension = name.substring(name.lastIndexOf('.') + 1);
-        if (!extension.matches("png|jpg|gif|webp")) throw new IllegalArgumentException("Not an image: " + name);
+        if (!extension.matches(ReaderDocument.IMAGE_TYPES)) throw new IllegalArgumentException("Not an image: " + name);
         folder.mkdirs();
         for (int n = 0; n < 1000; n++) {
             File copy = new File(folder, n + "." + extension);
@@ -315,10 +315,18 @@ final class Highlights {
 
     /** The article's highlights with the file's "name", matched by its source, or by its name when it has none. */
     static JSONObject group(File dir, JSONObject doc, String articleName) {
-        String source = doc.optString("source");
-        for (JSONObject group : stored(dir)) {
-            if (source.isEmpty() ? articleName.equals(group.optString("article")) : source.equals(group.optString("source"))) return group;
+        return match(stored(dir), doc.optString("source"), articleName);
+    }
+
+    /** The one of groups with this source, or else with another link to the same post, or, without a source, of this article. */
+    private static JSONObject match(List<JSONObject> groups, String source, String article) {
+        if (source.isEmpty()) {
+            for (JSONObject group : groups) if (!article.isEmpty() && article.equals(group.optString("article"))) return group;
+            return null;
         }
+        for (JSONObject group : groups) if (source.equals(group.optString("source"))) return group;
+        String key = ReaderDocument.postKey(source);
+        for (JSONObject group : groups) if (key != null && key.equals(ReaderDocument.postKey(group.optString("source")))) return group;
         return null;
     }
 
@@ -379,15 +387,9 @@ final class Highlights {
         if (incoming == null) return;
         String source = backup.optString("source"), article = backup.optString("article");
         JSONObject group = null;
-        for (JSONObject stored : stored(dir)) {
-            if (name.equals(stored.optString("name"))) {
-                group = stored;
-                break;
-            }
-            boolean same = source.isEmpty() ? !article.isEmpty() && article.equals(stored.optString("article"))
-                : source.equals(stored.optString("source"));
-            if (group == null && same) group = stored;
-        }
+        List<JSONObject> here = stored(dir);
+        for (JSONObject stored : here) if (name.equals(stored.optString("name"))) group = stored;
+        if (group == null) group = match(here, source, article);
         if (group == null) group = backup.put("name", name).put("highlights", new JSONArray());
         JSONArray highlights = group.getJSONArray("highlights");
         Set<String> ids = new HashSet<>();

@@ -14,6 +14,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.file.Files;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -39,12 +40,19 @@ final class LocalImport {
         HttpURLConnection connection = (HttpURLConnection)new URL(url).openConnection();
         connection.setReadTimeout(20000);
         connection.setConnectTimeout(10000);
+        // Other saves wait behind this one, so a server that trickles bytes can't hold them up for good.
+        long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(3);
         try (InputStream stream = connection.getInputStream()) {
-            return pdf(context, stream, Uri.parse(url).getLastPathSegment(), url);
+            return pdf(context, stream, Uri.parse(url).getLastPathSegment(), url, deadline);
         } finally { connection.disconnect(); }
     }
 
     static File pdf(Context context, InputStream stream, String title, String source) throws Exception {
+        return pdf(context, stream, title, source, Long.MAX_VALUE);
+    }
+
+    /** deadline, a System.nanoTime value, bounds reading the file. */
+    private static File pdf(Context context, InputStream stream, String title, String source, long deadline) throws Exception {
         File sourceFile = File.createTempFile("paper", ".pdf", context.getCacheDir());
         File article = article(context);
         File images = DocumentFiles.images(article);
@@ -55,6 +63,7 @@ final class LocalImport {
                 int total = 0;
                 for (int read; (read = stream.read(buffer)) != -1;) {
                     if ((total += read) > 64 * 1024 * 1024) throw new java.io.IOException("PDF exceeds 64 MB");
+                    if (System.nanoTime() > deadline) throw new java.io.IOException("PDF took too long");
                     out.write(buffer, 0, read);
                 }
             }
