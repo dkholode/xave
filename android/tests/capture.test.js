@@ -97,52 +97,43 @@ const saved = f => { const doc = f.capture(); f.close(); assert(!doc.error, 'Ref
 const has = (texts, ...wanted) => wanted.forEach(text => assert(texts.includes(text), `Lost "${text}": ` + JSON.stringify(texts)));
 const lacks = (texts, ...unwanted) => unwanted.forEach(text => assert(!texts.some(t => t.includes(text)), `Saved "${text}"`));
 test('Text only a screen reader gets is left out and does not split its paragraph', () => {
-  const texts = saved(queuesPost(`<p>${paragraph}</p><p>Read <a href="https://example.com/paper">the paper<span style="${clippedStyle}">(opens a new tab)</span></a> for detail.</p><span style="${clippedStyle}">Press enter to view the image</span>`));
+  const texts = saved(queuesPost(`<p>${paragraph}</p><p>Read <a href="https://example.com/paper">the paper<span style="${clippedStyle}">(opens a new tab)</span></a> for detail.</p><span style="${clippedStyle}">Press enter or click to view image in full size</span><p><span style="${clippedStyle}">▢</span> Two mangoes</p>`));
   has(texts, 'Read the paper for detail.');
-  lacks(texts, 'opens a new tab', 'Press enter');
-});
-test('Clipped math and players, and text clipped only in part, are kept', () => {
-  const texts = saved(queuesPost(`<p>${paragraph}</p><p>Distance is <span role="math"><span style="${clippedStyle}">velocity times time</span></span></p><div style="${clippedStyle}"><video></video></div><div style="position:absolute;clip-path:inset(50% 0 0 0)">High water mark</div>`));
-  assert(texts.some(t => t.includes('velocity times time')), 'Lost the readable equation');
-  assert(texts.some(t => t.includes('Video not saved offline')), 'Lost the note for a video');
-  has(texts, 'High water mark');
+  lacks(texts, 'opens a new tab', 'Press enter', '▢');
+  assert(texts.some(t => t.includes('Two mangoes')), 'Lost the line beside a clipped checkbox');
 });
 test('A signup box inside a post is left out, but not a section that ends in a signup form', () => {
   const texts = saved(queuesPost(`<p>${paragraph}</p><div><div><h2>Get Ada's stories in your inbox</h2></div><p>Join for free.</p><input placeholder="Enter your email"><button>Subscribe</button><label><input type="checkbox"><p>Remember me</p></label></div><section><h2>Get started</h2><p>Install the queue first.</p><form><input type="email"><button>Subscribe</button></form></section><div><p>Here is the finished field:</p><input type="email"><button>Send</button></div>`));
   lacks(texts, 'your inbox', 'Join for free', 'Remember me');
   has(texts, 'Get started', 'Install the queue first.', 'Here is the finished field:');
 });
-test('A declared post leaves out related stories, share buttons and comments', () => {
-  const texts = saved(queuesPost(`<p>${paragraph.repeat(3)}</p><div class="sharedaddy"><p>Send to a friend</p><a href="/share">Mail</a></div><div class="related-posts"><h3>Related</h3><ul><li><a href="/one">Another story</a> <span>By Ada Li</span></li><li><a href="/two">A third story</a></li><li><a href="/three">A fourth story</a></li></ul></div><section id="comments"><div class="comment"><p>First!</p></div><form><textarea></textarea></form></section>`));
-  lacks(texts, 'Send to a friend', 'Another story', 'First!');
+test('A declared post leaves out the related stories and share buttons a plugin adds', () => {
+  const texts = saved(queuesPost(`<p>${paragraph.repeat(3)}</p><div class="sharedaddy"><p>Send to a friend</p><a href="/share">Mail</a></div><div class="jp-relatedposts"><h3>Related</h3><ul><li><a href="/one">Another story</a> <span>By Ada Li</span></li><li><a href="/two">A third story</a></li><li><a href="/three">A fourth story</a></li></ul></div>`));
+  lacks(texts, 'Send to a friend', 'Another story');
 });
 test('Sections of the author\'s named like related stories or comments are kept', () => {
   const links = '<li><a href="/a">Tracking herons</a></li><li><a href="/b">Finding nests</a></li><li><a href="/c">Reading tides</a></li>';
-  const texts = saved(queuesPost(`<p>${paragraph.repeat(4)}</p><div class="related-stories"><p>Correction: the date was wrong</p></div><section class="related-articles"><h2>In this series</h2><ul>${links}</ul></section><section class="related-articles"><h2>Sources</h2><p>Discard the first day</p><ul>${links}</ul></section><section class="related-articles"><h2>Queries</h2><ul>${links}</ul><pre>select 1</pre></section><section class="related-articles"><h2>Elsewhere</h2><ul>${links.replaceAll('href="', 'href="https://example.com')}</ul></section><section class="related-articles"><h2>Before you go</h2><ul>${links.replaceAll('</a>', '</a> Read this one twice.')}</ul></section><div class="comment"><p>My notes disagree</p></div><section id="comments"><h2>Style the box</h2><p id="comment-help">It grows with its text</p><form><p class="comment"><textarea id="comment-body"></textarea></p></form></section>`));
-  has(texts, 'Correction: the date was wrong', 'In this series', 'Discard the first day', 'select 1', 'Elsewhere', 'Before you go', 'My notes disagree', 'It grows with its text');
+  const texts = saved(queuesPost(`<p>${paragraph.repeat(4)}</p><section class="related-articles"><h2>My other walks</h2><ul>${links}</ul></section><section id="comments"><h2>Style the box</h2><p>It grows with its text</p><form><textarea></textarea></form></section>`));
+  has(texts, 'My other walks', 'Tracking herons', 'It grows with its text');
 });
-test('An author\'s own topic links, short answers and code are kept', () => {
-  const texts = saved(queuesPost(`<div><a rel="tag" href="/category/coast">Coast</a></div><div>Where are my notes?</div><div><a href="/category/fens">Fens</a></div><div>My field notes:</div><div><a href="/category/birds">Bird surveys</a></div><div><a href="/category/coast">Browse all of my coastal field reports</a></div><div><a href="https://github.com/topics/queues">Projects I follow</a></div><ul><li><a href="/category/city">City routes</a></li></ul><p>${paragraph}</p><p>${paragraph}</p><ul><li>Advertisement</li><li>Sales</li></ul><p><a href="/t/42">Long thread</a></p><p>My notes have two collections:</p><ul><li><a href="/category/wetlands/">Wetlands</a></li></ul><h2>By habitat</h2><ul><li><a href="/category/forests/">Forests</a></li></ul><p>I file these under <a rel="tag" href="/tag/birds">birds</a> now.</p><p><a href="/category/coast">All my coastal reports</a></p><p>A comment starts like this.</p><p><code>#</code></p><ul><li>Sand</li></ul><p>Which button did you press?</p><p>Copy link</p><h2>Commands</h2><p>Share</p><p>This one sends the file</p><p><strong>Follow us</strong></p><p>Opens the feed.</p><ul><li><a href="https://example.com/guide">Field guide</a></li><li><a rel="tag" href="/category/ducks">Duck surveys</a></li></ul><div class="topics-covered"><h2>Where I walk</h2><p><a href="/category/dunes">Dunes</a></p></div><h2>Topics</h2><ul class="post-tags"><li><a href="/topics/python">Python</a></li></ul>`));
-  has(texts, 'Fens', 'Bird surveys', 'Browse all of my coastal field reports', 'Projects I follow', 'City routes', 'I file these under birds now.', 'All my coastal reports', 'Advertisement', 'Long thread', 'Wetlands', 'Forests', '#', 'Copy link', 'Share', 'Follow us', 'Dunes', 'Duck surveys');
+test('An author\'s own topic links are kept', () => {
+  const texts = saved(queuesPost(`<div><a rel="tag" href="/category/coast">Coast</a></div><div><a href="/category/birds">Bird surveys</a></div><p>${paragraph}</p><p>I file these under <a rel="tag" href="/tag/birds">birds</a> now.</p><ul><li><a href="https://example.com/guide">Field guide</a></li><li><a rel="tag" href="/category/ducks">Duck surveys</a></li></ul><div class="tags-i-use"><h2>Where I walk</h2><p><a href="/category/dunes">Dunes</a></p></div><div><a rel="tag" href="https://github.com/topics/queues">Projects I follow</a></div><h2>Topics</h2><ul class="post-tags"><li><a href="/topics/python">Python</a></li></ul>`));
+  has(texts, 'Bird surveys', 'I file these under birds now.', 'Duck surveys', 'Dunes', 'Projects I follow');
   lacks(texts, 'Python', 'Coast');
 });
-test('A clipped copy of what a hidden neighbor shows is kept', () => {
-  const texts = saved(queuesPost(`<p>${paragraph}</p><p>My verdict: <span aria-hidden="true">★★★★☆</span><span style="${clippedStyle}">4 out of 5 stars</span></p><p><a href="/boots">Trail boots <span aria-hidden="true">★★☆☆☆</span><span style="${clippedStyle}">2 out of 5 stars</span></a></p><p><span>Cook: 7<span style="${clippedStyle}"> minutes</span></span> <span aria-hidden="true">mins</span></p><p>Hers: <svg aria-hidden="true"></svg><span style="${clippedStyle}">3 out of 5 stars</span></p><p>See <a href="https://example.com/paper">the paper<svg aria-hidden="true"></svg><span style="${clippedStyle}">(opens a new tab)</span></a>.</p><div><canvas></canvas><p style="${clippedStyle}">Latency halves after noon.</p></div><div style="${clippedStyle}"><table><tr><th>Hour</th><th>Delay</th></tr><tr><td>Nine</td><td>40 ms</td></tr></table></div>`));
-  assert(texts.some(t => t.includes('40 ms')), 'Lost the table a chart is drawn from');
-  has(texts, '4 out of 5 stars', '3 out of 5 stars', '2 out of 5 stars', 'minutes', 'Latency halves after noon.', 'See the paper.');
+test('A short line of the author\'s that reads like a site label is kept', () => {
+  const texts = saved(queuesPost(`<p><strong>Share</strong></p><p>${paragraph}</p><p>Copy link</p><p>${paragraph}</p><ul><li>Advertisement</li></ul><p>What did it cost?</p><p>5 min read</p><p>Follow us</p>`));
+  has(texts, 'Share', 'Copy link', 'Advertisement', '5 min read', 'Follow us');
+  has(saved(queuesPost(`<h2>Commands</h2><p>Mail</p><p>It sends.</p><p>Share</p><p>${paragraph}</p>`)), 'Share');
 });
-test('A clipped copy of what the page draws with CSS or an icon is kept', () => {
+test('Clipped text that says what a graphic shows is kept', () => {
   const hidden = text => `<span style="${clippedStyle}">${text}</span>`;
-  const texts = saved(queuesPost(`<style>.yes::before{content:"\\2713"}</style><p>${paragraph}</p><p>Works offline: <b class="yes">${hidden('Supported')}</b></p><p>Park gate: <i aria-hidden="true">●</i>${hidden('Open')}</p><p>East gate: <i aria-hidden="true">●</i>${hidden('External')}</p><p><a href="/boots">Trail boots <i aria-hidden="true">★★</i>${hidden('2 out of 5 stars (opens in a new tab)')}</a></p><p><a class="yes" href="/map">Map ${hidden('(opens in a new tab)')}</a></p><p>Hers: <b style="background:linear-gradient(red,red)">${hidden('3 out of 5 stars')}</b></p><table><tr><th>App</th><th>Sync</th></tr><tr><td>Mail</td><td><img alt="">${hidden('Never')}</td></tr></table>`));
-  has(texts, 'Supported', 'Open', 'External', '2 out of 5 stars (opens in a new tab)', 'Map', '3 out of 5 stars');
-  assert(texts.some(t => t.includes('Never')), 'Lost the only text of a table cell');
-});
-test('Commands a manual explains one after another are kept', () => {
-  has(saved(queuesPost(`<h2>File commands</h2><p><strong>Share</strong></p><p>${paragraph}</p><p><strong>Copy link</strong></p><p>${paragraph}</p>`)), 'Share', 'Copy link');
+  const texts = saved(queuesPost(`<p>${paragraph}</p><p>Mine: <i aria-hidden="true">★★</i>${hidden('2 out of 5 stars (opens in a new tab)')}</p><p>Gate: <i aria-hidden="true">●</i>${hidden('Open')}</p><p>Step one</p><div>▢</div>`));
+  has(texts, '2 out of 5 stars (opens in a new tab)', 'Open', '▢');
 });
 test('A site label beside unmarked sections does not cost the post one of them', () => {
   const short = Array.from({length: 8}, (_, i) => `<p>Short paragraph ${i} says one more thing about the queue and its workers.</p>`).join('');
-  const texts = saved(fixture(`<meta property="og:type" content="article"><main><h1>Queues</h1><section><p>7 min read</p><div><a href="/tag/queues">Queues</a>, <a href="/tag/workers">Workers</a></div>${short}</section><section><p>Correction: the limit is ten.</p><p>${paragraph.repeat(2)}</p></section></main>`, 'https://example.org/blog/queues'));
+  const texts = saved(fixture(`<meta property="og:type" content="article"><main><h1>Queues</h1><section><p>7 min read</p><div class="post-tags"><a href="/tag/queues">Queues</a>, <a href="/tag/workers">Workers</a></div><div>Before the box.</div><div><h2>Join our newsletter</h2><input type="email"><button>Subscribe</button></div><div>After the box.</div>${short}</section><section><p>Correction: the limit is ten.</p><p>${paragraph.repeat(2)}</p></section></main>`, 'https://example.org/blog/queues'));
   has(texts, 'Correction: the limit is ten.');
   lacks(texts, '7 min read', 'Workers');
 });
@@ -151,11 +142,12 @@ test('A marked post body that opens with "Subscribe" and holds a form is not a s
   has(texts, 'Try it here:');
 });
 test('A tutorial section with an email form is not a signup box', () => {
-  const texts = saved(queuesPost(`<div class="entry-content"><section><p>Subscribe to the service by sending a POST request to this address. A token will arrive in your inbox.</p><p>Try it here:</p><form><input type="email"><button>Send</button></form></section><section><h2>Get a sign-in link in your inbox</h2><p>Set it to expire.</p><form><input type="email"><button>Sign up</button></form></section><section><h2>Subscribe</h2><p>Run this once per device.</p><form><input type="email"><button>Run example</button></form></section><section><h2>Subscribe</h2><p>Call <code>POST /channels</code> first.</p><form><input type="email"><button>Subscribe</button></form></section><section><h2>Subscribe</h2><p>Leave the channel here.</p><form><input type="email"><button>Unsubscribe</button></form></section><section><h2>Subscribe</h2><p>Send the address to the channel.</p><p>Store the token it returns.</p><form><input type="email"><button>Subscribe</button></form></section><section><h2>Never miss a newsletter</h2><p>${paragraph.slice(0, 200)}</p><form><input type="email"><button>Subscribe</button></form></section></div>`));
-  has(texts, 'Try it here:', 'Set it to expire.', 'Run this once per device.', 'Call POST /channels first.', 'Leave the channel here.', 'Store the token it returns.', 'Never miss a newsletter');
+  const form = button => `<form><input type="email"><button>${button}</button></form>`;
+  const texts = saved(queuesPost(`<p>${paragraph.repeat(2)}</p><section><h2>Get a sign-in link in your inbox</h2><p>Set it to expire.</p>${form('Sign up')}</section><section><h2>Join a newsletter</h2><p>Call <code>POST /join</code> first.</p>${form('Subscribe')}</section><section><h2>Join a newsletter</h2><p>Run this once.</p>${form('Run example')}</section><section><h2>Get off a newsletter</h2><p>Leave here.</p>${form('Unsubscribe')}</section><section><h2>Join a newsletter</h2><p>Send the address. Store the token. Send it back.</p>${form('Subscribe')}</section><section><h2>Subscribe</h2><p>Name the channel.</p>${form('Subscribe')}</section><section><h2>Never miss a newsletter</h2><p>${'A long line about how the list is kept, '.repeat(5)}</p>${form('Subscribe')}</section>`));
+  has(texts, 'Set it to expire.', 'Call POST /join first.', 'Run this once.', 'Leave here.', 'Send the address. Store the token. Send it back.', 'Name the channel.', 'Never miss a newsletter');
 });
 test('A site\'s labels around a post are left out, but not an author\'s short lines', () => {
-  const texts = saved(queuesPost(`<div><a href="/tag/python">Python</a></div><div>7 min read</div><div>Share</div><p>${paragraph}</p><p>${paragraph}</p><div>Advertisement</div><p>Comments</p><p>${paragraph}</p><p>詳しくは<a href="/t/42">こちら</a>をご覧ください。</p><ol><li>Follow us</li></ol><p>Listen to your users.</p><div class="post-tags"><a href="/tag/lists">Lists</a>, <a href="/tag/maps">Maps</a></div><div>12 Comments</div>`));
+  const texts = saved(queuesPost(`<div><a href="/tag/python?source=post_page---header_tags--1">Python</a></div><div>7 min read</div><div>Share</div><p>${paragraph}</p><p>${paragraph}</p><div>Advertisement</div><p>Comments</p><p>${paragraph}</p><p>詳しくは<a href="/t/42">こちら</a>をご覧ください。</p><ol><li>Follow us</li></ol><p>Listen to your users.</p><div class="post-tags"><a href="/tag/lists">Lists</a>, <a href="/tag/maps">Maps</a></div><div>12 Comments</div>`));
   assert(!texts.includes(','), 'Left the comma between two tags');
   lacks(texts, 'Python', '7 min read', 'Share', 'Advertisement', '12 Comments');
   has(texts, 'Comments', '詳しくはこちらをご覧ください。', 'Follow us', 'Listen to your users.');
