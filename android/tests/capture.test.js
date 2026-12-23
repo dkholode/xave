@@ -260,12 +260,12 @@ test('A post page without an article element saves its one marked body when the 
 test('A tip between the paragraphs of a post stays, and a box of links, a signup, or one apart from them goes', () => {
   const f = fixture(`${feed}<article><h1>Post</h1><p>${paragraph}</p><aside><svg width="20" height="20"></svg><div><strong>Tip:</strong> Try <a href="/plan">plan mode</a> first.</div></aside>`
     + `<p>${paragraph}</p><aside><h2>Related stories</h2><a href="/one">How the first agent learned to test its own work</a></aside><p>${paragraph}</p><aside class="newsletter-widget">Get our weekly mail</aside>`
-    + `<aside id="sponsor-box">A word from our sponsor</aside><aside><div class="pull-quote__text">A line said twice</div></aside><aside><div id="paywall-overlay">Subscribe to read on</div></aside><table><tr><td>One<aside>Cell note</aside></td><td>Two</td></tr></table>`
+    + `<aside id="sponsor-box">A word from our sponsor</aside><aside class="discuss">Thoughts? <a href="/r">Discuss this page</a></aside><aside><div class="pull-quote__text">A line said twice</div></aside><aside><div id="paywall-overlay">Subscribe to read on</div></aside><table><tr><td>One<aside>Cell note</aside></td><td>Two</td></tr></table>`
     + `<div><aside><p>Join our community of readers.</p></aside></div></article>`, 'https://example.org/blog/tips');
   const doc = f.capture();
   assert(doc.blocks.some(b => b.text === 'Tip: Try plan mode first.'), 'Lost the tip: ' + JSON.stringify(doc.blocks));
   assert(doc.blocks.filter(b => b.aside).map(b => b.text).join() === 'Tip: Try plan mode first.', 'Did not tell the tip from the post: ' + JSON.stringify(doc.blocks));
-  assert(!/Related stories|first agent|weekly mail|community|our sponsor|said twice|read on|Cell note/.test(JSON.stringify(doc.blocks)), 'Saved a site box');
+  assert(!/Related stories|first agent|weekly mail|community|our sponsor|Discuss this|said twice|read on|Cell note/.test(JSON.stringify(doc.blocks)), 'Saved a site box');
   f.close();
 });
 test('A tip inside a list step comes after the step, which stays whole', () => {

@@ -903,7 +903,7 @@
     const inItem = el => { const item = el.closest('li, dd'); return item && item !== root && root.contains(item) && size(item) > size(el); };
     const notes = new Set(isX ? [] : root.querySelectorAll('aside:not(.starlight-aside)'));
     const asides = new Set([...notes].filter(aside =>
-      /newsletter|promo|sponsor|(?:^|[\s_-])ecom|pull-?quote|related|authors?\b(?!-(?:note|tip|comment)s?\b)|after-entry|affiliate/i.test(aside.className + ' ' + aside.id)
+      /newsletter|promo|sponsor|(?:^|[\s_-])ecom|pull-?quote|related|authors?\b(?!-(?:note|tip|comment)s?\b)|after-entry|affiliate|(?:^|\s)discuss(?:\s|$)/i.test(aside.className + ' ' + aside.id)
       || aside.matches(meteredGate) || aside.querySelector(meteredGate + ', [class*="pullquote" i], [class*="pull-quote" i], input[type="email"]') || ![...aside.parentElement.children].some(el => el.tagName === 'P' && size(el)) && !inItem(aside)
       || [...aside.querySelectorAll('a')].reduce((sum, link) => sum + size(link), 0) > .7 * size(aside)));
     // Tom's Hardware hides most of an article's text from screen readers while it shows on the page.
