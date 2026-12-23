@@ -91,7 +91,7 @@ public class MainActivity extends Activity {
     private final Set<WebView> capturing = new HashSet<>();
     private TextView status;
     private TextView tip;
-    private static final String REVIEW_TIP = "Scroll and expand long posts first. Replies aren't saved.";
+    private static final String REVIEW_TIP = "Scroll to load more first. Replies aren't saved.";
     // How long a new save waits for its images before the reader opens on the text alone. Most finish sooner, and opening
     // once with them spares an e-ink screen a second full redraw.
     private static final long READER_WAIT_MS = 1500;

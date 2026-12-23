@@ -515,6 +515,7 @@
   }
   const status = isX && location.pathname.match(/^\/(?:([^/]+)|i\/web)\/status(?:es)?\/(\d+)/);
   const posts = new Map();
+  const clicked = new WeakSet();
   let last = null;
   let author = status && status[1] && !['i', 'web'].includes(status[1]) ? status[1].toLowerCase() : '';
   const clean = s => (s || '').replace(/\u00a0/g, ' ').trim();
@@ -542,8 +543,10 @@
     const note = clean(el.textContent);
     return readerNote.test(note) && shut(el) && (!/new /i.test(note) || named(el));
   };
+  // X shows a post's pictures small and names the size in their address, which also serves a larger one.
+  const large = src => /^https:\/\/pbs\.twimg\.com\/media\//.test(src) ? src.replace(/([?&]name=)[^&#]*/, '$1large') : src;
   // A loaded image's pixel size lets the reader hold its space while the saved copy downloads.
-  const image = el => ({kind: 'image', url: el.currentSrc || el.src,
+  const image = el => ({kind: 'image', url: large(el.currentSrc || el.src),
     text: el.alt || 'Image', ...(el.naturalWidth > 0 && el.naturalHeight > 0 ? {width: el.naturalWidth, height: el.naturalHeight} : {})});
   // X plays a GIF from one mp4 file, which is kept. A video streams from a blob: URL, so only its poster frame is kept,
   // linked to the original. A video without a poster stays a linked note.
@@ -686,10 +689,14 @@
     return runs;
   }
 
+  // Signed-in pages mark a quoted post only as a link holding an author's name, and anonymous ones as a link holding an <article>.
+  const quoteBox = '[data-testid="quoteTweet"], article [role="link"]:not(a):has([data-testid="User-Name"], article)';
   // A post is named by its own timestamp link; links in its text, quoted posts, and ads don't count.
   function identify(card) {
+    if (card.parentElement?.closest(quoteBox)) return null;
+    const quotes = [...card.querySelectorAll(quoteBox)];
     const own = selector => [...card.querySelectorAll(selector)].filter(el =>
-      el.closest('article') === card && !el.closest('[data-testid="quoteTweet"]'));
+      el.closest('article') === card && !quotes.some(quote => quote.contains(el)));
     // X's video player is marked for placement tracking too, so a marker means an ad unless it holds only a video.
     if ([...card.querySelectorAll('[data-testid="placementTracking"]')].some(el => !el.querySelector('video, [data-testid="videoPlayer"]')
         || el.querySelector('[data-testid="User-Name"], [data-testid="tweetText"]'))
@@ -706,17 +713,21 @@
     return match ? {card, own, time, timestamp, match} : null;
   }
 
-  // Only the quote's timestamp link names it. Links in its text can point anywhere, so without one the note stays unlinked.
+  // The quote's timestamp link names it, or the link an anonymous page lays over it, or that of a photo by its author. Links in
+  // its text can point anywhere, so without one of these the note stays unlinked.
   function quotePlaceholder(quote) {
-    const quoted = quote.querySelector('time')?.closest('a');
-    const quotedMatch = quoted && new URL(quoted.getAttribute('href'), source).href.match(/\/([^/]+)\/status\/(\d+)/);
+    const post = link => link && new URL(link.getAttribute('href'), source).href.match(/\/([^/]+)\/status\/(\d+)/);
+    const named = clean(quote.querySelector('[data-testid="User-Name"]')?.innerText).match(/@(\w{1,15})/)?.[1];
+    const pictured = post(quote.querySelector('[data-testid="tweetPhoto"]')?.closest('a[href*="/status/"]'));
+    const quotedMatch = post(quote.querySelector('time')?.closest('a') || quote.querySelector('a[href*="ct=engagement_view_post"]'))
+      || (named && pictured?.[1].toLowerCase() === named.toLowerCase() ? pictured : null);
     const placeholder = {kind:'text', text:'[Quoted post — see original]'};
     if (quotedMatch) placeholder.url = 'https://x.com/' + quotedMatch[1] + '/status/' + quotedMatch[2];
     // The quote's own words are kept with its author's handle, from its link or else its name line, for withQuotes() to
     // move out of the blocks, which hold only the words of the posts' own author.
     const words = quote.querySelector('[data-testid="tweetText"], [dir="auto"].whitespace-pre-wrap');
     const text = words && visible(words) ? clean(words.innerText) : '';
-    const handle = quotedMatch ? quotedMatch[1] : clean(quote.querySelector('[data-testid="User-Name"]')?.innerText).match(/@(\w{1,15})/)?.[1];
+    const handle = quotedMatch ? quotedMatch[1] : named;
     if (text) placeholder.quoted = {...(handle ? {author: handle} : {}), text, ...(placeholder.url ? {url: placeholder.url} : {})};
     return placeholder;
   }
@@ -776,11 +787,16 @@
       const text = own('[data-testid="tweetText"], [dir="auto"].whitespace-pre-wrap')[0];
       const blocks = [];
       let body = null;
+      // X cuts a long post until its button is clicked. An anonymous page keeps the button in the post's text.
+      const more = own('button[data-testid="tweet-text-show-more-link"]')[0] || text?.querySelector(':scope > button');
+      const label = more && text?.contains(more) ? clean(more.innerText) : '';
+      const uncut = words => label && words.endsWith(label) ? words.slice(0, -label.length).trimEnd() : words;
       // Empty text doesn't count, so a post X renders without readable content is refused instead of saved blank.
       if (text && visible(text) && !text.closest('[data-testid="quoteTweet"]')) {
         const runs = textRuns(text);
+        if (label) { const end = runs[runs.length - 1]; end.text = uncut(end.text); if (!end.text) runs.pop(); }
         // innerText drops emoji alt text, so a post with emoji images takes its text from the runs.
-        const words = [...text.querySelectorAll('img')].some(emoji) ? clean(runs.map(run => run.text).join('')) : clean(text.innerText);
+        const words = [...text.querySelectorAll('img')].some(emoji) ? clean(runs.map(run => run.text).join('')) : uncut(clean(text.innerText));
         if (words) {
           // Only posts with a real link carry runs, so every other post keeps the plain text block.
           body = {kind: 'text', text: words};
@@ -797,19 +813,22 @@
       const original = 'https://x.com/' + match[1] + '/status/' + match[2];
       own('video').forEach(video => { if (visible(video)) blocks.push(media(video, original)); });
       blocks.push(...cards(own, text));
-      const quote = card.querySelector('[data-testid="quoteTweet"], article');
+      const quote = card.querySelector(quoteBox + ', article');
       if (quote) blocks.push(quotePlaceholder(quote));
       if (!blocks.length) return;
       blocks.push({kind: 'link', text: time?.dateTime || clean(timestamp.innerText) || 'Original post', url: original});
       // X re-renders a post scrolled out of view collapsed behind "Show more", so the longer text already captured
       // takes the place of the newer render's.
-      const kept = posts.get(match[2])?.body;
+      const before = posts.get(match[2]), kept = before?.body;
+      let cut = !!more;
       if (kept && (!body || body.text.length < kept.text.length)) {
         if (body) blocks[0] = kept; else blocks.unshift(kept);
         body = kept;
+        cut = before.cut;
       }
-      posts.set(match[2], {id: match[2], blocks, body});
+      posts.set(match[2], {id: match[2], blocks, body, original, more, cut});
       last = card;
+      if (cut && more && !clicked.has(more)) { clicked.add(more); more.click(); }
     });
   }
 
@@ -1018,6 +1037,14 @@
       if (cover && !root.contains(cover)) blocks.push(image(cover));
     }
     walk(root); flush();
+    // The line under a post's title sits above its body. It carries no runs, so it doesn't count as loaded text.
+    if (final && !isX && !part) {
+      const lines = [...document.querySelectorAll(substack ? '.post-header .subtitle' : '.standfirst')].filter(el => !root.contains(el)
+        && !el.closest('a, aside, ' + pageChrome) && [null, root.closest('article')].includes(el.closest('article')) && visible(el)
+        && el.compareDocumentPosition(root) & Node.DOCUMENT_POSITION_FOLLOWING);
+      const line = lines.length === 1 ? clean(lines[0].innerText) : '';
+      if (line) blocks.unshift({kind: 'text', text: line});
+    }
     // A blog post often ends with the author asking you to subscribe, as a paragraph whose link starts with the invitation,
     // as in "Subscribe to my newsletter". "Subscriber growth" and code such as PushManager.subscribe() don't count.
     // Nor does a paragraph that only reads so because the site's text around it, or a note in it, went.
@@ -1058,8 +1085,11 @@
   // draw and gets the document read when the capture started, so its text and pictures show the page at one moment;
   // any other capture starts afresh, drawing its figures as the page shows them then.
   let drawUntil = 0, held = null;
+  // How long a capture waits for the rest of a cut post, which X can fail to load.
+  let openUntil = 0;
   function capture(again) {
     if (again && held) return finish(Date.now() >= drawUntil);
+    if (!again) openUntil = Date.now() + 3000;
     held = null;
     drawn = new WeakMap();
     if (pageKey(location.href) !== key) return JSON.stringify({error:'The page changed. Reload it, then tap Capture.'});
@@ -1075,10 +1105,12 @@
     scan();
     if (status && !document.querySelector(articleView)) {
       if (!posts.has(status[2])) return JSON.stringify({error: 'The linked post isn\'t loaded. Open it, then try again.'});
+      if (Date.now() < openUntil && [...posts.values()].some(p => p.cut && p.more?.isConnected)) return JSON.stringify({pending: true});
+      const shown = p => p.cut && p.body ? [p.body, {kind: 'text', text: '[Post cut off — see original]', url: p.original}, ...p.blocks.slice(1)] : p.blocks;
       // Snowflake IDs sort chronologically without floating-point precision loss.
       const ordered = [...posts.values()].sort((a,b) => a.id.length-b.id.length || a.id.localeCompare(b.id));
       return JSON.stringify(withQuotes({title: '@' + author + ' · ' + ordered.length + (ordered.length === 1 ? ' post' : ' posts'),
-        source, blocks: ordered.flatMap((p,i) => i ? [{kind:'divider'}, ...p.blocks] : p.blocks)}));
+        source, blocks: ordered.flatMap((p,i) => i ? [{kind:'divider'}, ...shown(p)] : shown(p))}));
     }
     if (isX && !document.querySelector(articleView)) return JSON.stringify({error:'Open a post or an X Article, then try again.'});
     const figures = [];

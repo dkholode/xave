@@ -14,7 +14,7 @@ function fixture(html, url = 'https://example.org/post') {
   const location = new URL(url);
   const install = () => new Function('window', 'document', 'location', 'getComputedStyle', 'Node', 'setInterval', 'clearInterval', window.captureSource)(win, doc, location, win.getComputedStyle.bind(win), win.Node, () => 1, () => {});
   install();
-  return {doc, location, install, capture: () => JSON.parse(win.__xaveCollector.capture()), summary: () => win.__xaveCollector.summary(), close: () => frame.remove()};
+  return {doc, location, install, capture: again => JSON.parse(win.__xaveCollector.capture(again)), summary: () => win.__xaveCollector.summary(), close: () => frame.remove()};
 }
 function test(name, fn) {
   try { fn(); results.push('PASS · ' + name); }
@@ -1110,6 +1110,65 @@ test('A quoted post keeps its text and author beside the thread, referenced from
   const plain = fixture(post('alice', root, 'No quote'), `https://x.com/alice/status/${root}`);
   assert(!('quotes' in plain.capture()), 'Added quotes to a thread without any');
   plain.close();
+});
+// Signed-in X as of December 2026: a quote is a link holding its author's name, with no test ID or time link of its own.
+const signedIn = (id, text, extra = '') => `<article data-testid="tweet"><div data-testid="User-Name">Alice @alice</div><div><div data-testid="tweetText" dir="auto">${text}</div>${extra}</div><a href="/alice/status/${id}"><time datetime="2026-12-04">Today</time></a></article>`;
+const threadUrl = `https://x.com/alice/status/${root}`;
+test('A quote on a signed-in page keeps its words and picture apart from the post quoting it', () => {
+  const quote = '<div role="link" tabindex="0"><div data-testid="User-Name">June @june<div><time>Dec 4</time></div></div><div data-testid="tweetText">June wrote this</div><a href="/june/status/30000000000000000003/photo/1"><div data-testid="tweetPhoto"><img src="https://pbs.twimg.com/media/JUNE?format=jpg&name=small"></div></a></div>';
+  const f = fixture(signedIn(root, 'Alice wrote this', quote), threadUrl), doc = f.capture(); f.close();
+  assert(!JSON.stringify(doc.blocks).includes('JUNE') && !doc.blocks.some(b => b.text.includes('June wrote')), 'Gave the quote to its quoter: ' + JSON.stringify(doc.blocks));
+  assert(JSON.stringify(doc.quotes) === JSON.stringify([{author: 'june', text: 'June wrote this', url: 'https://x.com/june/status/30000000000000000003'}]), 'Wrong quote: ' + JSON.stringify(doc.quotes));
+});
+test('A post with no words of its own does not take the words it quotes', () => {
+  const f = fixture(`<article data-testid="tweet"><div data-testid="User-Name">Alice @alice</div><div role="link" tabindex="0"><div data-testid="User-Name">June @june</div><div data-testid="tweetText">June wrote this</div></div><a href="/alice/status/${root}"><time datetime="2026-12-04">Today</time></a></article>`, threadUrl);
+  const doc = f.capture(); f.close();
+  assert(!doc.blocks.some(b => b.text.includes('June wrote')), 'Gave the quote to its quoter: ' + JSON.stringify(doc.blocks));
+  assert(doc.quotes?.[0].author === 'june' && doc.quotes[0].text === 'June wrote this', 'Lost the quote: ' + JSON.stringify(doc.quotes));
+});
+test('An anonymous page saves a post that quotes another', () => {
+  const link = (who, id) => `<a href="https://m.x.com/${who}/status/${id}?launch_app_store=true&ct=engagement_view_post">Dec 4</a>`;
+  const words = text => `<div dir="auto" class="whitespace-pre-wrap"><span>${text}</span></div>`;
+  const f = fixture(`<article>${words('Alice wrote this')}<div role="link">${link('june', '30000000000000000003')}<article><div dir="auto">June</div>${words('June wrote this')}</article></div>${link('alice', root)}</article>`, threadUrl);
+  const doc = f.capture(); f.close();
+  assert(doc.blocks?.[0].text === 'Alice wrote this', 'Did not save the post: ' + JSON.stringify(doc));
+  assert(JSON.stringify(doc.quotes) === JSON.stringify([{author: 'june', text: 'June wrote this', url: 'https://x.com/june/status/30000000000000000003'}]), 'Wrong quote: ' + JSON.stringify(doc.quotes));
+});
+const wait = ms => new Promise(done => setTimeout(done, ms));
+// As the app does, asks again while the capture is pending.
+const settled = async f => {
+  let doc = f.capture();
+  for (let i = 0; doc.pending && i < 60; i++) { await wait(100); doc = f.capture(true); }
+  f.close();
+  return doc;
+};
+const showMore = `<button data-testid="tweet-text-show-more-link" onclick="setTimeout(() => { document.querySelector('[data-testid=tweetText]').textContent = 'It rose from 7.5% to 30%.'; this.remove(); }, 200)">Show more</button>`;
+testAsync('A long post X cuts is opened and saved whole', async () => {
+  const f = fixture(signedIn(root, 'It rose from 7.5% to', showMore), threadUrl);
+  const texts = (await settled(f)).blocks.map(b => b.text);
+  assert(texts[0] === 'It rose from 7.5% to 30%.' && !texts.some(t => t.includes('cut off')), 'Saved a cut post: ' + JSON.stringify(texts));
+});
+testAsync('A post that stays cut says so and leaves out the button on it', async () => {
+  const f = fixture(`<article><div dir="auto" class="whitespace-pre-wrap"><span>It rose from 7.5% to</span><button>Show more</button></div><a href="/alice/status/${root}"><time datetime="2026-12-04">Today</time></a></article>`, threadUrl);
+  const blocks = (await settled(f)).blocks;
+  assert(blocks[0].text === 'It rose from 7.5% to', 'Wrong words: ' + JSON.stringify(blocks));
+  assert(blocks[1].text === '[Post cut off — see original]' && blocks[1].url === threadUrl, 'Did not say the post is cut: ' + JSON.stringify(blocks));
+});
+test('A picture X shows small is saved from its large version', () => {
+  const picture = src => `<div data-testid="tweetPhoto"><img style="width:200px;height:200px" src="${src}"></div>`;
+  const f = fixture(signedIn(root, 'Cards', picture('https://pbs.twimg.com/media/CARD?format=png&name=small') + picture('https://example.org/a.png?name=small')), threadUrl);
+  const urls = f.capture().blocks.filter(b => b.kind === 'image').map(b => b.url); f.close();
+  assert(JSON.stringify(urls) === JSON.stringify(['https://pbs.twimg.com/media/CARD?format=png&name=large', 'https://example.org/a.png?name=small']), 'Wrong links: ' + urls);
+});
+test('The line under a title is saved above the post', () => {
+  const substack = fixture(`${feed}<article><div class="post-header"><h1 class="post-title">Friction</h1><h3 class="subtitle">Six patterns for judgment.</h3></div><div class="available-content"><div class="body markup"><p>${paragraph}</p></div></div></article>`, 'https://example.org/p/friction');
+  assert(substack.capture().blocks[0].text === 'Six patterns for judgment.', 'Lost the Substack subtitle'); substack.close();
+  const declared = body => fixture(`<meta property="og:type" content="article"><div><h1>Reviews</h1><p class="standfirst">Reverts fell by two thirds.</p></div><div class="prose">${body}</div><div><p>Next post</p></div>`);
+  const f = declared(`<p>${paragraph}</p>`);
+  assert(f.capture().blocks[0].text === 'Reverts fell by two thirds.', 'Lost the standfirst'); f.close();
+  const loading = declared('<p>Loading</p>');
+  loading.doc.querySelector('.standfirst').textContent = paragraph;
+  assert(!loading.summary().article, 'Took the line under the title for the loaded post'); loading.close();
 });
 const essay = [1, 2, 3].map(n => `<p>Paragraph ${n}. ${paragraph}</p>`).join('');
 test('A page without a feed saves its one readable article and leaves out the page around it', () => {
