@@ -43,6 +43,13 @@ public final class ReaderDocumentTest {
         assertTrue(html.indexOf("Quoted chart") < close && close < html.indexOf("After the quote"));
     }
 
+    @Test public void anAsidesImageAtARenewedAddressStillCounts() throws Exception {
+        JSONObject image = new JSONObject().put("kind", "image").put("aside", true);
+        JSONObject saved = new JSONObject().put("blocks", new JSONArray().put(new JSONObject(image.toString()).put("url", "https://example.org/a.png?sig=1")));
+        assertEquals(1, ReaderDocument.imageCount(new JSONObject().put("blocks", new JSONArray().put(new JSONObject(image.toString()).put("url", "https://example.org/a.png?sig=2"))), saved));
+        assertEquals(0, ReaderDocument.imageCount(new JSONObject().put("blocks", new JSONArray().put(new JSONObject(image.toString()).put("url", "https://example.org/b.png"))), saved));
+    }
+
     @Test public void theOnlyPictureOfAQuoteWithoutWordsIsStillInAQuote() throws Exception {
         JSONObject doc = article().put("blocks", new JSONArray().put(text("[Quoted post — see original]"))
             .put(new JSONObject().put("kind", "image").put("text", "Quoted chart").put("ofQuote", true)));

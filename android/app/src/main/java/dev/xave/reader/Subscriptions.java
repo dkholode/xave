@@ -125,6 +125,8 @@ final class Subscriptions {
         return Passages.text(new JSONObject(body));
     }
 
+    private static final String CUT = "[Post cut off — see original]";
+
     /** Whether after has a cut off post that before may hold more of: any but one before holds as the same words. */
     private static boolean cutsShort(JSONObject before, JSONObject after) {
         if (!after.optBoolean("cut")) return false;
@@ -136,11 +138,14 @@ final class Subscriptions {
             JSONObject block = saved.optJSONObject(i);
             if (block == null) continue;
             if ("link".equals(block.optString("kind"))) post = block.optString("url");
+            // Only a post saved without any words has nothing more to lose than this line.
+            JSONObject above = i == 0 ? null : saved.optJSONObject(i - 1);
+            if (CUT.equals(block.optString("text")) && above != null && "text".equals(above.optString("kind"))) continue;
             had.add(post + "\n" + block.optString("text"));
         }
         for (int i = 0; blocks != null && i < blocks.length(); i++) {
             JSONObject block = blocks.optJSONObject(i), words = i == 0 ? null : blocks.optJSONObject(i - 1);
-            if (block == null || !"[Post cut off — see original]".equals(block.optString("text"))) continue;
+            if (block == null || !CUT.equals(block.optString("text"))) continue;
             // A post none of whose words came has only this line.
             if (words == null || !"text".equals(words.optString("kind"))) words = block;
             if (!had.contains(block.optString("url") + "\n" + words.optString("text"))) return true;

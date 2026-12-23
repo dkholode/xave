@@ -385,6 +385,29 @@ public final class DocumentFilesTest {
         assertEquals("0.png", fresh.getJSONArray("blocks").getJSONObject(0).getString("file"));
     }
 
+    @Test public void aPictureMovedByOneAtItsOldAddressKeepsItsName() throws Exception {
+        File root = folder.newFolder(), images = new File(root, "images"), staging = new File(root, "staging");
+        images.mkdirs(); staging.mkdirs();
+        String first = "https://example.org/fig1.png", second = "https://example.org/fig2.png";
+        Files.write(new File(images, "0.png").toPath(), new byte[]{1});
+        Files.write(new File(staging, "0.png").toPath(), new byte[]{2});
+        Files.write(new File(staging, "1.png").toPath(), new byte[]{1});
+        JSONObject old = new JSONObject().put("blocks", new JSONArray().put(image(first, "0.png")));
+        JSONObject fresh = new JSONObject().put("blocks", new JSONArray().put(image(first, "0.png")).put(image(second, "1.png")));
+        assertEquals(java.util.Arrays.asList("2.png", "0.png"), DocumentFiles.matchNames(old, fresh, staging, images, java.util.Arrays.asList("0.png", "1.png")));
+        assertEquals("0.png", fresh.getJSONArray("blocks").getJSONObject(1).getString("file"));
+    }
+
+    @Test public void anotherPictureWithTheSameFileNameDoesNotTakeTheName() throws Exception {
+        File root = folder.newFolder(), images = new File(root, "images"), staging = new File(root, "staging");
+        images.mkdirs(); staging.mkdirs();
+        Files.write(new File(images, "0.png").toPath(), new byte[]{1});
+        Files.write(new File(staging, "0.png").toPath(), new byte[]{2});
+        JSONObject old = new JSONObject().put("blocks", new JSONArray().put(image("https://example.org/may/chart.png", "0.png")));
+        JSONObject fresh = new JSONObject().put("blocks", new JSONArray().put(image("https://example.org/june/chart.png", "0.png")));
+        assertEquals(java.util.Arrays.asList("1.png"), DocumentFiles.matchNames(old, fresh, staging, images, java.util.Arrays.asList("0.png")));
+    }
+
     @Test public void aPictureAtANewAddressKeepsItsName() throws Exception {
         File root = folder.newFolder(), images = new File(root, "images"), staging = new File(root, "staging");
         images.mkdirs(); staging.mkdirs();

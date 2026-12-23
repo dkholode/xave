@@ -432,7 +432,12 @@ final class ReaderDocument {
             had.remove(imageKey(block));
             ++count;
         }
-        for (String key : extra) if (had.remove(key)) ++count;
+        for (String key : extra) {
+            // One at a new address is still that image.
+            String file = fileName(key), old = had.contains(key) || file.isEmpty() ? key
+                : had.stream().filter(other -> fileName(other).equals(file)).findFirst().orElse(key);
+            if (had.remove(old)) ++count;
+        }
         return count;
     }
 
@@ -440,6 +445,12 @@ final class ReaderDocument {
     static String imageKey(JSONObject block) {
         String url = block.optString("url");
         return url.isEmpty() || url.startsWith("data:") ? block.optBoolean("aside") ? "aside" : "" : imageKey(url);
+    }
+
+    /** The last part of an image's address, which stays when a site signs or serves the image anew. */
+    static String fileName(String url) {
+        String path = url.replaceFirst("[?#].*", "");
+        return webUrl(url) ? path.substring(path.lastIndexOf('/') + 1) : "";
     }
 
     /** An image's address without the size X names in it, since a capture can ask for another size than an older one did. */

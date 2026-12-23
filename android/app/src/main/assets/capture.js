@@ -689,9 +689,9 @@
     return runs;
   }
 
-  // Signed-in pages mark a quoted post only as a link holding an author's name and a time or words, and anonymous ones as a
+  // Signed-in pages mark a quoted post only as a link holding an author's name and a time, words, or a photo, and anonymous ones as a
   // link holding an <article>. A link with a name alone is a profile's card.
-  const quoteBox = '[data-testid="quoteTweet"], article [role="link"]:not(a):is(:has([data-testid="User-Name"]):has(time, [data-testid="tweetText"]), :has(article))';
+  const quoteBox = '[data-testid="quoteTweet"], article [role="link"]:not(a):is(:has([data-testid="User-Name"]):has(time, [data-testid="tweetText"], [data-testid="tweetPhoto"]), :has(article))';
   // A post is named by its own timestamp link; links in its text, quoted posts, and ads don't count.
   function identify(card) {
     if (card.parentElement?.closest(quoteBox)) return null;
@@ -796,6 +796,8 @@
       });
   }
 
+  // A post nothing has loaded of yet but its button and link.
+  const bare = post => post.cut && post.blocks.length === 1;
   function scan() {
     if (listing && pageKey(location.href) === key) { scanBookmarks(); return; }
     if (!isX || !status || pageKey(location.href) !== key) return;
@@ -809,7 +811,7 @@
       const blocks = [];
       let body = null;
       // X cuts a long post until its button is clicked.
-      const more = own('button[data-testid="tweet-text-show-more-link"]')[0] || moreIn(text);
+      const more = own('button[data-testid="tweet-text-show-more-link"]').find(visible) || moreIn(text);
       const label = more && text?.contains(more) ? clean(more.innerText) : '';
       // Empty text doesn't count, so a post X renders without readable content is refused instead of saved blank.
       if (text && visible(text) && !text.closest('[data-testid="quoteTweet"]')) {
@@ -834,7 +836,8 @@
       blocks.push(...cards(own, text));
       const quote = card.querySelector(quoteBox + ', article');
       if (quote) blocks.push(...quoteBlocks(quote, original));
-      if (!blocks.length) return;
+      // A post can show its button before its words, or lose it as they load.
+      if (!blocks.length && !more && !posts.get(match[2])?.cut) return;
       blocks.push({kind: 'link', text: time?.dateTime || clean(timestamp.innerText) || 'Original post', url: original});
       // X re-renders a post scrolled out of view collapsed behind "Show more", so the longer text already captured
       // takes the place of the newer render's.
@@ -846,7 +849,7 @@
         body = kept;
       }
       // A button without any text means the words are still to come, even once the click takes the button away.
-      const cut = cutAt !== null ? body.text.length <= cutAt : !body && (!!before?.cut || !!more && visible(more));
+      const cut = cutAt !== null ? body.text.length <= cutAt : !body && (!!before?.cut || !!more);
       posts.set(match[2], {id: match[2], blocks, body, original, cutAt, cut});
       last = card;
       // X can draw the button anew while it loads the text, so a post's button is clicked once per capture, not each one drawn,
@@ -896,10 +899,12 @@
     // Authors put tips and side notes in an <aside> beside their paragraphs. A site's own boxes are mostly links, sit apart
     // from the paragraphs, or have a name for what they hold. A pull quote repeats the article's own words. Starlight docs mark their notes, so those stay wherever they are.
     const size = el => clean(el.innerText).length;
+    // A step in a list often has its words right in the item, without a paragraph.
+    const inItem = el => { const item = el.closest('li, dd'); return item && item !== root && root.contains(item) && size(item) > size(el); };
     const notes = new Set(isX ? [] : root.querySelectorAll('aside:not(.starlight-aside)'));
     const asides = new Set([...notes].filter(aside =>
-      /newsletter|promo|sponsor|ecom|pull-?quote|related|authors?\b(?!-(?:note|tip|comment)s?\b)|after-entry|affiliate/i.test(aside.className + ' ' + aside.id)
-      || aside.matches(meteredGate) || aside.querySelector(meteredGate + ', [class*="pullquote" i], [class*="pull-quote" i], input[type="email"]') || ![...aside.parentElement.children].some(el => el.tagName === 'P' && size(el))
+      /newsletter|promo|sponsor|(?:^|[\s_-])ecom|pull-?quote|related|authors?\b(?!-(?:note|tip|comment)s?\b)|after-entry|affiliate/i.test(aside.className + ' ' + aside.id)
+      || aside.matches(meteredGate) || aside.querySelector(meteredGate + ', [class*="pullquote" i], [class*="pull-quote" i], input[type="email"]') || ![...aside.parentElement.children].some(el => el.tagName === 'P' && size(el)) && !inItem(aside)
       || [...aside.querySelectorAll('a')].reduce((sum, link) => sum + size(link), 0) > .7 * size(aside)));
     // Tom's Hardware hides most of an article's text from screen readers while it shows on the page.
     const excluded = 'nav,footer,' + (isX ? 'aside,' : '') + '.sl-heading-wrapper > .sl-anchor-link,script,style,noscript,form,button,[role="navigation"],[hidden],[aria-hidden="true"]:not(.kiosq-b)'
@@ -945,7 +950,11 @@
     // code, or another table, is read as the blocks inside it. Only the parts the page shows count, but a cell the page
     // hides and still leaves room for stays as an empty cell, so the cells after it keep their columns.
     const showsPart = el => visible(el) && !el.closest(excluded);
-    const dataTable = node => ![...node.querySelectorAll('table, img, video, audio, iframe, h1, h2, h3, h4, h5, h6, ul, ol, pre, blockquote')].some(showsPart)
+    const dataTable = node => ![...node.querySelectorAll('table, img, video, audio, iframe, h1, h2, h3, h4, h5, h6, ul, ol, pre, blockquote')].some(el => {
+        // A table's cells leave out their asides.
+        const aside = el.closest('aside:not(.starlight-aside)');
+        return showsPart(el) && !(aside && node.contains(aside));
+      })
       && [...node.rows].some(row => showsPart(row) && [...row.cells].filter(showsPart).length > 1);
     function table(node) {
       const cells = new Map([...node.rows].map(row => [row, showsPart(row) ? [...row.cells].filter(cell => cell.getClientRects().length) : []]));
@@ -1101,7 +1110,7 @@
       const underTitle = el => {
         const above = [...document.querySelectorAll('h1, h2, h3')].filter(h => h !== el && visible(h) && h.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING).pop();
         const name = clean(above?.innerText);
-        return name === title || !!name && above === h1s[0] && h1s.length === 1 && title.startsWith(name) && /^\s*[|·•:–—-]\s/.test(title.slice(name.length));
+        return name === title || !!name && above === h1s[0] && h1s.length === 1 && title.startsWith(name) && /^\s*(?:[|·•–—]|[:-]\s)/.test(title.slice(name.length));
       };
       const lines = [...document.querySelectorAll(substack ? '.post-header .subtitle, .dt-post-header-subtitle' : '.standfirst')].filter(el => !root.contains(el)
         && !el.closest('a, aside, ' + pageChrome) && [null, root.closest('article')].includes(el.closest('article')) && visible(el) && (substack || underTitle(el))
@@ -1133,7 +1142,7 @@
     const below = !!last && last.isConnected && last.getBoundingClientRect().bottom > window.innerHeight;
     // A site's check can look like a post, so nothing saves or stops for a paywall until the page it loads arrives.
     const waiting = checking(), response = httpStatus();
-    return {article: (!!view || blogText >= 100) && !waiting && response < 400, status: !!status, posts: posts.size, linked: !!status && posts.has(status[2]),
+    return {article: (!!view || blogText >= 100) && !waiting && response < 400, status: !!status, posts: posts.size, linked: !!status && posts.has(status[2]) && !bare(posts.get(status[2])),
       articleLength: view ? view.innerText.length : blogText,
       // Even a 404 can carry the site's feed and article markup. Only wait for a post on a successful page.
       refused: !isX && document.readyState === 'complete' && !waiting
@@ -1166,6 +1175,7 @@
     if (status && !document.querySelector(articleView)) {
       if (!posts.has(status[2])) return JSON.stringify({error: 'The linked post isn\'t loaded. Open it, then try again.'});
       if (Date.now() < openUntil && [...posts.values()].some(p => p.cut)) return JSON.stringify({pending: true});
+      if (bare(posts.get(status[2]))) return JSON.stringify({error: 'The linked post isn\'t loaded. Open it, then try again.'});
       const shown = p => p.cut ? [...(p.body ? [p.body] : []), {kind: 'text', text: '[Post cut off — see original]', url: p.original}, ...p.blocks.slice(p.body ? 1 : 0)] : p.blocks;
       // Snowflake IDs sort chronologically without floating-point precision loss.
       const ordered = [...posts.values()].sort((a,b) => a.id.length-b.id.length || a.id.localeCompare(b.id));

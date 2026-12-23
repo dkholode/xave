@@ -39,6 +39,8 @@ public final class SubscriptionsTest {
         // Nor does a post whose words never came.
         JSONObject wordless = new JSONObject("{cut:true,blocks:[" + line.substring(1) + first + "'}" + link + first + "'}" + rest + "]}");
         assertEquals(-1, Subscriptions.firstChange(new JSONObject("{blocks:[" + words + link + first + "'}]}"), wordless));
+        // Even one that was cut there already had some.
+        assertEquals(-1, Subscriptions.firstChange(new JSONObject("{cut:true,blocks:[" + words + line + first + "'}" + link + first + "'}]}"), wordless));
     }
 
     @Test public void aNewSubtitleOrAsideDoesNotHideAnEndThatDidNotLoad() throws Exception {

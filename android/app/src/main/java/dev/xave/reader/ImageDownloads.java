@@ -73,10 +73,24 @@ final class ImageDownloads {
         }
         Set<String> taken = new HashSet<>();
         for (ArrayDeque<String> stems : names.values()) taken.addAll(stems);
-        int next = 0;
-        for (JSONObject block : pictures.subList(0, Math.min(MAX_IMAGES, pictures.size()))) {
+        pictures = pictures.subList(0, Math.min(MAX_IMAGES, pictures.size()));
+        Map<JSONObject, String> kept = new HashMap<>();
+        // Those left on both sides pair by file name, when only one on each has it, since a site can sign an address anew.
+        Map<String, List<JSONObject>> renewed = new HashMap<>();
+        for (JSONObject block : pictures) {
             ArrayDeque<String> stems = names.get(ReaderDocument.imageKey(block));
-            String stem = stems == null ? null : stems.poll();
+            if (stems != null && !stems.isEmpty()) kept.put(block, stems.poll());
+            else renewed.computeIfAbsent(ReaderDocument.fileName(block.optString("url")), key -> new ArrayList<>()).add(block);
+        }
+        Map<String, List<String>> left = new HashMap<>();
+        names.forEach((address, stems) -> left.computeIfAbsent(ReaderDocument.fileName(address), key -> new ArrayList<>()).addAll(stems));
+        renewed.forEach((file, blocks) -> {
+            List<String> stems = left.get(file);
+            if (!file.isEmpty() && blocks.size() == 1 && stems != null && stems.size() == 1) kept.put(blocks.get(0), stems.get(0));
+        });
+        int next = 0;
+        for (JSONObject block : pictures) {
+            String stem = kept.get(block);
             if (stem == null || !stem.matches("[0-9]{1,3}")) {
                 while (taken.contains(String.valueOf(next))) next++;
                 stem = String.valueOf(next++);

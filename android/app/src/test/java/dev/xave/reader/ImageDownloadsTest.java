@@ -90,6 +90,17 @@ public final class ImageDownloadsTest {
         assertEquals(Arrays.asList("2.gif", ""), recapture(saved, pictures(picture(GIF).put("aside", true), picture("https://localhost:1/one.png"))));
     }
 
+    @Test public void anImageAtARenewedAddressKeepsItsNameThroughARetry() throws Exception {
+        JSONObject saved = pictures(picture("https://localhost:1/a.png?sig=1").put("file", "0.png"), picture("https://localhost:1/x/b.png").put("file", "1.png"));
+        JSONObject fresh = pictures(picture("https://localhost:1/new.png"), picture("https://localhost:1/y/b.png"), picture("https://localhost:1/a.png?sig=2"));
+        assertEquals(Arrays.asList("", "", ""), recapture(saved, fresh));
+        for (int i = 0; i < 3; i++) fresh.getJSONArray("blocks").getJSONObject(i).put("url", PNG);
+        ImageDownloads.save(fresh, Collections.emptyMap(), "test", Collections.emptyMap(), folder.newFolder(), (done, count) -> { });
+        List<String> names = new ArrayList<>();
+        for (int i = 0; i < 3; i++) names.add(fresh.getJSONArray("blocks").getJSONObject(i).getString("file"));
+        assertEquals(Arrays.asList("2.png", "1.png", "0.png"), names);
+    }
+
     @Test public void aGifKeepsItsNumberWhenOnlyItsClipSaved() throws Exception {
         JSONObject gif = picture(PNG).put("video", "https://localhost:1/a.mp4").put("clip", "1.mp4").put("stem", "1");
         ImageDownloads.save(pictures(gif), Collections.emptyMap(), "test", Collections.singletonMap("1.mp4", 4L), folder.newFolder(), (done, count) -> { });

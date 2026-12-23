@@ -171,7 +171,7 @@ final class DocumentFiles {
         List<String> loose = new ArrayList<>();
         for (String name : names) {
             if (!ReaderDocument.imageFile(name)) continue;
-            if (free.contains(name) && (samePicture(old, doc, name) || sameBytes(new File(staging, name), new File(images, name)))) free.remove(name);
+            if (free.contains(name) && (onX(doc, name) && samePicture(old, doc, name) || sameBytes(new File(staging, name), new File(images, name)))) free.remove(name);
             else loose.add(name);
         }
         Map<String, String> renamed = new HashMap<>();
@@ -181,16 +181,18 @@ final class DocumentFiles {
             free.remove(stored);
             break;
         }
-        if (renamed.isEmpty()) return names;
-        // Another new picture with a name given away takes an unused one.
-        for (String stored : new ArrayList<>(renamed.values())) {
-            if (!names.contains(stored) || renamed.containsKey(stored)) continue;
+        // A new picture whose name went to the one it belongs to, or that turned out to be another picture than the one
+        // whose name it got, takes an unused one.
+        for (String stored : loose) {
+            boolean other = names(old).contains(stored) && !addresses(doc, stored).isEmpty() && !samePicture(old, doc, stored);
+            if (renamed.containsKey(stored) || !other && !renamed.containsValue(stored)) continue;
             int n = 0;
             while (used.contains(String.valueOf(n))) n++;
             if (n > 999) return names;
             used.add(String.valueOf(n));
             renamed.put(stored, n + stored.substring(stored.lastIndexOf('.')));
         }
+        if (renamed.isEmpty()) return names;
         // Two can trade names, so all step aside first.
         for (String name : renamed.keySet()) Files.move(new File(staging, name).toPath(), new File(staging, name + ".renamed").toPath());
         for (Map.Entry<String, String> name : renamed.entrySet())
