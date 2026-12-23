@@ -133,30 +133,38 @@
     ['[data-testid="storyReadTime"], [class*="read-time" i], [class*="readtime" i], [class*="reading-time" i], [class*="readingtime" i]', /^\d+[ -]min(ute)?s? read$/i],
     ['[data-testid="ad-label"], [class*="adunit" i] *', /^advertisement$/i],
   ];
+  const taxonomy = '[class*="tag" i], [class*="categor" i], [class*="cat-" i], [class*="term" i], [class*="taxonomy" i], [class*="meta" i]';
   const mediumTag = '[href*="source=post_page---header_tags"], [href*="source=post_page---footer_tags"]';
   const inline = el => /^(inline|contents)/.test(getComputedStyle(el).display);
   function siteLines(root) {
     const words = /[\p{L}\p{N}]/u, base = pageBase(), boxes = new Map(), bare = url => url.split('#')[0].replace(/\/$/, '');
+    // An author can use rel="tag" too, so it counts in a box the site names for its tags or details.
     const tagged = a => {
-      const box = a.closest('[class*="tags" i]');
+      const box = a.parentElement.closest(a.matches('[rel~="tag"]') ? taxonomy : '[class*="tags" i]');
       if (box && !boxes.has(box)) boxes.set(box, box !== root && root.contains(box) && clean(box.textContent).length < 400
         && !box.querySelector('h2, h3, h4, p, dl, pre, table, blockquote, form'));
-      return a.matches('[rel~="tag"], ' + mediumTag) || !!box && boxes.get(box);
+      return a.matches(mediumTag) || !!box && boxes.get(box);
     };
     // A blog can sit on a subdomain of the site that holds its topics.
     const topic = a => {
       const to = topicPath.test(a.getAttribute('href')) && words.test(a.textContent) && tagged(a) && safeLink(a.getAttribute('href'), base);
       return !!to && ('.' + location.hostname).endsWith('.' + new URL(to).hostname);
     };
+    const pictured = el => !!el.querySelector('img, picture, video, audio, iframe') || [...el.querySelectorAll('svg')].some(svg => svg.getBoundingClientRect().width >= 120);
     const count = a => /^\d+ comments?$/i.test(clean(a.textContent)) && /#(comments|respond)$/.test(a.getAttribute('href'))
       && bare(safeLink(a.getAttribute('href'), base) || '') === bare(location.href);
     const structures = 'h1, h2, h3, h4, h5, h6, ol, dl, figure, blockquote, q, table, pre, code, kbd, samp';
     const marks = new Set([...root.querySelectorAll('a[href]')].filter(a => topic(a) || count(a))
       .concat(...labels.map(([selector, text]) => [...root.querySelectorAll(selector)].filter(el => text.test(clean(el.textContent)))))
-      .filter(el => !el.closest(structures) && !el.querySelector(structures + ', img')));
+      .filter(el => !el.closest(structures) && !el.querySelector(structures) && !pictured(el)));
     const marked = el => { while (el && el !== root && !marks.has(el)) el = el.parentElement; return marks.has(el); };
     // Only the marks between a site's links can sit beside them: a row of stars is a rating.
+    const alone = new Map();
     const only = el => {
+      if (!alone.has(el)) alone.set(el, holdsOnly(el));
+      return alone.get(el);
+    };
+    const holdsOnly = el => {
       const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
       while (texts.nextNode()) if (/[^\s\u200b,.:;\u00b7\u2022|\/#&\u2013\u2014-]/.test(texts.currentNode.data) && !marked(texts.currentNode.parentElement)) return false;
       return true;
@@ -167,7 +175,8 @@
     const shares = (el, sure) => {
       if (inline(el)) return true;
       const row = el.parentElement;
-      if (!rows.has(row)) rows.set(row, !/flex|grid/.test(getComputedStyle(row).display) ? [false, false]
+      const {display, flexDirection} = getComputedStyle(row);
+      if (!rows.has(row)) rows.set(row, !/grid/.test(display) && !(/flex/.test(display) && !/column/.test(flexDirection)) ? [false, false]
         : [[...row.childNodes].some(node => node.nodeType === Node.TEXT_NODE && words.test(node.data)), !only(row)]);
       return rows.get(row)[sure ? 0 : 1];
     };
@@ -177,8 +186,8 @@
       let line = el.closest('ul, ol') || el.closest('p, td') || el;
       if (!root.contains(line)) line = el;
       const sure = !el.matches('a') || el.matches(mediumTag);
-      while (line !== root && shares(line, sure)) line = line.parentElement;
-      if (!lines.has(line)) lines.set(line, !only(line) ? null : line === root || line.querySelector('img, picture, video, audio, iframe') ? [] : [line]);
+      while (line !== root && (only(line.parentElement) || shares(line, sure))) line = line.parentElement;
+      if (!lines.has(line)) lines.set(line, !only(line) ? null : line === root || pictured(line) ? [] : [line]);
       const whole = lines.get(line);
       return !whole ? [] : whole.length ? whole : [el];
     });
@@ -190,8 +199,9 @@
     return [...root.querySelectorAll('input[placeholder*="email" i]')].flatMap(field => {
       let box = field.parentNode;
       while (box !== root && !/inbox/.test(box.textContent)) box = box.parentNode;
+      if (box === root) return [];
       const lead = clean(box.querySelector('h1, h2, h3, h4')?.textContent), text = clean(box.textContent);
-      return box !== root && mediumLead.test(lead) && mediumRest.test(text.replace(lead, '')) ? [box] : [];
+      return mediumLead.test(lead) && mediumRest.test(text.replace(lead, '')) ? [box] : [];
     });
   }
   // One page of a post split over several links to its other pages. The first page may have no number, so on a numbered
@@ -523,9 +533,16 @@
   // A note that only a screen reader gets, clipped to nothing: that a link opens a new tab, how to enlarge a Medium image, or
   // a recipe's checkbox. Other clipped text can be all that says what a graphic shows, such as "4 out of 5 stars".
   const readerNote = /^([\s\p{P}\p{S}]*(this |external )?(link )?((will )?opens? )?(in )?(an? )?new (browser )?(tab|window)[\s\p{P}\p{S}]*|press enter or click to view image in full size|[\u25a2\u2610])$/iu;
+  // A link that shows only an icon can have "New tab" as its name, so a note about a new tab needs other words beside it.
+  const named = note => {
+    const link = note.closest('a[href]'), texts = link && document.createTreeWalker(link, NodeFilter.SHOW_TEXT);
+    while (texts?.nextNode()) if (/[\p{L}\p{N}]/u.test(texts.currentNode.data) && !note.contains(texts.currentNode)
+      && !texts.currentNode.parentElement.closest('[aria-hidden="true"], [hidden], svg') && visible(texts.currentNode.parentElement)) return true;
+    return false;
+  };
   const clipped = el => {
-    const note = clean(el.textContent), link = el.closest('a[href]');
-    if (el.childElementCount || !readerNote.test(note) || /new /i.test(note) && (!link || clean(link.textContent) === note)) return false;
+    const note = clean(el.textContent);
+    if (el.childElementCount || !readerNote.test(note) || /new /i.test(note) && !named(el)) return false;
     const style = getComputedStyle(el), box = el.getBoundingClientRect(), sides = (style.clip.match(/-?[\d.]+px/g) || []).map(parseFloat);
     return /^(absolute|fixed)$/.test(style.position) && (sides.length === 4 && sides[2] - sides[0] <= 1 && sides[1] - sides[3] <= 1
       || /^inset\((50|100)%\)/.test(style.clipPath) || box.width <= 1 && box.height <= 1 && style.overflow !== 'visible');
@@ -938,7 +955,7 @@
       if (node.nodeType !== Node.ELEMENT_NODE || node.matches(excluded) && !questions.includes(node) || cards.includes(node) && !(widened && core.contains(node)) || !visible(node)) return;
       if (site.has(node) || final && !isX && clipped(node)) {
         if (site.has(node) && !inline(node)) flush();
-        cut = blocks.length;
+        cut = site.has(node) && !pending.length ? blocks.length - 1 : blocks.length;
         return;
       }
       if (xArticle && (node.matches('[data-testid="twitter-article-title"]')
