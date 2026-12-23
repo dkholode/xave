@@ -515,6 +515,7 @@
   }
   const status = isX && location.pathname.match(/^\/(?:([^/]+)|i\/web)\/status(?:es)?\/(\d+)/);
   const posts = new Map();
+  const clicked = new Set();
   let last = null;
   let author = status && status[1] && !['i', 'web'].includes(status[1]) ? status[1].toLowerCase() : '';
   const clean = s => (s || '').replace(/\u00a0/g, ' ').trim();
@@ -542,8 +543,10 @@
     const note = clean(el.textContent);
     return readerNote.test(note) && shut(el) && (!/new /i.test(note) || named(el));
   };
+  // X shows a post's pictures small and names the size in their address, which also serves a larger one.
+  const large = src => /^https:\/\/pbs\.twimg\.com\/media\//.test(src) ? src.replace(/([?&]name=)[^&#]*/, '$1large') : src;
   // A loaded image's pixel size lets the reader hold its space while the saved copy downloads.
-  const image = el => ({kind: 'image', url: el.currentSrc || el.src,
+  const image = el => ({kind: 'image', url: large(el.currentSrc || el.src),
     text: el.alt || 'Image', ...(el.naturalWidth > 0 && el.naturalHeight > 0 ? {width: el.naturalWidth, height: el.naturalHeight} : {})});
   // X plays a GIF from one mp4 file, which is kept. A video streams from a blob: URL, so only its poster frame is kept,
   // linked to the original. A video without a poster stays a linked note.
@@ -686,10 +689,15 @@
     return runs;
   }
 
+  // Signed-in pages mark a quoted post only as a link holding an author's name and a time, words, or a photo, and anonymous ones as a
+  // link holding an <article>. A link with a name alone is a profile's card.
+  const quoteBox = '[data-testid="quoteTweet"], article [role="link"]:not(a):is(:has([data-testid="User-Name"]):has(time, [data-testid="tweetText"], [data-testid="tweetPhoto"]), :has(article))';
   // A post is named by its own timestamp link; links in its text, quoted posts, and ads don't count.
   function identify(card) {
+    if (card.parentElement?.closest(quoteBox)) return null;
+    const quotes = [...card.querySelectorAll(quoteBox)];
     const own = selector => [...card.querySelectorAll(selector)].filter(el =>
-      el.closest('article') === card && !el.closest('[data-testid="quoteTweet"]'));
+      el.closest('article') === card && !quotes.some(quote => quote.contains(el)));
     // X's video player is marked for placement tracking too, so a marker means an ad unless it holds only a video.
     if ([...card.querySelectorAll('[data-testid="placementTracking"]')].some(el => !el.querySelector('video, [data-testid="videoPlayer"]')
         || el.querySelector('[data-testid="User-Name"], [data-testid="tweetText"]'))
@@ -706,19 +714,43 @@
     return match ? {card, own, time, timestamp, match} : null;
   }
 
-  // Only the quote's timestamp link names it. Links in its text can point anywhere, so without one the note stays unlinked.
-  function quotePlaceholder(quote) {
-    const quoted = quote.querySelector('time')?.closest('a');
-    const quotedMatch = quoted && new URL(quoted.getAttribute('href'), source).href.match(/\/([^/]+)\/status\/(\d+)/);
+  // innerText drops emoji alt text, so text with emoji images is read from its runs.
+  const wordsOf = (el, runs = textRuns(el)) => clean([...el.querySelectorAll('img')].some(emoji) ? runs.map(run => run.text).join('') : el.innerText);
+  // An anonymous page keeps the button that opens a long post in the post's text, with only its label to tell it from a
+  // button that does something else.
+  const moreIn = text => [...text?.querySelectorAll(':scope > button') || []].find(b => visible(b) && /^show more$/i.test(clean(b.innerText)));
+  const without = (label, words) => label && words.endsWith(label) ? words.slice(0, -label.length).trimEnd() : words;
+  const quoteSizes = new WeakMap();
+  // The quote's timestamp link names it, or the link an anonymous page lays over it, or that of a photo by its author. Links in
+  // its text can point anywhere, so without one of these the note stays unlinked.
+  function quoteBlocks(quote, from = source) {
+    const post = link => link && new URL(link.getAttribute('href'), source).href.match(/\/([^/]+)\/status\/(\d+)/);
+    // A post the quoted one quotes isn't its author's.
+    const who = quote.querySelector('[data-testid="User-Name"]');
+    const nested = [...quote.querySelectorAll(quoteBox)].concat([...quote.querySelectorAll('article')]
+      .filter(a => quote.contains(a.parentElement.closest('article')) || who && !a.contains(who)));
+    const own = selector => [...quote.querySelectorAll(selector)].filter(el => !nested.some(inner => inner.contains(el)));
+    // A display name can hold an @ too, but the handle comes after it.
+    const named = [...(own('[data-testid="User-Name"]')[0]?.innerText || '').matchAll(/@(\w{1,15})/g)].pop()?.[1];
+    const pictured = post(own('[data-testid="tweetPhoto"]')[0]?.closest('a[href*="/status/"]'));
+    const quotedMatch = post(own('time')[0]?.closest('a') || own('a[href*="ct=engagement_view_post"]')[0] || own('a[href*="/status/"][id$="-time"]')[0])
+      || (named && pictured?.[1].toLowerCase() === named.toLowerCase() ? pictured : null);
     const placeholder = {kind:'text', text:'[Quoted post — see original]'};
+    quoteSizes.set(placeholder, clean(quote.innerText).length);
     if (quotedMatch) placeholder.url = 'https://x.com/' + quotedMatch[1] + '/status/' + quotedMatch[2];
     // The quote's own words are kept with its author's handle, from its link or else its name line, for withQuotes() to
     // move out of the blocks, which hold only the words of the posts' own author.
-    const words = quote.querySelector('[data-testid="tweetText"], [dir="auto"].whitespace-pre-wrap');
-    const text = words && visible(words) ? clean(words.innerText) : '';
-    const handle = quotedMatch ? quotedMatch[1] : clean(quote.querySelector('[data-testid="User-Name"]')?.innerText).match(/@(\w{1,15})/)?.[1];
-    if (text) placeholder.quoted = {...(handle ? {author: handle} : {}), text, ...(placeholder.url ? {url: placeholder.url} : {})};
-    return placeholder;
+    const words = own('[data-testid="tweetText"], [dir="auto"].whitespace-pre-wrap')[0];
+    const text = words && visible(words) ? without(clean(moreIn(words)?.innerText), wordsOf(words)) : '';
+    const handle = quotedMatch ? quotedMatch[1] : named;
+    // Its pictures are marked as the quote's, so the reader draws them with its words. X can lay a video's still over it.
+    const file = src => src.replace(/^https:\/\/[^/]+|[?#].*$|\.\w+(?=$|[?#])/g, '');
+    const stills = own('video').filter(visible).map(video => file(video.poster));
+    const pictures = own('img[src^="https://pbs.twimg.com/media/"], video').filter(el => visible(el) && !(el.tagName === 'IMG' && stills.includes(file(el.src))))
+      .map(el => ({...(el.tagName === 'VIDEO' ? media(el, placeholder.url || from) : image(el)), ofQuote: true}));
+    // A quote can be only a picture, which still says whose it is.
+    if (text || handle && pictures.length) placeholder.quoted = {...(handle ? {author: handle} : {}), text, ...(placeholder.url ? {url: placeholder.url} : {})};
+    return [placeholder, ...pictures];
   }
   // A saved document lists quoted posts in quotes, and each placeholder names its own by its index there as quote.
   const withQuotes = doc => {
@@ -764,6 +796,8 @@
       });
   }
 
+  // A post nothing has loaded of yet but its button and link.
+  const bare = post => post.cut && post.blocks.length === 1;
   function scan() {
     if (listing && pageKey(location.href) === key) { scanBookmarks(); return; }
     if (!isX || !status || pageKey(location.href) !== key) return;
@@ -776,11 +810,14 @@
       const text = own('[data-testid="tweetText"], [dir="auto"].whitespace-pre-wrap')[0];
       const blocks = [];
       let body = null;
+      // X cuts a long post until its button is clicked.
+      const more = own('button[data-testid="tweet-text-show-more-link"]').find(visible) || moreIn(text);
+      const label = more && text?.contains(more) ? clean(more.innerText) : '';
       // Empty text doesn't count, so a post X renders without readable content is refused instead of saved blank.
       if (text && visible(text) && !text.closest('[data-testid="quoteTweet"]')) {
         const runs = textRuns(text);
-        // innerText drops emoji alt text, so a post with emoji images takes its text from the runs.
-        const words = [...text.querySelectorAll('img')].some(emoji) ? clean(runs.map(run => run.text).join('')) : clean(text.innerText);
+        const words = without(label, wordsOf(text, runs));
+        if (label && runs.length) { const end = runs[runs.length - 1]; end.text = without(label, end.text); if (!end.text) runs.pop(); }
         if (words) {
           // Only posts with a real link carry runs, so every other post keeps the plain text block.
           body = {kind: 'text', text: words};
@@ -788,7 +825,7 @@
           blocks.push(body);
         }
       }
-      // Photo containers inside quoted posts are deliberately excluded. Anonymous X on a desktop shows a photo beside its
+      // Photos inside a quoted post belong to the quote. Anonymous X on a desktop shows a photo beside its
       // link instead of inside it.
       const photo = 'a[href*="/status/' + match[2] + '/photo/"]';
       own('[data-testid="tweetPhoto"] img, ' + photo + ' img, :has(> ' + photo + ') img[src^="https://pbs.twimg.com/media/"]').forEach(img => {
@@ -797,19 +834,28 @@
       const original = 'https://x.com/' + match[1] + '/status/' + match[2];
       own('video').forEach(video => { if (visible(video)) blocks.push(media(video, original)); });
       blocks.push(...cards(own, text));
-      const quote = card.querySelector('[data-testid="quoteTweet"], article');
-      if (quote) blocks.push(quotePlaceholder(quote));
-      if (!blocks.length) return;
+      const quote = card.querySelector(quoteBox + ', article');
+      if (quote) blocks.push(...quoteBlocks(quote, original));
+      // A post can show its button before its words, or lose it as they load.
+      if (!blocks.length && !more && !posts.get(match[2])?.cut) return;
       blocks.push({kind: 'link', text: time?.dateTime || clean(timestamp.innerText) || 'Original post', url: original});
       // X re-renders a post scrolled out of view collapsed behind "Show more", so the longer text already captured
       // takes the place of the newer render's.
-      const kept = posts.get(match[2])?.body;
+      const before = posts.get(match[2]), kept = before?.body;
+      // The button can go before or after the rest of the text comes, so a post is cut until it has more text than its button came with.
+      const cutAt = before?.cutAt ?? (more && body ? body.text.length : null);
       if (kept && (!body || body.text.length < kept.text.length)) {
         if (body) blocks[0] = kept; else blocks.unshift(kept);
         body = kept;
       }
-      posts.set(match[2], {id: match[2], blocks, body});
+      // A button without any text means the words are still to come, even once the click takes the button away.
+      const cut = cutAt !== null ? body.text.length <= cutAt : !body && (!!before?.cut || !!more);
+      posts.set(match[2], {id: match[2], blocks, body, original, cutAt, cut});
       last = card;
+      // X can draw the button anew while it loads the text, so a post's button is clicked once per capture, not each one drawn,
+      // and once more if the first click came before any text.
+      const press = match[2] + (body ? '' : ' without text');
+      if (cut && more && !clicked.has(press)) { clicked.add(press); more.click(); }
     });
   }
 
@@ -850,22 +896,32 @@
     const site = new Set(isX || !final ? [] : siteLines(root).concat(signupBoxes(root), several || byText ? [] : [...root.querySelectorAll(plugins)].filter(widget)));
     let cut = -1;
     if (widened) cards.push(...[...root.querySelectorAll(widgets)].filter(widget));
-    // Starlight docs put their notes, tips, and cautions in an <aside> inside the page body. Tom's Hardware hides most of an
-    // article's text from screen readers while it shows on the page.
-    const excluded = 'nav,footer,aside:not(.starlight-aside),.sl-heading-wrapper > .sl-anchor-link,script,style,noscript,form,button,[role="navigation"],[hidden],[aria-hidden="true"]:not(.kiosq-b)'
+    // Authors put tips and side notes in an <aside> beside their paragraphs. A site's own boxes are mostly links, sit apart
+    // from the paragraphs, or have a name for what they hold. A pull quote repeats the article's own words. Starlight docs mark their notes, so those stay wherever they are.
+    const size = el => clean(el.innerText).length;
+    // A step in a list often has its words right in the item, without a paragraph.
+    const inItem = el => { const item = el.closest('li, dd'); return item && item !== root && root.contains(item) && size(item) > size(el); };
+    const notes = new Set(isX ? [] : root.querySelectorAll('aside:not(.starlight-aside)'));
+    const asides = new Set([...notes].filter(aside =>
+      /newsletter|promo|sponsor|(?:^|[\s_-])ecom|pull-?quote|related|authors?\b(?!-(?:note|tip|comment)s?\b)|after-entry|affiliate|(?:^|\s)discuss(?:\s|$)/i.test(aside.className + ' ' + aside.id)
+      || aside.matches(meteredGate) || aside.querySelector(meteredGate + ', [class*="pullquote" i], [class*="pull-quote" i], input[type="email"]') || ![...aside.parentElement.children].some(el => el.tagName === 'P' && size(el)) && !inItem(aside)
+      || [...aside.querySelectorAll('a')].reduce((sum, link) => sum + size(link), 0) > .7 * size(aside)));
+    // Tom's Hardware hides most of an article's text from screen readers while it shows on the page.
+    const excluded = 'nav,footer,' + (isX ? 'aside,' : '') + '.sl-heading-wrapper > .sl-anchor-link,script,style,noscript,form,button,[role="navigation"],[hidden],[aria-hidden="true"]:not(.kiosq-b)'
       + (isX ? '' : ',' + signupWidgets) + (several ? ',' + extras : '') + (byText ? ',' + meteredGate : '') + (substack ? ',.subscription-widget-wrap,.button-wrapper' : '');
+    const skipped = excluded + ',aside:not(.starlight-aside)';
     // A button can hold a question that opens its answer.
     const questions = several ? [...root.querySelectorAll('button')].filter(b => {
       const asked = b.querySelector('h2, h3, h4, h5, h6') || b.closest('h2, h3, h4, h5, h6');
       return asked && clean(b.innerText) && clean(asked.innerText) === clean(b.innerText);
     }) : [];
     // A hidden or empty match is a theme's leftover.
-    const shown = el => { const hidden = el.closest(excluded); return !(hidden && root.contains(hidden)) && visible(el) && el.innerText.trim(); };
+    const shown = el => { const hidden = el.closest(skipped); return !(hidden && root.contains(hidden)) && visible(el) && el.innerText.trim(); };
     // A root that is itself the marked body, on a page without <article>, holds only the post, so none of it is cut.
     const bodies = outermost(part || isX || substack || root.tagName !== 'ARTICLE' ? [] : [...root.querySelectorAll(several ? blogBody + ', #article-body' : blogBody)].filter(el => shown(el) && (!several || el.closest('article') === root)));
     const body = bodies.length === 1 ? bodies[0] : null;
     let pending = [], pendingContext = {}, skippedTitle = false;
-    let lastListBlock = null, lastListContext = null;
+    let lastListBlock = null, lastListContext = null, itemNotes = null;
     function flush() {
       while (pending.length && !pending[0].text.trim()) pending.shift();
       while (pending.length && !pending[pending.length-1].text.trim()) pending.pop();
@@ -894,7 +950,11 @@
     // code, or another table, is read as the blocks inside it. Only the parts the page shows count, but a cell the page
     // hides and still leaves room for stays as an empty cell, so the cells after it keep their columns.
     const showsPart = el => visible(el) && !el.closest(excluded);
-    const dataTable = node => ![...node.querySelectorAll('table, img, video, audio, iframe, h1, h2, h3, h4, h5, h6, ul, ol, pre, blockquote')].some(showsPart)
+    const dataTable = node => ![...node.querySelectorAll('table, img, video, audio, iframe, h1, h2, h3, h4, h5, h6, ul, ol, pre, blockquote')].some(el => {
+        // A table's cells leave out their asides.
+        const aside = el.closest('aside:not(.starlight-aside)');
+        return showsPart(el) && !(aside && node.contains(aside));
+      })
       && [...node.rows].some(row => showsPart(row) && [...row.cells].filter(showsPart).length > 1);
     function table(node) {
       const cells = new Map([...node.rows].map(row => [row, showsPart(row) ? [...row.cells].filter(cell => cell.getClientRects().length) : []]));
@@ -905,7 +965,7 @@
         return totals.get(group);
       };
       const rows = [...node.rows].filter(row => cells.get(row).length).map(row => cells.get(row).map(cell => {
-        const runs = showsPart(cell) ? textRuns(cell, base, excluded, true) : [];
+        const runs = showsPart(cell) ? textRuns(cell, base, skipped, true) : [];
         const kept = {text: clean(runs.map(run => run.text).join(''))};
         if (runs.some(run => run.url)) kept.runs = runs;
         if (cell.tagName === 'TH') kept.header = true;
@@ -918,7 +978,7 @@
         }
         return kept;
       }));
-      const captionRuns = node.caption && showsPart(node.caption) ? textRuns(node.caption, base, excluded, true) : [];
+      const captionRuns = node.caption && showsPart(node.caption) ? textRuns(node.caption, base, skipped, true) : [];
       const caption = clean(captionRuns.map(run => run.text).join(''));
       // The cells as text, a row to a line, so search reads the table too.
       const text = [caption, ...rows.map(row => row.map(cell => cell.text).join('\t'))].filter(Boolean).join('\n');
@@ -947,7 +1007,21 @@
         if (figures) { const block = {kind: 'image', text: describe(node)}; blocks.push(block); figures.push({node, block}); }
         return;
       }
-      if (node.nodeType !== Node.ELEMENT_NODE || node.matches(excluded) && !questions.includes(node) || cards.includes(node) && !(widened && core.contains(node)) || !visible(node)) return;
+      if (node.nodeType !== Node.ELEMENT_NODE || node.matches(excluded) && !questions.includes(node) || asides.has(node) || cards.includes(node) && !(widened && core.contains(node)) || !visible(node)) return;
+      // Marked, since a site can show its asides before the rest of the page: only the text and pictures beside them tell
+      // how much of an article a capture has.
+      if (notes.has(node)) {
+        // One in a list item comes after it, so the item stays whole under its one marker.
+        if (itemNotes) { itemNotes.push(node); return; }
+        notes.delete(node);
+        flush();
+        const from = blocks.length, outerCut = cut;
+        walk(node, context, marks);
+        flush();
+        cut = outerCut;
+        blocks.slice(from).forEach(block => { block.aside = true; });
+        return;
+      }
       if (site.has(node) || final && !isX && clipped(node)) {
         if (site.has(node) && !/^inline/.test(getComputedStyle(node).display)) flush();
         cut = site.has(node) && !pending.length ? blocks.length - 1 : blocks.length;
@@ -960,7 +1034,7 @@
       }
       if (xArticle && (node.matches('[data-testid="twitter-article-title"]')
           || node.getAttribute('role') === 'group' && !xBody?.contains(node))) return;
-      if (isX && !part && node !== root && !node.contains(xBody) && node.matches('article, [data-testid="tweet"], [data-testid="quoteTweet"]')) { flush(); blocks.push(quotePlaceholder(node)); return; }
+      if (isX && !part && node !== root && !node.contains(xBody) && node.matches('article, [data-testid="tweet"], ' + quoteBox)) { flush(); blocks.push(...quoteBlocks(node)); return; }
       const tag = node.tagName;
       if (/^H[1-6]$/.test(tag) && !skippedTitle && clean(node.innerText) === title) { skippedTitle = true; return; }
       // A post titled by its tab, such as "Post - Site", can have either name in an h1 above it.
@@ -988,8 +1062,12 @@
         [...node.children].forEach(li => {
           if (li.tagName !== 'LI') return;
           if (li.hasAttribute('value')) number = Number(li.getAttribute('value')) || number;
+          const outer = itemNotes, inside = itemNotes = [];
           walk(li, {kind:'listItem', depth, marker:tag === 'OL' ? (number++) + '.' : '•'});
           flush();
+          itemNotes = null;
+          inside.forEach(note => walk(note));
+          itemNotes = outer;
         });
         return;
       }
@@ -1020,17 +1098,35 @@
     walk(root); flush();
     // A blog post often ends with the author asking you to subscribe, as a paragraph whose link starts with the invitation,
     // as in "Subscribe to my newsletter". "Subscriber growth" and code such as PushManager.subscribe() don't count.
-    // Nor does a paragraph that only reads so because the site's text around it, or a note in it, went.
-    while (!isX && !part && cut < blocks.length - 1 && blocks[blocks.length-1]?.kind === 'text'
-        && blocks[blocks.length-1].runs?.some(r => r.url && !r.code && /^subscrib(e|ing)\b/i.test(r.text.trim()))) blocks.pop();
+    // Nor does a paragraph that only reads so because the site's text around it, or a note in it, went. An aside can follow it.
+    for (let end = blocks.length - 1; !isX && !part && end > cut; end--) {
+      if (blocks[end].aside) continue;
+      if (blocks[end].kind !== 'text' || !blocks[end].runs?.some(r => r.url && !r.code && /^subscrib(e|ing)\b/i.test(r.text.trim()))) break;
+      blocks.splice(end, 1);
+    }
+    // The line under a post's title sits above its body. It carries no runs, so it doesn't count as loaded text.
+    if (final && !isX && !part) {
+      // An <article> without its title in it is named by the tab, which can add the site's name after the title above it.
+      const underTitle = el => {
+        const above = [...document.querySelectorAll('h1, h2, h3')].filter(h => h !== el && visible(h) && h.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING).pop();
+        const name = clean(above?.innerText);
+        return name === title || !!name && above === h1s[0] && h1s.length === 1 && title.startsWith(name) && /^\s*(?:[|·•–—]|[:-]\s)/.test(title.slice(name.length));
+      };
+      const lines = [...document.querySelectorAll(substack ? '.post-header .subtitle, .dt-post-header-subtitle' : '.standfirst')].filter(el => !root.contains(el)
+        && !el.closest('a, aside, ' + pageChrome) && [null, root.closest('article')].includes(el.closest('article')) && visible(el) && (substack || underTitle(el))
+        && el.compareDocumentPosition(root) & Node.DOCUMENT_POSITION_FOLLOWING);
+      const line = lines.length === 1 ? clean(lines[0].innerText) : '';
+      if (/[\p{L}\p{N}]/u.test(line) && clean(blocks.find(b => b.kind === 'text')?.text) !== line) blocks.unshift({kind: 'text', text: line, aside: true});
+    }
     return {title, blocks};
   }
   const articleView = '[data-testid="twitterArticleReadView"], [data-testid="twitterArticleRichTextView"], [data-article-part="body"]';
   // Text capture keeps, without titles, page clutter, or images, so loading and saving judge the same thing. Off X the
   // notes Xave adds for embeds don't count either, so a post of unloaded embeds waits for its text. A table counts only
   // its cells, not its caption or the tabs and line breaks between them, so a table of empty cells still loading waits too.
-  const readable = result => result.blocks.filter(b => isX ? b.kind !== 'image' : b.kind === 'code' || b.kind === 'table' || b.runs)
-    .map(b => b.kind === 'table' ? b.rows.flat().map(cell => cell.text).join('') : b.text || '').join('').length;
+  // A quote counts as much as the page shows of it.
+  const readable = result => result.blocks.filter(b => isX ? b.kind !== 'image' : !b.aside && (b.kind === 'code' || b.kind === 'table' || b.runs))
+    .reduce((sum, b) => sum + Math.max(quoteSizes.get(b) || 0, (b.kind === 'table' ? b.rows.flat().map(cell => cell.text).join('') : b.text || '').length), 0);
   // Polled by the app so the capture screen can say how much of the thread has loaded, and so it can
   // save without a tap once the linked post or the Article's text stops changing.
   function summary() {
@@ -1046,7 +1142,7 @@
     const below = !!last && last.isConnected && last.getBoundingClientRect().bottom > window.innerHeight;
     // A site's check can look like a post, so nothing saves or stops for a paywall until the page it loads arrives.
     const waiting = checking(), response = httpStatus();
-    return {article: (!!view || blogText >= 100) && !waiting && response < 400, status: !!status, posts: posts.size, linked: !!status && posts.has(status[2]),
+    return {article: (!!view || blogText >= 100) && !waiting && response < 400, status: !!status, posts: posts.size, linked: !!status && posts.has(status[2]) && !bare(posts.get(status[2])),
       articleLength: view ? view.innerText.length : blogText,
       // Even a 404 can carry the site's feed and article markup. Only wait for a post on a successful page.
       refused: !isX && document.readyState === 'complete' && !waiting
@@ -1058,8 +1154,11 @@
   // draw and gets the document read when the capture started, so its text and pictures show the page at one moment;
   // any other capture starts afresh, drawing its figures as the page shows them then.
   let drawUntil = 0, held = null;
+  // How long a capture waits for the rest of a cut post, which X can fail to load.
+  let openUntil = 0;
   function capture(again) {
     if (again && held) return finish(Date.now() >= drawUntil);
+    if (!again) { openUntil = Date.now() + 3000; clicked.clear(); }
     held = null;
     drawn = new WeakMap();
     if (pageKey(location.href) !== key) return JSON.stringify({error:'The page changed. Reload it, then tap Capture.'});
@@ -1075,10 +1174,13 @@
     scan();
     if (status && !document.querySelector(articleView)) {
       if (!posts.has(status[2])) return JSON.stringify({error: 'The linked post isn\'t loaded. Open it, then try again.'});
+      if (Date.now() < openUntil && [...posts.values()].some(p => p.cut)) return JSON.stringify({pending: true});
+      if (bare(posts.get(status[2]))) return JSON.stringify({error: 'The linked post isn\'t loaded. Open it, then try again.'});
+      const shown = p => p.cut ? [...(p.body ? [p.body] : []), {kind: 'text', text: '[Post cut off — see original]', url: p.original}, ...p.blocks.slice(p.body ? 1 : 0)] : p.blocks;
       // Snowflake IDs sort chronologically without floating-point precision loss.
       const ordered = [...posts.values()].sort((a,b) => a.id.length-b.id.length || a.id.localeCompare(b.id));
       return JSON.stringify(withQuotes({title: '@' + author + ' · ' + ordered.length + (ordered.length === 1 ? ' post' : ' posts'),
-        source, blocks: ordered.flatMap((p,i) => i ? [{kind:'divider'}, ...p.blocks] : p.blocks)}));
+        source, ...(ordered.some(p => p.cut) ? {cut: true} : {}), blocks: ordered.flatMap((p,i) => i ? [{kind:'divider'}, ...shown(p)] : shown(p))}));
     }
     if (isX && !document.querySelector(articleView)) return JSON.stringify({error:'Open a post or an X Article, then try again.'});
     const figures = [];

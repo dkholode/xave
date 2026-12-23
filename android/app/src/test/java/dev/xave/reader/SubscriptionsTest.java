@@ -21,6 +21,53 @@ public final class SubscriptionsTest {
         assertEquals(-1, Subscriptions.firstChange(two, two));
     }
 
+    @Test public void anUpdateIsRefusedWhileAPostInItIsCutOff() throws Exception {
+        JSONObject whole = new JSONObject("{blocks:[{kind:'text',text:'A long post that ends here.'}]}");
+        JSONObject cut = new JSONObject("{cut:true,blocks:[{kind:'text',text:'A long post that ends'},{kind:'text',text:'[Post cut off — see original]'}]}");
+        assertEquals(-1, Subscriptions.firstChange(whole, cut));
+        // One that was already cut there loses nothing, so the thread's new posts still come in.
+        JSONObject grown = new JSONObject(cut.toString());
+        grown.getJSONArray("blocks").put(new JSONObject("{kind:'divider'}")).put(new JSONObject("{kind:'text',text:'A new post.'}"));
+        assertTrue(Subscriptions.firstChange(cut, grown) > 0);
+        // Another post that starts with the same words doesn't stand in for the one cut now.
+        String words = "{kind:'text',text:'Daily note: what I read today.'}", line = ",{kind:'text',text:'[Post cut off — see original]',url:'";
+        String first = "https://x.com/alice/status/1", second = "https://x.com/alice/status/2";
+        String link = ",{kind:'link',text:'Today',url:'", rest = ",{kind:'text',text:'A reply long enough that the lost words are few beside it.'}";
+        JSONObject saved = new JSONObject("{cut:true,blocks:[" + words + line + first + "'}" + link + first + "'},{kind:'text',text:'Daily note: what I read today. A book.'}" + link + second + "'}]}");
+        JSONObject shorter = new JSONObject("{cut:true,blocks:[" + words + line + first + "'}" + link + first + "'}," + words + line + second + "'}" + link + second + "'}" + rest + "]}");
+        assertEquals(-1, Subscriptions.firstChange(saved, shorter));
+        // Nor does a post whose words never came.
+        JSONObject wordless = new JSONObject("{cut:true,blocks:[" + line.substring(1) + first + "'}" + link + first + "'}" + rest + "]}");
+        assertEquals(-1, Subscriptions.firstChange(new JSONObject("{blocks:[" + words + link + first + "'}]}"), wordless));
+        // Even one that was cut there already had some.
+        assertEquals(-1, Subscriptions.firstChange(new JSONObject("{cut:true,blocks:[" + words + line + first + "'}" + link + first + "'}]}"), wordless));
+    }
+
+    @Test public void aNewSubtitleOrAsideDoesNotHideAnEndThatDidNotLoad() throws Exception {
+        JSONObject saved = new JSONObject("{blocks:[{kind:'text',text:'The opening of the article.'},{kind:'text',text:'The end.'}]}");
+        String subtitle = "{kind:'text',text:'What it is about.',aside:true},", opening = "{kind:'text',text:'The opening of the article.'}";
+        assertEquals(-1, Subscriptions.firstChange(saved, new JSONObject("{blocks:[" + subtitle + opening + "]}")));
+        assertEquals(0, Subscriptions.firstChange(saved, new JSONObject("{blocks:[" + subtitle + opening + ",{kind:'text',text:'The end.'}]}")));
+    }
+
+    @Test public void aQuotesPictureDoesNotStandInForAPictureThePostLost() throws Exception {
+        String chart = "{kind:'image',url:'https://pbs.twimg.com/media/CHART?name=small'}";
+        String quoted = "{kind:'image',ofQuote:true,url:'https://pbs.twimg.com/media/QUOTED?name=large'}";
+        JSONObject saved = new JSONObject("{blocks:[{kind:'text',text:'First.'}," + chart + "]}");
+        assertEquals(-1, Subscriptions.firstChange(saved, new JSONObject("{blocks:[{kind:'text',text:'First, edited.'}," + quoted + "]}")));
+        assertEquals(0, Subscriptions.firstChange(saved, new JSONObject("{blocks:[{kind:'text',text:'First, edited.'}," + chart + "," + quoted + "]}")));
+        JSONObject both = new JSONObject("{blocks:[{kind:'text',text:'First.'}," + quoted + "," + chart + "]}");
+        assertEquals(-1, Subscriptions.firstChange(both, new JSONObject("{blocks:[{kind:'text',text:'First, edited.'}," + quoted + "," + quoted + "]}")));
+        // Nor does a quote showing one of the post's pictures again stand in for another.
+        String photo = chart.replace("CHART", "PHOTO"), again = photo.replace("kind", "ofQuote:true,kind");
+        JSONObject two = new JSONObject("{blocks:[{kind:'text',text:'First.'}," + photo + "," + chart + "]}");
+        assertEquals(-1, Subscriptions.firstChange(two, new JSONObject("{blocks:[{kind:'text',text:'First, edited.'}," + again + "," + photo + "]}")));
+        assertEquals(-1, Subscriptions.firstChange(two, new JSONObject("{blocks:[{kind:'text',text:'First, edited.'}," + photo + "," + photo.replace("kind", "aside:true,kind") + "]}")));
+        // Older copies saved a quote's picture as the post's own.
+        JSONObject older = new JSONObject("{blocks:[{kind:'text',text:'First.'}," + quoted.replace("ofQuote:true,", "").replace("large", "small") + "]}");
+        assertEquals(0, Subscriptions.firstChange(older, new JSONObject("{blocks:[{kind:'text',text:'First, edited.'}," + quoted + "]}")));
+    }
+
     @Test public void picksStoryLinksFromRssAndAtomAndRejectsOtherSchemes() throws Exception {
         String rss = "<rss><channel><link>https://example.org</link><item><link>/one</link></item>"
             + "<item><link>http://example.org/insecure</link></item><item><link>/two</link></item></channel></rss>";

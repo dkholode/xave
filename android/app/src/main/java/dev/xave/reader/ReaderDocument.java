@@ -412,6 +412,52 @@ final class ReaderDocument {
         return count;
     }
 
+    /**
+     * Images in fresh to hold against those in saved. A quote's or an aside's picture counts only when saved has it too,
+     * besides those fresh shows elsewhere, so one that older captures left out can't stand in for one that is gone.
+     */
+    static int imageCount(JSONObject fresh, JSONObject saved) {
+        List<String> had = new ArrayList<>();
+        JSONArray before = saved.optJSONArray("blocks"), after = fresh.optJSONArray("blocks");
+        for (int i = 0; before != null && i < before.length(); ++i) {
+            JSONObject block = before.optJSONObject(i);
+            if (block != null && "image".equals(block.optString("kind"))) had.add(imageKey(block));
+        }
+        List<String> extra = new ArrayList<>();
+        int count = 0;
+        for (int i = 0; after != null && i < after.length(); ++i) {
+            JSONObject block = after.optJSONObject(i);
+            if (block == null || !"image".equals(block.optString("kind"))) continue;
+            if (block.optBoolean("ofQuote") || block.optBoolean("aside")) { extra.add(imageKey(block)); continue; }
+            had.remove(imageKey(block));
+            ++count;
+        }
+        for (String key : extra) {
+            // One at a new address is still that image.
+            String file = fileName(key), old = had.contains(key) || file.isEmpty() ? key
+                : had.stream().filter(other -> fileName(other).equals(file)).findFirst().orElse(key);
+            if (had.remove(old)) ++count;
+        }
+        return count;
+    }
+
+    /** What tells an image apart from the others. An inline one loses its address once saved, so only its place among them does. */
+    static String imageKey(JSONObject block) {
+        String url = block.optString("url");
+        return url.isEmpty() || url.startsWith("data:") ? block.optBoolean("aside") ? "aside" : "" : imageKey(url);
+    }
+
+    /** The last part of an image's address, which stays when a site signs or serves the image anew. */
+    static String fileName(String url) {
+        String path = url.replaceFirst("[?#].*", "");
+        return webUrl(url) ? path.substring(path.lastIndexOf('/') + 1) : "";
+    }
+
+    /** An image's address without the size X names in it, since a capture can ask for another size than an older one did. */
+    static String imageKey(String url) {
+        return url.startsWith("https://pbs.twimg.com/media/") ? url.replaceAll("([?&]name=)[^&#]*", "$1") : url;
+    }
+
     /** Image blocks without a stored file, which means their download failed. */
     private static int imagesNotSaved(JSONObject document) {
         JSONArray blocks = document.optJSONArray("blocks");
@@ -897,9 +943,11 @@ final class ReaderDocument {
     static String quotation(JSONObject document, JSONObject block) {
         JSONArray quotes = document.optJSONArray("quotes");
         JSONObject quote = quotes == null ? null : quotes.optJSONObject(block.optInt("quote", -1));
-        if (quote == null || quote.optString("text").isEmpty()) return "";
-        String author = quote.optString("author");
-        return (author.isEmpty() ? "Quoted post" : "@" + author) + "\n" + quote.optString("text");
+        if (quote == null) return "";
+        String author = quote.optString("author"), text = quote.optString("text");
+        // A quote of only a picture still says whose it is.
+        if (text.isEmpty()) return author.isEmpty() ? "" : "@" + author;
+        return (author.isEmpty() ? "Quoted post" : "@" + author) + "\n" + text;
     }
 
     /** Consecutive list items share open lists, so screen readers announce them as lists; other blocks close every open list. */
@@ -915,6 +963,12 @@ final class ReaderDocument {
                     html.append("<blockquote>").append(marked(quote, 0, marks));
                     String link = block.optString("url");
                     if (webUrl(link)) html.append("\n<a href=\"").append(escape(link)).append("\">Quoted post</a>");
+                    html.append("</blockquote>");
+                } else if (block.optBoolean("ofQuote")) {
+                    // A quoted post's picture goes in the box its words are in.
+                    if (html.lastIndexOf("</blockquote>") == html.length() - "</blockquote>".length()) html.setLength(html.length() - "</blockquote>".length());
+                    else html.append("<blockquote>");
+                    block(html, block, image, zoom, saving, xml, marks, figures.contains(block.optString("file")));
                     html.append("</blockquote>");
                 } else block(html, block, image, zoom, saving, xml, marks, figures.contains(block.optString("file")));
                 continue;

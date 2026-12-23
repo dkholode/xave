@@ -10,11 +10,14 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -43,21 +46,71 @@ final class ImageDownloads {
     private static final long TIME_LIMIT_SECONDS = 45;
     private static final int MAX_REDIRECTS = 5;
 
+    /** A capture's image blocks. Pictures of quotes and asides come last, so they take neither the room nor the names the author's own had without them. */
+    private static List<JSONObject> pictures(JSONObject doc) {
+        JSONArray blocks = doc.optJSONArray("blocks");
+        List<JSONObject> pictures = new ArrayList<>(), extras = new ArrayList<>();
+        for (int i=0; blocks != null && i<blocks.length(); i++) {
+            JSONObject block = blocks.optJSONObject(i);
+            if (block == null || !"image".equals(block.optString("kind"))) continue;
+            (block.optBoolean("ofQuote") || block.optBoolean("aside") ? extras : pictures).add(block);
+        }
+        pictures.addAll(extras);
+        return pictures;
+    }
+
+    /**
+     * Notes in each image block the name save gives it, without its extension. An image that before, an earlier capture of
+     * the page, also has keeps its name there, which its highlight knows it by, and no other image takes a name from there.
+     */
+    static void plan(JSONObject doc, JSONObject before) throws org.json.JSONException {
+        List<JSONObject> pictures = pictures(doc);
+        Map<String, ArrayDeque<String>> names = new HashMap<>();
+        for (JSONObject block : pictures(before)) {
+            // A GIF whose still never saved shares the number of its clip.
+            String name = ReaderDocument.imageFile(block.optString("file")) || !block.optString("stem").isEmpty() ? block.optString("file") : block.optString("clip");
+            names.computeIfAbsent(ReaderDocument.imageKey(block), key -> new ArrayDeque<>())
+                .add(ReaderDocument.imageFile(name) || ReaderDocument.clipFile(name) ? name.substring(0, name.indexOf('.')) : block.optString("stem"));
+        }
+        Set<String> taken = new HashSet<>();
+        for (ArrayDeque<String> stems : names.values()) taken.addAll(stems);
+        pictures = pictures.subList(0, Math.min(MAX_IMAGES, pictures.size()));
+        Map<JSONObject, String> kept = new HashMap<>();
+        // Those left on both sides pair by file name, when only one on each has it, since a site can sign an address anew.
+        Map<String, List<JSONObject>> renewed = new HashMap<>();
+        for (JSONObject block : pictures) {
+            ArrayDeque<String> stems = names.get(ReaderDocument.imageKey(block));
+            if (stems != null && !stems.isEmpty()) kept.put(block, stems.poll());
+            else renewed.computeIfAbsent(ReaderDocument.fileName(block.optString("url")), key -> new ArrayList<>()).add(block);
+        }
+        Map<String, List<String>> left = new HashMap<>();
+        names.forEach((address, stems) -> left.computeIfAbsent(ReaderDocument.fileName(address), key -> new ArrayList<>()).addAll(stems));
+        renewed.forEach((file, blocks) -> {
+            List<String> stems = left.get(file);
+            if (!file.isEmpty() && blocks.size() == 1 && stems != null && stems.size() == 1) kept.put(blocks.get(0), stems.get(0));
+        });
+        int next = 0;
+        for (JSONObject block : pictures) {
+            String stem = kept.get(block);
+            if (stem == null || !stem.matches("[0-9]{1,3}")) {
+                while (taken.contains(String.valueOf(next))) next++;
+                stem = String.valueOf(next++);
+            }
+            block.put("stem", stem);
+        }
+    }
+
     /**
      * Saves each image in the folder; image blocks then refer to it by file name, and a GIF's block refers to its
      * clip as well. Files over 4 MB download after all the others, with the room left. Images that fail stay without
-     * a file and render as placeholders, and saving the same capture again downloads only those. stored maps the files the save already has to their sizes, all of which count toward
+     * a file and render as placeholders, and saving the same capture again downloads only those. Each fails with its name
+     * noted, so a retry gives it the same. stored maps the files the save already has to their sizes, all of which count toward
      * the size limit; new files are written to into. cookies maps an image link to the cookie it may be sent; other links get none. Returns the names of the
      * files this call saved, all in into.
      */
     static List<String> save(JSONObject doc, Map<String, String> cookies, String userAgent, Map<String, Long> stored, File into,
                      BiConsumer<Integer, Integer> progress) {
-        JSONArray blocks = doc.optJSONArray("blocks");
-        ArrayList<Integer> pictures = new ArrayList<>();
-        for (int i=0; i<blocks.length(); i++) {
-            JSONObject block = blocks.optJSONObject(i);
-            if (block != null && "image".equals(block.optString("kind"))) pictures.add(i);
-        }
+        List<JSONObject> pictures = pictures(doc);
         int count = Math.min(MAX_IMAGES, pictures.size());
         Predicate<String> saved = stored::containsKey;
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIME_LIMIT_SECONDS);
@@ -67,7 +120,7 @@ final class ImageDownloads {
         // A restored save can name its files out of order, so a download never takes a name another image uses.
         HashMap<String, Integer> users = new HashMap<>();
         for (int n=0; n<pictures.size(); n++) {
-            JSONObject block = blocks.optJSONObject(pictures.get(n));
+            JSONObject block = pictures.get(n);
             for (String name : new String[]{block.optString("file"), block.optString("clip")}) {
                 if (!ReaderDocument.imageFile(name) && !ReaderDocument.clipFile(name)) continue;
                 String stem = name.substring(0, name.indexOf('.'));
@@ -77,7 +130,12 @@ final class ImageDownloads {
         // The reader accepts names of up to three digits, so an image with none of those free stays missing.
         String[] stems = new String[count];
         for (int n=0; n<count; n++) {
-            String stem = String.valueOf(n);
+            String stem = pictures.get(n).optString("stem");
+            // A GIF whose still failed already uses its number for its clip.
+            if (stem.matches("[0-9]{1,3}") && users.getOrDefault(stem, n) == n) { users.put(stem, n); stems[n] = stem; }
+        }
+        for (int n=0; n<count; n++) {
+            String stem = stems[n] != null ? stems[n] : String.valueOf(n);
             for (int k=0; stem != null && users.getOrDefault(stem, n) != n; k++) stem = k < 1000 ? String.valueOf(k) : null;
             if (stem != null) users.put(stem, n);
             stems[n] = stem;
@@ -89,7 +147,7 @@ final class ImageDownloads {
         // limit is cancelled without taking its already saved poster with it.
         for (String field : new String[]{"file", "clip"}) {
             for (int n=0; n<count; n++) {
-                JSONObject block = blocks.optJSONObject(pictures.get(n));
+                JSONObject block = pictures.get(n);
                 if (stems[n] == null || ("file".equals(field) ? stored(block, "file", saved) : !block.has("video") || stored(block, "clip", saved))) continue;
                 File base = new File(into, stems[n]);
                 // Clips come from X's video host, which never gets the page's cookies.
@@ -107,8 +165,13 @@ final class ImageDownloads {
             round(pool, large, MAX_IMAGE_BYTES, deadline, written, finished);
         } catch (InterruptedException ignored) { }
         finally { pool.shutdownNow(); }
+        for (int n=0; n<count; n++) {
+            JSONObject block = pictures.get(n);
+            block.remove("stem");
+            try { if (stems[n] != null && !ReaderDocument.imageFile(block.optString("file"))) block.put("stem", stems[n]); } catch (org.json.JSONException ignored) { }
+        }
         // An inline image is now a file or a placeholder, so its payload need not stay in the article.
-        for (int i : pictures) if (blocks.optJSONObject(i).optString("url").startsWith("data:")) blocks.optJSONObject(i).remove("url");
+        for (JSONObject block : pictures) if (block.optString("url").startsWith("data:")) block.remove("url");
         return written;
     }
 
@@ -169,14 +232,10 @@ final class ImageDownloads {
 
     /** The links of the files retryable counts. */
     static List<String> missing(JSONObject doc, Predicate<String> saved) {
-        JSONArray blocks = doc.optJSONArray("blocks");
-        int pictures = 0;
+        List<JSONObject> pictures = pictures(doc);
         List<String> missing = new ArrayList<>();
-        for (int i=0; blocks != null && i<blocks.length() && pictures<MAX_IMAGES; i++) {
-            JSONObject block = blocks.optJSONObject(i);
-            if (block == null || !"image".equals(block.optString("kind"))) continue;
-            pictures++;
-            if (!stored(block, "file", saved) && web(block.optString("url"))) missing.add(block.optString("url"));
+        for (JSONObject block : pictures.subList(0, Math.min(MAX_IMAGES, pictures.size()))) {
+            if (!stored(block, "file", saved) && web(block.optString("url"))) missing.add(ReaderDocument.imageKey(block.optString("url")));
             if (block.has("video") && !stored(block, "clip", saved) && web(block.optString("video"))) missing.add(block.optString("video"));
         }
         return missing;

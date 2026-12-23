@@ -486,10 +486,11 @@ public final class CaptureJob extends JobService {
                     if (old.has("linkedFrom")) doc.put("linkedFrom", old.getString("linkedFrom"));
                     if (old.has("fromPosts")) doc.put("fromPosts", old.getJSONArray("fromPosts"));
                 }
+                if (update) ImageDownloads.plan(doc, old);
                 List<String> downloaded = ImageDownloads.save(doc, cookies, userAgent, Collections.emptyMap(), staging, (finished, count) -> { });
                 if (update) {
                     File images = DocumentFiles.images(file);
-                    downloaded = DocumentFiles.newNames(doc, staging, images, downloaded);
+                    downloaded = DocumentFiles.newNames(old, doc, staging, images, DocumentFiles.matchNames(old, doc, staging, images, downloaded));
                     long room = ImageDownloads.MAX_TOTAL_BYTES;
                     for (String name : downloaded) room -= new File(staging, name).length();
                     // An image that didn't download this time stays as it was saved.

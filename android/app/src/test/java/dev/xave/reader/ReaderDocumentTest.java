@@ -30,6 +30,38 @@ public final class ReaderDocumentTest {
         assertFalse(html.contains("<script>"));
     }
 
+    @Test public void aQuotedPostsPictureShowsInTheQuoteAndThePostsOwnDoesNot() throws Exception {
+        JSONObject own = new JSONObject().put("kind", "image").put("text", "Own chart");
+        JSONObject quoted = new JSONObject().put("kind", "image").put("text", "Quoted chart").put("ofQuote", true);
+        JSONObject doc = article().put("quotes", new JSONArray().put(new JSONObject().put("author", "other").put("text", "Quoted words")))
+            .put("blocks", new JSONArray().put(own).put(text("[Quoted post — see original]").put("quote", 0)).put(quoted).put(text("After the quote")));
+        String html = ReaderDocument.html(doc, name -> null);
+        int open = html.indexOf("<blockquote>"), close = html.indexOf("</blockquote>");
+        assertEquals("Drew two boxes for one quote", open, html.lastIndexOf("<blockquote>"));
+        assertTrue(html.contains("Own chart") && html.indexOf("Own chart") < open);
+        assertTrue(open < html.indexOf("Quoted words") && html.indexOf("Quoted words") < html.indexOf("Quoted chart"));
+        assertTrue(html.indexOf("Quoted chart") < close && close < html.indexOf("After the quote"));
+    }
+
+    @Test public void anAsidesImageAtARenewedAddressStillCounts() throws Exception {
+        JSONObject image = new JSONObject().put("kind", "image").put("aside", true);
+        JSONObject saved = new JSONObject().put("blocks", new JSONArray().put(new JSONObject(image.toString()).put("url", "https://example.org/a.png?sig=1")));
+        assertEquals(1, ReaderDocument.imageCount(new JSONObject().put("blocks", new JSONArray().put(new JSONObject(image.toString()).put("url", "https://example.org/a.png?sig=2"))), saved));
+        assertEquals(0, ReaderDocument.imageCount(new JSONObject().put("blocks", new JSONArray().put(new JSONObject(image.toString()).put("url", "https://example.org/b.png"))), saved));
+    }
+
+    @Test public void theOnlyPictureOfAQuoteWithoutWordsIsStillInAQuote() throws Exception {
+        JSONObject doc = article().put("blocks", new JSONArray().put(text("[Quoted post — see original]"))
+            .put(new JSONObject().put("kind", "image").put("text", "Quoted chart").put("ofQuote", true)));
+        String html = ReaderDocument.html(doc, name -> null);
+        int open = html.indexOf("<blockquote>"), picture = html.indexOf("Quoted chart");
+        assertTrue(open >= 0 && open < picture && picture < html.indexOf("</blockquote>"));
+        // Its author's name goes above it when the page gave one.
+        doc.put("quotes", new JSONArray().put(new JSONObject().put("author", "june").put("text", ""))).getJSONArray("blocks").getJSONObject(0).put("quote", 0);
+        html = ReaderDocument.html(doc, name -> null);
+        assertTrue(html.indexOf("<blockquote>") < html.indexOf("@june") && html.indexOf("@june") < html.indexOf("Quoted chart"));
+    }
+
     @Test public void savedArticleKeepsTheShortLinkThatOpenedItFromAThread() throws Exception {
         JSONObject doc = article().put("source", "https://example.org/post").put("linkedFrom", "https://t.co/abc123");
         JSONObject summary = ReaderDocument.summary(doc);

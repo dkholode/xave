@@ -5,11 +5,14 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import javax.xml.parsers.SAXParserFactory;
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.xml.sax.Attributes;
 import org.xml.sax.InputSource;
@@ -109,12 +112,56 @@ final class Subscriptions {
         return new ArrayList<>(stories);
     }
 
+    /** The text without the subtitle and asides, which captures by older versions of Xave left out. */
+    private static String body(JSONObject doc) {
+        JSONArray blocks = doc.optJSONArray("blocks"), kept = new JSONArray();
+        for (int i = 0; blocks != null && i < blocks.length(); i++) {
+            JSONObject block = blocks.optJSONObject(i);
+            if (block != null && !block.optBoolean("aside")) kept.put(block);
+        }
+        Map<String, Object> body = new HashMap<>();
+        body.put("blocks", kept);
+        body.put("quotes", doc.optJSONArray("quotes"));
+        return Passages.text(new JSONObject(body));
+    }
+
+    private static final String CUT = "[Post cut off — see original]";
+
+    /** Whether after has a cut off post that before may hold more of: any but one before holds as the same words. */
+    private static boolean cutsShort(JSONObject before, JSONObject after) {
+        if (!after.optBoolean("cut")) return false;
+        Set<String> had = new HashSet<>();
+        JSONArray saved = before.optJSONArray("blocks"), blocks = after.optJSONArray("blocks");
+        // Each post ends with its link, which tells it from another that starts with the same words.
+        String post = "";
+        for (int i = saved == null ? -1 : saved.length() - 1; i >= 0; i--) {
+            JSONObject block = saved.optJSONObject(i);
+            if (block == null) continue;
+            if ("link".equals(block.optString("kind"))) post = block.optString("url");
+            // Only a post saved without any words has nothing more to lose than this line.
+            JSONObject above = i == 0 ? null : saved.optJSONObject(i - 1);
+            if (CUT.equals(block.optString("text")) && above != null && "text".equals(above.optString("kind"))) continue;
+            had.add(post + "\n" + block.optString("text"));
+        }
+        for (int i = 0; blocks != null && i < blocks.length(); i++) {
+            JSONObject block = blocks.optJSONObject(i), words = i == 0 ? null : blocks.optJSONObject(i - 1);
+            if (block == null || !CUT.equals(block.optString("text"))) continue;
+            // A post none of whose words came has only this line.
+            if (words == null || !"text".equals(words.optString("kind"))) words = block;
+            if (!had.contains(block.optString("url") + "\n" + words.optString("text"))) return true;
+        }
+        return false;
+    }
+
     static int firstChange(JSONObject before, JSONObject after) {
         String old = Passages.text(before), fresh = Passages.text(after);
-        if (fresh.isEmpty() || old.equals(fresh) || old.startsWith(fresh)
+        if (fresh.isEmpty() || cutsShort(before, after) || old.equals(fresh) || old.startsWith(fresh)
                 || ReaderDocument.postCount(after) < ReaderDocument.postCount(before)
-                || ReaderDocument.imageCount(after) < ReaderDocument.imageCount(before)
+                || ReaderDocument.imageCount(after, before) < ReaderDocument.imageCount(before)
                 || fresh.length() < old.length() * 0.8) return -1;
+        // A new subtitle or aside can't make up for the end of an article that didn't load.
+        String oldBody = body(before), freshBody = body(after);
+        if (!oldBody.equals(freshBody) && oldBody.startsWith(freshBody) || freshBody.length() < oldBody.length() * 0.8) return -1;
         int at = 0;
         while (at < old.length() && at < fresh.length() && old.charAt(at) == fresh.charAt(at)) at++;
         if (at == old.length()) return Passages.skipSpace(fresh, at);
