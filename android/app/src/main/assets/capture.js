@@ -718,6 +718,10 @@
   const wordsOf = (el, runs = textRuns(el)) => clean([...el.querySelectorAll('img')].some(emoji) ? runs.map(run => run.text).join('') : el.innerText);
   // The quote's timestamp link names it, or the link an anonymous page lays over it, or that of a photo by its author. Links in
   // its text can point anywhere, so without one of these the note stays unlinked.
+  // An anonymous page keeps the button that opens a long post in the post's text, with only its label to tell it from a
+  // button that does something else.
+  const moreIn = text => [...text?.querySelectorAll(':scope > button') || []].find(b => visible(b) && /^show more$/i.test(clean(b.innerText)));
+  const without = (label, words) => label && words.endsWith(label) ? words.slice(0, -label.length).trimEnd() : words;
   const quoteSizes = new WeakMap();
   function quoteBlocks(quote, from = source) {
     const post = link => link && new URL(link.getAttribute('href'), source).href.match(/\/([^/]+)\/status\/(\d+)/);
@@ -737,7 +741,7 @@
     // The quote's own words are kept with its author's handle, from its link or else its name line, for withQuotes() to
     // move out of the blocks, which hold only the words of the posts' own author.
     const words = own('[data-testid="tweetText"], [dir="auto"].whitespace-pre-wrap')[0];
-    const text = words && visible(words) ? wordsOf(words) : '';
+    const text = words && visible(words) ? without(clean(moreIn(words)?.innerText), wordsOf(words)) : '';
     const handle = quotedMatch ? quotedMatch[1] : named;
     if (text) placeholder.quoted = {...(handle ? {author: handle} : {}), text, ...(placeholder.url ? {url: placeholder.url} : {})};
     // Its pictures are marked as the quote's, so the reader draws them with its words. X can lay a video's still over it.
@@ -803,17 +807,14 @@
       const text = own('[data-testid="tweetText"], [dir="auto"].whitespace-pre-wrap')[0];
       const blocks = [];
       let body = null;
-      // X cuts a long post until its button is clicked. An anonymous page keeps the button in the post's text,
-      // with only its label to tell it from a button that does something else.
-      const more = own('button[data-testid="tweet-text-show-more-link"]')[0]
-        || [...text?.querySelectorAll(':scope > button') || []].find(b => visible(b) && /^show more$/i.test(clean(b.innerText)));
+      // X cuts a long post until its button is clicked.
+      const more = own('button[data-testid="tweet-text-show-more-link"]')[0] || moreIn(text);
       const label = more && text?.contains(more) ? clean(more.innerText) : '';
-      const uncut = words => label && words.endsWith(label) ? words.slice(0, -label.length).trimEnd() : words;
       // Empty text doesn't count, so a post X renders without readable content is refused instead of saved blank.
       if (text && visible(text) && !text.closest('[data-testid="quoteTweet"]')) {
         const runs = textRuns(text);
-        const words = uncut(wordsOf(text, runs));
-        if (label && runs.length) { const end = runs[runs.length - 1]; end.text = uncut(end.text); if (!end.text) runs.pop(); }
+        const words = without(label, wordsOf(text, runs));
+        if (label && runs.length) { const end = runs[runs.length - 1]; end.text = without(label, end.text); if (!end.text) runs.pop(); }
         if (words) {
           // Only posts with a real link carry runs, so every other post keeps the plain text block.
           body = {kind: 'text', text: words};
@@ -998,8 +999,9 @@
       // how much of an article a capture has.
       if (notes.delete(node)) {
         flush();
+        lastListBlock = null;
         const from = blocks.length;
-        walk(node, context, marks);
+        walk(node, context.kind === 'listItem' ? {kind: 'text'} : context, marks);
         flush();
         blocks.slice(from).forEach(block => { block.aside = true; });
         return;
@@ -1076,9 +1078,12 @@
     walk(root); flush();
     // A blog post often ends with the author asking you to subscribe, as a paragraph whose link starts with the invitation,
     // as in "Subscribe to my newsletter". "Subscriber growth" and code such as PushManager.subscribe() don't count.
-    // Nor does a paragraph that only reads so because the site's text around it, or a note in it, went.
-    while (!isX && !part && cut < blocks.length - 1 && blocks[blocks.length-1]?.kind === 'text'
-        && blocks[blocks.length-1].runs?.some(r => r.url && !r.code && /^subscrib(e|ing)\b/i.test(r.text.trim()))) blocks.pop();
+    // Nor does a paragraph that only reads so because the site's text around it, or a note in it, went. An aside can follow it.
+    for (let end = blocks.length - 1; !isX && !part && end > cut; end--) {
+      if (blocks[end].aside) continue;
+      if (blocks[end].kind !== 'text' || !blocks[end].runs?.some(r => r.url && !r.code && /^subscrib(e|ing)\b/i.test(r.text.trim()))) break;
+      blocks.splice(end, 1);
+    }
     // The line under a post's title sits above its body. It carries no runs, so it doesn't count as loaded text.
     if (final && !isX && !part) {
       const underTitle = el => clean([...document.querySelectorAll('h1, h2, h3')].filter(h => h !== el && visible(h)
