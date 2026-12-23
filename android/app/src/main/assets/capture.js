@@ -515,7 +515,7 @@
   }
   const status = isX && location.pathname.match(/^\/(?:([^/]+)|i\/web)\/status(?:es)?\/(\d+)/);
   const posts = new Map();
-  const clicked = new WeakSet();
+  const clicked = new Set();
   let last = null;
   let author = status && status[1] && !['i', 'web'].includes(status[1]) ? status[1].toLowerCase() : '';
   const clean = s => (s || '').replace(/\u00a0/g, ' ').trim();
@@ -689,8 +689,9 @@
     return runs;
   }
 
-  // Signed-in pages mark a quoted post only as a link holding an author's name, and anonymous ones as a link holding an <article>.
-  const quoteBox = '[data-testid="quoteTweet"], article [role="link"]:not(a):has([data-testid="User-Name"], article)';
+  // Signed-in pages mark a quoted post only as a link holding an author's name and a time or words, and anonymous ones as a
+  // link holding an <article>. A link with a name alone is a profile's card.
+  const quoteBox = '[data-testid="quoteTweet"], article [role="link"]:not(a):is(:has([data-testid="User-Name"]):has(time, [data-testid="tweetText"]), :has(article))';
   // A post is named by its own timestamp link; links in its text, quoted posts, and ads don't count.
   function identify(card) {
     if (card.parentElement?.closest(quoteBox)) return null;
@@ -717,20 +718,25 @@
   // its text can point anywhere, so without one of these the note stays unlinked.
   function quoteBlocks(quote) {
     const post = link => link && new URL(link.getAttribute('href'), source).href.match(/\/([^/]+)\/status\/(\d+)/);
-    const named = clean(quote.querySelector('[data-testid="User-Name"]')?.innerText).match(/@(\w{1,15})/)?.[1];
-    const pictured = post(quote.querySelector('[data-testid="tweetPhoto"]')?.closest('a[href*="/status/"]'));
-    const quotedMatch = post(quote.querySelector('time')?.closest('a') || quote.querySelector('a[href*="ct=engagement_view_post"]'))
+    // A post the quoted one quotes isn't its author's.
+    const nested = [...quote.querySelectorAll(quoteBox)];
+    const own = selector => [...quote.querySelectorAll(selector)].filter(el => !nested.some(inner => inner.contains(el)));
+    // A display name can hold an @ too, but the handle has the last line to itself.
+    const name = own('[data-testid="User-Name"]')[0]?.innerText || '';
+    const named = ([...name.matchAll(/^\s*@(\w{1,15})\s*$/gm)].pop() || name.match(/@(\w{1,15})/))?.[1];
+    const pictured = post(own('[data-testid="tweetPhoto"]')[0]?.closest('a[href*="/status/"]'));
+    const quotedMatch = post(own('time')[0]?.closest('a') || own('a[href*="ct=engagement_view_post"]')[0])
       || (named && pictured?.[1].toLowerCase() === named.toLowerCase() ? pictured : null);
     const placeholder = {kind:'text', text:'[Quoted post — see original]'};
     if (quotedMatch) placeholder.url = 'https://x.com/' + quotedMatch[1] + '/status/' + quotedMatch[2];
     // The quote's own words are kept with its author's handle, from its link or else its name line, for withQuotes() to
     // move out of the blocks, which hold only the words of the posts' own author.
-    const words = quote.querySelector('[data-testid="tweetText"], [dir="auto"].whitespace-pre-wrap');
+    const words = own('[data-testid="tweetText"], [dir="auto"].whitespace-pre-wrap')[0];
     const text = words && visible(words) ? clean(words.innerText) : '';
     const handle = quotedMatch ? quotedMatch[1] : named;
     if (text) placeholder.quoted = {...(handle ? {author: handle} : {}), text, ...(placeholder.url ? {url: placeholder.url} : {})};
     // Its pictures are marked as the quote's, so the reader draws them with its words.
-    const pictures = [...quote.querySelectorAll('img[src^="https://pbs.twimg.com/media/"], video')].filter(visible)
+    const pictures = own('img[src^="https://pbs.twimg.com/media/"], video').filter(visible)
       .map(el => ({...(el.tagName === 'VIDEO' ? media(el, placeholder.url || source) : image(el)), ofQuote: true}));
     return [placeholder, ...pictures];
   }
@@ -790,8 +796,10 @@
       const text = own('[data-testid="tweetText"], [dir="auto"].whitespace-pre-wrap')[0];
       const blocks = [];
       let body = null;
-      // X cuts a long post until its button is clicked. An anonymous page keeps the button in the post's text.
-      const more = own('button[data-testid="tweet-text-show-more-link"]')[0] || text?.querySelector(':scope > button');
+      // X cuts a long post until its button is clicked. An anonymous page keeps the button in the post's text,
+      // with only its label to tell it from a button that does something else.
+      const more = own('button[data-testid="tweet-text-show-more-link"]')[0]
+        || [...text?.querySelectorAll(':scope > button') || []].find(b => visible(b) && /^show more$/i.test(clean(b.innerText)));
       const label = more && text?.contains(more) ? clean(more.innerText) : '';
       const uncut = words => label && words.endsWith(label) ? words.slice(0, -label.length).trimEnd() : words;
       // Empty text doesn't count, so a post X renders without readable content is refused instead of saved blank.
@@ -823,15 +831,17 @@
       // X re-renders a post scrolled out of view collapsed behind "Show more", so the longer text already captured
       // takes the place of the newer render's.
       const before = posts.get(match[2]), kept = before?.body;
-      let cut = !!more;
+      // The button can go before the rest of the text comes.
+      let cut = !!more || !!before?.cut && !!body && body.text.length <= kept.text.length;
       if (kept && (!body || body.text.length < kept.text.length)) {
         if (body) blocks[0] = kept; else blocks.unshift(kept);
         body = kept;
         cut = before.cut;
       }
-      posts.set(match[2], {id: match[2], blocks, body, original, more, cut});
+      posts.set(match[2], {id: match[2], blocks, body, original, cut});
       last = card;
-      if (cut && more && !clicked.has(more)) { clicked.add(more); more.click(); }
+      // X can draw the button anew while it loads the text, so a post's button is clicked once per capture, not each one drawn.
+      if (cut && more && !clicked.has(match[2])) { clicked.add(match[2]); more.click(); }
     });
   }
 
@@ -876,7 +886,7 @@
     // from the paragraphs, or have a name for what they sell. Starlight docs mark their notes, so those stay wherever they are.
     const size = el => clean(el.innerText).length;
     const asides = new Set(isX ? [] : [...root.querySelectorAll('aside:not(.starlight-aside)')].filter(aside =>
-      /newsletter|promo|sponsor|ecom/i.test(aside.className) || ![...aside.parentElement.children].some(el => el.tagName === 'P' && size(el))
+      /newsletter|promo|sponsor|ecom/i.test(aside.className + ' ' + aside.id) || aside.matches(meteredGate) || ![...aside.parentElement.children].some(el => el.tagName === 'P' && size(el))
       || [...aside.querySelectorAll('a')].reduce((sum, link) => sum + size(link), 0) > .7 * size(aside)));
     // Tom's Hardware hides most of an article's text from screen readers while it shows on the page.
     const excluded = 'nav,footer,' + (isX ? 'aside,' : '') + '.sl-heading-wrapper > .sl-anchor-link,script,style,noscript,form,button,[role="navigation"],[hidden],[aria-hidden="true"]:not(.kiosq-b)'
@@ -887,7 +897,7 @@
       return asked && clean(b.innerText) && clean(asked.innerText) === clean(b.innerText);
     }) : [];
     // A hidden or empty match is a theme's leftover.
-    const shown = el => { const hidden = el.closest(excluded); return !(hidden && root.contains(hidden)) && !asides.has(el.closest('aside')) && visible(el) && el.innerText.trim(); };
+    const shown = el => { const hidden = el.closest(excluded + ',aside:not(.starlight-aside)'); return !(hidden && root.contains(hidden)) && visible(el) && el.innerText.trim(); };
     // A root that is itself the marked body, on a page without <article>, holds only the post, so none of it is cut.
     const bodies = outermost(part || isX || substack || root.tagName !== 'ARTICLE' ? [] : [...root.querySelectorAll(several ? blogBody + ', #article-body' : blogBody)].filter(el => shown(el) && (!several || el.closest('article') === root)));
     const body = bodies.length === 1 ? bodies[0] : null;
@@ -987,7 +997,7 @@
       }
       if (xArticle && (node.matches('[data-testid="twitter-article-title"]')
           || node.getAttribute('role') === 'group' && !xBody?.contains(node))) return;
-      if (isX && !part && node !== root && !node.contains(xBody) && node.matches('article, [data-testid="tweet"], [data-testid="quoteTweet"]')) { flush(); blocks.push(...quoteBlocks(node)); return; }
+      if (isX && !part && node !== root && !node.contains(xBody) && node.matches('article, [data-testid="tweet"], ' + quoteBox)) { flush(); blocks.push(...quoteBlocks(node)); return; }
       const tag = node.tagName;
       if (/^H[1-6]$/.test(tag) && !skippedTitle && clean(node.innerText) === title) { skippedTitle = true; return; }
       // A post titled by its tab, such as "Post - Site", can have either name in an h1 above it.
@@ -1052,11 +1062,16 @@
         && blocks[blocks.length-1].runs?.some(r => r.url && !r.code && /^subscrib(e|ing)\b/i.test(r.text.trim()))) blocks.pop();
     // The line under a post's title sits above its body. It carries no runs, so it doesn't count as loaded text.
     if (final && !isX && !part) {
+      const underTitle = el => {
+        let box = el.parentElement;
+        while (box && !box.querySelector('h1, h2, h3')) box = box.parentElement;
+        return !!box && [...box.querySelectorAll('h1, h2, h3')].some(h => clean(h.innerText) === title);
+      };
       const lines = [...document.querySelectorAll(substack ? '.post-header .subtitle' : '.standfirst')].filter(el => !root.contains(el)
-        && !el.closest('a, aside, ' + pageChrome) && [null, root.closest('article')].includes(el.closest('article')) && visible(el)
+        && !el.closest('a, aside, ' + pageChrome) && [null, root.closest('article')].includes(el.closest('article')) && visible(el) && underTitle(el)
         && el.compareDocumentPosition(root) & Node.DOCUMENT_POSITION_FOLLOWING);
       const line = lines.length === 1 ? clean(lines[0].innerText) : '';
-      if (/[\p{L}\p{N}]/u.test(line)) blocks.unshift({kind: 'text', text: line});
+      if (/[\p{L}\p{N}]/u.test(line) && clean(blocks.find(b => b.kind === 'text')?.text) !== line) blocks.unshift({kind: 'text', text: line});
     }
     return {title, blocks};
   }
@@ -1097,7 +1112,7 @@
   let openUntil = 0;
   function capture(again) {
     if (again && held) return finish(Date.now() >= drawUntil);
-    if (!again) openUntil = Date.now() + 3000;
+    if (!again) { openUntil = Date.now() + 3000; clicked.clear(); }
     held = null;
     drawn = new WeakMap();
     if (pageKey(location.href) !== key) return JSON.stringify({error:'The page changed. Reload it, then tap Capture.'});
@@ -1113,7 +1128,7 @@
     scan();
     if (status && !document.querySelector(articleView)) {
       if (!posts.has(status[2])) return JSON.stringify({error: 'The linked post isn\'t loaded. Open it, then try again.'});
-      if (Date.now() < openUntil && [...posts.values()].some(p => p.cut && p.more?.isConnected)) return JSON.stringify({pending: true});
+      if (Date.now() < openUntil && [...posts.values()].some(p => p.cut)) return JSON.stringify({pending: true});
       const shown = p => p.cut && p.body ? [p.body, {kind: 'text', text: '[Post cut off — see original]', url: p.original}, ...p.blocks.slice(1)] : p.blocks;
       // Snowflake IDs sort chronologically without floating-point precision loss.
       const ordered = [...posts.values()].sort((a,b) => a.id.length-b.id.length || a.id.localeCompare(b.id));

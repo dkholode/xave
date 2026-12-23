@@ -266,6 +266,11 @@ test('A tip between the paragraphs of a post stays, and a box of links, a signup
   assert(!/Related stories|first agent|weekly mail|community/.test(JSON.stringify(doc.blocks)), 'Saved a site box');
   f.close();
 });
+test('A related story in an aside does not replace the post around it', () => {
+  const f = fixture(`${feed}<article><h1>Post</h1><p>${paragraph}</p><aside class="related"><div class="post-content"><p>Another story.</p></div></aside><p>The conclusion.</p></article>`, 'https://example.org/blog/related');
+  assert(JSON.stringify(f.capture().blocks).includes('The conclusion.'), 'Lost the end of the post');
+  f.close();
+});
 test('A page without an article element is refused unless it declares an article and marks one body', () => {
   const website = unwrapped('website');
   assert(!!website.capture().error && website.summary().article === false, 'Saved a page that does not declare an article');
@@ -1131,6 +1136,24 @@ test('A quote on a signed-in page keeps its words and picture apart from the pos
   assert(pictures.length === 1 && pictures[0].url === 'https://pbs.twimg.com/media/JUNE?format=jpg&name=large' && pictures[0].ofQuote === true, 'Lost the picture or whose it is: ' + JSON.stringify(pictures));
   assert(JSON.stringify(doc.quotes) === JSON.stringify([{author: 'june', text: 'June wrote this', url: 'https://x.com/june/status/30000000000000000003'}]), 'Wrong quote: ' + JSON.stringify(doc.quotes));
 });
+test('A quote does not take the words or picture of a post it quotes, and its handle is not read from its name', () => {
+  const photo = (who, id, name) => `<a href="/${who}/status/${id}/photo/1"><div data-testid="tweetPhoto"><img src="https://pbs.twimg.com/media/${name}?format=jpg&name=small"></div></a>`;
+  const inner = `<div role="link"><div data-testid="User-Name">June @june</div><time>Dec 3</time><div data-testid="tweetText">June wrote this</div>${photo('june', '30000000000000000003', 'JUNE')}</div>`;
+  const quote = `<div role="link"><div data-testid="User-Name"><div>Bob @work</div><div>@bob</div></div><time>Dec 4</time>${photo('bob', '30000000000000000004', 'BOB')}${inner}</div>`;
+  const f = fixture(signedIn(root, 'Alice wrote this', quote), threadUrl), doc = f.capture(); f.close();
+  assert(!/June wrote|JUNE/.test(JSON.stringify(doc)), 'Gave a nested quote to the quote around it: ' + JSON.stringify(doc));
+  assert(doc.blocks.some(b => b.ofQuote && b.url.includes('BOB')) && doc.blocks.some(b => b.url === 'https://x.com/bob/status/30000000000000000004'), 'Lost the quote or its link: ' + JSON.stringify(doc.blocks));
+});
+test('A quote inside a signed-in X Article is kept as a quote', () => {
+  const f = xArticle('Notes', `<p>${paragraph}</p><div role="link"><div data-testid="User-Name">June @june</div><time>Dec 3</time><div data-testid="tweetText">June wrote this</div></div><p>${paragraph}</p>`);
+  const doc = f.capture(); f.close();
+  assert(!doc.blocks.some(b => b.text.includes('June wrote')) && doc.quotes?.[0].author === 'june', 'Gave the quote to the Article: ' + JSON.stringify(doc));
+});
+test('A profile card in a post is not a quote and does not hide the quote after it', () => {
+  const cards = '<div role="link"><div data-testid="User-Name">Carol @carol</div></div><div role="link"><div data-testid="User-Name">June @june</div><time>Dec 3</time><div data-testid="tweetText">June wrote this</div></div>';
+  const f = fixture(signedIn(root, 'Meet Carol', cards), threadUrl), doc = f.capture(); f.close();
+  assert(doc.quotes?.length === 1 && doc.quotes[0].author === 'june', 'Lost the quote: ' + JSON.stringify(doc));
+});
 test('A post with no words of its own does not take the words it quotes', () => {
   const f = fixture(`<article data-testid="tweet"><div data-testid="User-Name">Alice @alice</div><div role="link" tabindex="0"><div data-testid="User-Name">June @june</div><div data-testid="tweetText">June wrote this</div></div><a href="/alice/status/${root}"><time datetime="2026-12-04">Today</time></a></article>`, threadUrl);
   const doc = f.capture(); f.close();
@@ -1153,7 +1176,7 @@ const settled = async f => {
   f.close();
   return doc;
 };
-const showMore = `<button data-testid="tweet-text-show-more-link" onclick="setTimeout(() => { document.querySelector('[data-testid=tweetText]').textContent = 'It rose from 7.5% to 30%.'; this.remove(); }, 200)">Show more</button>`;
+const showMore = `<button data-testid="tweet-text-show-more-link" onclick="setTimeout(() => document.querySelector('[data-testid=tweetText]').textContent = 'It rose from 7.5% to 30%.', 200); this.remove()">Show more</button>`;
 testAsync('A long post X cuts is opened and saved whole', async () => {
   const f = fixture(signedIn(root, 'It rose from 7.5% to', showMore), threadUrl);
   const texts = (await settled(f)).blocks.map(b => b.text);
@@ -1164,6 +1187,11 @@ testAsync('A post that stays cut says so and leaves out the button on it', async
   const blocks = (await settled(f)).blocks;
   assert(blocks[0].text === 'It rose from 7.5% to', 'Wrong words: ' + JSON.stringify(blocks));
   assert(blocks[1].text === '[Post cut off — see original]' && blocks[1].url === threadUrl, 'Did not say the post is cut: ' + JSON.stringify(blocks));
+});
+test('Only the button that opens a long post is pressed', () => {
+  const f = fixture(`<article><div dir="auto" class="whitespace-pre-wrap"><span>All of it</span><button onclick="this.dataset.pressed = 1">Translate post</button></div><a href="/alice/status/${root}"><time datetime="2026-12-04">Today</time></a></article>`, threadUrl);
+  const doc = f.capture(), pressed = f.doc.querySelector('[data-pressed]'); f.close();
+  assert(!pressed && !doc.pending && !JSON.stringify(doc).includes('cut off'), 'Took another button for it: ' + JSON.stringify(doc));
 });
 test('A picture X shows small is saved from its large version', () => {
   const picture = src => `<div data-testid="tweetPhoto"><img style="width:200px;height:200px" src="${src}"></div>`;
@@ -1177,6 +1205,10 @@ test('The line under a title is saved above the post', () => {
   const declared = body => fixture(`<meta property="og:type" content="article"><div><h1>Reviews</h1><p class="standfirst">Reverts fell by two thirds.</p></div><div class="prose">${body}</div><div><p>Next post</p></div>`);
   const f = declared(`<p>${paragraph}</p>`);
   assert(f.capture().blocks[0].text === 'Reverts fell by two thirds.', 'Lost the standfirst'); f.close();
+  const repeated = declared(`<p>Reverts fell by two thirds.</p><p>${paragraph}</p>`);
+  assert(repeated.capture().blocks.filter(b => b.text === 'Reverts fell by two thirds.').length === 1, 'Saved the line twice'); repeated.close();
+  const teaser = fixture(`<meta property="og:type" content="article"><div><h3>Fire downtown</h3><p class="standfirst">Crews worked all night.</p></div><h1>School budget</h1><div class="prose"><p>${paragraph}</p></div>`);
+  assert(!JSON.stringify(teaser.capture().blocks).includes('Crews'), 'Took the line under another title'); teaser.close();
   const loading = declared('<p>Loading</p>');
   loading.doc.querySelector('.standfirst').textContent = paragraph;
   assert(!loading.summary().article, 'Took the line under the title for the loaded post'); loading.close();
