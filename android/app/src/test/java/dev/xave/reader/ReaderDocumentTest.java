@@ -30,6 +30,27 @@ public final class ReaderDocumentTest {
         assertFalse(html.contains("<script>"));
     }
 
+    @Test public void aQuotedPostsPictureShowsInTheQuoteAndThePostsOwnDoesNot() throws Exception {
+        JSONObject own = new JSONObject().put("kind", "image").put("text", "Own chart");
+        JSONObject quoted = new JSONObject().put("kind", "image").put("text", "Quoted chart").put("ofQuote", true);
+        JSONObject doc = article().put("quotes", new JSONArray().put(new JSONObject().put("author", "other").put("text", "Quoted words")))
+            .put("blocks", new JSONArray().put(own).put(text("[Quoted post — see original]").put("quote", 0)).put(quoted).put(text("After the quote")));
+        String html = ReaderDocument.html(doc, name -> null);
+        int open = html.indexOf("<blockquote>"), close = html.indexOf("</blockquote>");
+        assertEquals("Drew two boxes for one quote", open, html.lastIndexOf("<blockquote>"));
+        assertTrue(html.indexOf("Own chart") < open);
+        assertTrue(open < html.indexOf("Quoted words") && html.indexOf("Quoted words") < html.indexOf("Quoted chart"));
+        assertTrue(html.indexOf("Quoted chart") < close && close < html.indexOf("After the quote"));
+    }
+
+    @Test public void theOnlyPictureOfAQuoteWithoutWordsIsStillInAQuote() throws Exception {
+        JSONObject doc = article().put("blocks", new JSONArray().put(text("[Quoted post — see original]"))
+            .put(new JSONObject().put("kind", "image").put("text", "Quoted chart").put("ofQuote", true)));
+        String html = ReaderDocument.html(doc, name -> null);
+        int open = html.indexOf("<blockquote>"), picture = html.indexOf("Quoted chart");
+        assertTrue(open >= 0 && open < picture && picture < html.indexOf("</blockquote>"));
+    }
+
     @Test public void savedArticleKeepsTheShortLinkThatOpenedItFromAThread() throws Exception {
         JSONObject doc = article().put("source", "https://example.org/post").put("linkedFrom", "https://t.co/abc123");
         JSONObject summary = ReaderDocument.summary(doc);

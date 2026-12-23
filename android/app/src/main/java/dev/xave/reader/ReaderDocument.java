@@ -916,6 +916,12 @@ final class ReaderDocument {
                     String link = block.optString("url");
                     if (webUrl(link)) html.append("\n<a href=\"").append(escape(link)).append("\">Quoted post</a>");
                     html.append("</blockquote>");
+                } else if (block.optBoolean("ofQuote")) {
+                    // A quoted post's picture goes in the box its words are in.
+                    if (html.lastIndexOf("</blockquote>") == html.length() - "</blockquote>".length()) html.setLength(html.length() - "</blockquote>".length());
+                    else html.append("<blockquote>");
+                    block(html, block, image, zoom, saving, xml, marks, figures.contains(block.optString("file")));
+                    html.append("</blockquote>");
                 } else block(html, block, image, zoom, saving, xml, marks, figures.contains(block.optString("file")));
                 continue;
             }

@@ -1126,7 +1126,9 @@ const threadUrl = `https://x.com/alice/status/${root}`;
 test('A quote on a signed-in page keeps its words and picture apart from the post quoting it', () => {
   const quote = '<div role="link" tabindex="0"><div data-testid="User-Name">June @june<div><time>Dec 4</time></div></div><div data-testid="tweetText">June wrote this</div><a href="/june/status/30000000000000000003/photo/1"><div data-testid="tweetPhoto"><img src="https://pbs.twimg.com/media/JUNE?format=jpg&name=small"></div></a></div>';
   const f = fixture(signedIn(root, 'Alice wrote this', quote), threadUrl), doc = f.capture(); f.close();
-  assert(!JSON.stringify(doc.blocks).includes('JUNE') && !doc.blocks.some(b => b.text.includes('June wrote')), 'Gave the quote to its quoter: ' + JSON.stringify(doc.blocks));
+  assert(!doc.blocks.some(b => b.text.includes('June wrote')), 'Gave the quote to its quoter: ' + JSON.stringify(doc.blocks));
+  const pictures = doc.blocks.filter(b => b.kind === 'image');
+  assert(pictures.length === 1 && pictures[0].url === 'https://pbs.twimg.com/media/JUNE?format=jpg&name=large' && pictures[0].ofQuote === true, 'Lost the picture or whose it is: ' + JSON.stringify(pictures));
   assert(JSON.stringify(doc.quotes) === JSON.stringify([{author: 'june', text: 'June wrote this', url: 'https://x.com/june/status/30000000000000000003'}]), 'Wrong quote: ' + JSON.stringify(doc.quotes));
 });
 test('A post with no words of its own does not take the words it quotes', () => {

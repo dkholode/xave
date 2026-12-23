@@ -715,7 +715,7 @@
 
   // The quote's timestamp link names it, or the link an anonymous page lays over it, or that of a photo by its author. Links in
   // its text can point anywhere, so without one of these the note stays unlinked.
-  function quotePlaceholder(quote) {
+  function quoteBlocks(quote) {
     const post = link => link && new URL(link.getAttribute('href'), source).href.match(/\/([^/]+)\/status\/(\d+)/);
     const named = clean(quote.querySelector('[data-testid="User-Name"]')?.innerText).match(/@(\w{1,15})/)?.[1];
     const pictured = post(quote.querySelector('[data-testid="tweetPhoto"]')?.closest('a[href*="/status/"]'));
@@ -729,7 +729,10 @@
     const text = words && visible(words) ? clean(words.innerText) : '';
     const handle = quotedMatch ? quotedMatch[1] : named;
     if (text) placeholder.quoted = {...(handle ? {author: handle} : {}), text, ...(placeholder.url ? {url: placeholder.url} : {})};
-    return placeholder;
+    // Its pictures are marked as the quote's, so the reader draws them with its words.
+    const pictures = [...quote.querySelectorAll('img[src^="https://pbs.twimg.com/media/"], video')].filter(visible)
+      .map(el => ({...(el.tagName === 'VIDEO' ? media(el, placeholder.url || source) : image(el)), ofQuote: true}));
+    return [placeholder, ...pictures];
   }
   // A saved document lists quoted posts in quotes, and each placeholder names its own by its index there as quote.
   const withQuotes = doc => {
@@ -804,7 +807,7 @@
           blocks.push(body);
         }
       }
-      // Photo containers inside quoted posts are deliberately excluded. Anonymous X on a desktop shows a photo beside its
+      // Photos inside a quoted post belong to the quote. Anonymous X on a desktop shows a photo beside its
       // link instead of inside it.
       const photo = 'a[href*="/status/' + match[2] + '/photo/"]';
       own('[data-testid="tweetPhoto"] img, ' + photo + ' img, :has(> ' + photo + ') img[src^="https://pbs.twimg.com/media/"]').forEach(img => {
@@ -814,7 +817,7 @@
       own('video').forEach(video => { if (visible(video)) blocks.push(media(video, original)); });
       blocks.push(...cards(own, text));
       const quote = card.querySelector(quoteBox + ', article');
-      if (quote) blocks.push(quotePlaceholder(quote));
+      if (quote) blocks.push(...quoteBlocks(quote));
       if (!blocks.length) return;
       blocks.push({kind: 'link', text: time?.dateTime || clean(timestamp.innerText) || 'Original post', url: original});
       // X re-renders a post scrolled out of view collapsed behind "Show more", so the longer text already captured
@@ -984,7 +987,7 @@
       }
       if (xArticle && (node.matches('[data-testid="twitter-article-title"]')
           || node.getAttribute('role') === 'group' && !xBody?.contains(node))) return;
-      if (isX && !part && node !== root && !node.contains(xBody) && node.matches('article, [data-testid="tweet"], [data-testid="quoteTweet"]')) { flush(); blocks.push(quotePlaceholder(node)); return; }
+      if (isX && !part && node !== root && !node.contains(xBody) && node.matches('article, [data-testid="tweet"], [data-testid="quoteTweet"]')) { flush(); blocks.push(...quoteBlocks(node)); return; }
       const tag = node.tagName;
       if (/^H[1-6]$/.test(tag) && !skippedTitle && clean(node.innerText) === title) { skippedTitle = true; return; }
       // A post titled by its tab, such as "Post - Site", can have either name in an h1 above it.
