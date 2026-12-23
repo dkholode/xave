@@ -137,6 +137,7 @@
   const classWords = el => (el.getAttribute('class') || '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z]+/);
   const taxonomy = /^(tags?|cats?|catstags|categor(y|ies)|terms?|taxonomy|meta(data|box)?)$/;
   const mediumTag = '[href*="source=post_page---header_tags"], [href*="source=post_page---footer_tags"]';
+  const mediumOwn = mediumTag + ', [data-testid="storyReadTime"]';
   const inline = el => /^(inline|contents)/.test(getComputedStyle(el).display);
   const pictured = el => !!el.querySelector('img, picture, video, audio, iframe') || [...el.querySelectorAll('svg')].some(svg => svg.getBoundingClientRect().width >= 120);
   function siteLines(root) {
@@ -157,7 +158,7 @@
     };
     const count = a => /^\d+ comments?$/i.test(clean(a.textContent)) && /#(comments|respond)$/.test(a.getAttribute('href'))
       && bare(safeLink(a.getAttribute('href'), base) || '') === bare(location.href);
-    const structures = 'h1, h2, h3, h4, h5, h6, ol, dl, figure, blockquote, q, table, pre, code, kbd, samp';
+    const structures = 'h1, h2, h3, h4, h5, h6, [role="heading"], ol, dl, figure, blockquote, q, table, pre, code, kbd, samp';
     // A post has one reading time, so two that differ are the author's, as in a list of guides.
     const labelled = labels.map(([selector, text]) => [...root.querySelectorAll(selector)].filter(el => text.test(clean(el.textContent))));
     const times = new Set(labelled[0].map(el => parseInt(clean(el.textContent))));
@@ -207,6 +208,7 @@
     // heading, bold label or colon. A label that only calls them tags is the site's.
     const ownLabel = /^(tags?|tagged( with| as)?|(related )?topics?|categor(y|ies)|filed (under|in)|posted in)\W*$/i;
     const others = [], before = new Map(), shown = new Map();
+    const long = new Map();
     let prose = Infinity, lastProse = -1;
     if (marks.size) for (const texts = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); texts.nextNode();) {
       const {data, parentElement} = texts.currentNode;
@@ -215,7 +217,9 @@
       for (let el = parentElement; el && el !== root; el = el.parentElement) if (marks.has(el)) around.push(el);
       for (const mark of around) if (!before.has(mark)) before.set(mark, others.length);
       if (!around.length && /[^\s\u200b,;\u00b7\u2022|\/#&\u2013\u2014-]/.test(data)) {
-        if ((parentElement.closest('p')?.textContent.length || 0) > 100) { prose = Math.min(prose, others.length); lastProse = others.length; }
+        const paragraph = parentElement.closest('p');
+        if (!long.has(paragraph)) long.set(paragraph, !!paragraph && paragraph.textContent.length > 100);
+        if (long.get(paragraph)) { prose = Math.min(prose, others.length); lastProse = others.length; }
         others.push(texts.currentNode);
       }
     }
@@ -235,17 +239,17 @@
       const {data, parentElement} = others[at], label = parentElement.closest(heading) || parentElement;
       if (label.closest('h1') || !root.contains(label) || ownLabel.test(clean(label.textContent))) return false;
       return label.matches(heading) || parseInt(getComputedStyle(label).fontWeight) >= 600 || /[:\uff1a]\s*$/.test(data)
-        || at > prose && !/[.!?\u2026\u3002\uff01\uff1f]["'\u201d\u2019\u300d)\]]*\s*$/.test(data);
+        || at >= prose && !/[.!?\u2026\u3002\uff01\uff1f]["'\u201d\u2019\u300d)\]]*\s*$/.test(data);
     };
     // The whole line goes, with the commas between its links, unless it holds more than them.
     const lines = new Map();
     return [...marks].flatMap(el => {
       let line = el.closest('ul, ol') || el.closest('p, td') || el;
       if (!root.contains(line)) line = el;
-      const sure = !el.matches('a');
+      const sure = el.matches(mediumOwn) && !el.matches('a') || labelled[1].includes(el);
       while (line !== root && shares(line, sure)) line = line.parentElement;
       if (!lines.has(line)) lines.set(line, !only(line) ? null : line === root || pictured(line) || line.querySelector(structures) ? [] : [line]);
-      if (el.matches('a') && !el.matches(mediumTag) && (inColumn(line) || introduced(el)) || labelled[0].includes(el) && midway(el)) return [];
+      if (!el.matches(mediumOwn) && !labelled[1].includes(el) && (inColumn(line) || introduced(el))) return [];
       const whole = lines.get(line);
       return !whole ? [] : whole.length ? whole : [el];
     });

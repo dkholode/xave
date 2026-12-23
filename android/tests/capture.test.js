@@ -155,6 +155,10 @@ test('Tags are kept after any words that introduce them, and reading times that 
     + `${end}<div style="display:flex"><span>My favorite is</span><div style="display:contents"><a href="/tag/tides?source=post_page---header_tags--1">tides</a></div></div>${end}<p>That is all.</p>${tag('ending')}`));
   has(texts, 'git', 'linux', 'make', 'curl', '5 min read', '30 min read', 'tides');
   lacks(texts, 'ending');
+  has(saved(queuesPost(`<p>Short version.</p><div class="read-time">5 min read</div><p>Full tutorial.</p><div class="read-time">30 min read</div><p>${paragraph}</p>`)), '5 min read', '30 min read');
+  const compared = saved(queuesPost(`<p>${paragraph.slice(0, 150)} in the following languages</p>${tag('rust')}<p>Noted.</p><div style="display:grid;grid-template-columns:1fr 1fr"><span>Transcript.</span><span class="read-time">5 min read</span><span>Podcast.</span><span>12 min listen</span></div>`
+    + `<p>Noted.</p><section class="tags"><div role="heading"><a href="/tag/shorebirds">Shorebirds</a></div><div>Look at low tide.</div></section>`));
+  has(compared, 'rust', '5 min read', 'Shorebirds');
   const early = saved(queuesPost(`<div>Ada Li</div>${tag('top')}<p>${paragraph}</p>`));
   lacks(early, 'top');
   has(saved(queuesPost(`<p>I use these tools:</p>${tag('make')}<p>使用する言語：</p>${tag('bash')}<p>${paragraph}</p>`)), 'make', 'bash');
@@ -169,7 +173,7 @@ testAsync('A drawing in the same box as Medium\'s signup form is saved', async (
   f.close();
 });
 test('A line of the author\'s that reads like a site label is kept', () => {
-  const texts = saved(queuesPost(`<p>${paragraph}</p><p>Share</p><p>5 min read</p><p>3 comments</p><p>Advertisement</p><p>There are <a href="#comments">12 comments</a> below.</p><p>Noted.</p><p><a href="#comments">What readers wrote back</a></p><p>Noted.</p><p><a href="/first#comments">35 comments</a></p><p>Noted.</p><p><a href="#comments">6 comments</a> ★★★☆☆</p><p class="reading-time"><code>5 minute read</code></p><p>Noted.</p><div class="adunit"><p>Built as one unit</p></div><p>Noted.</p><p class="read-time-note">Read time is a guess</p><figure><img width="300" height="200"><figcaption><a href="#comments">9 comments</a></figcaption></figure><p>Noted.</p>`));
+  const texts = saved(queuesPost(`<p>${paragraph}</p><p>Share</p><p>Noted.</p><p>5 min read</p><p>3 comments</p><p>Advertisement</p><p>There are <a href="#comments">12 comments</a> below.</p><p>Noted.</p><p><a href="#comments">What readers wrote back</a></p><p>Noted.</p><p><a href="/first#comments">35 comments</a></p><p>Noted.</p><p><a href="#comments">6 comments</a> ★★★☆☆</p><p>Noted.</p><p class="reading-time"><code>5 minute read</code></p><p>Noted.</p><div class="adunit"><p>Built as one unit</p></div><p>Noted.</p><p class="read-time-note">Read time is a guess</p><figure><img width="300" height="200"><figcaption><a href="#comments">9 comments</a></figcaption></figure><p>Noted.</p>`));
   has(texts, 'Share', '5 min read', '3 comments', 'Advertisement', 'There are 12 comments below.', 'What readers wrote back', 'Read time is a guess', '9 comments', '35 comments', '6 comments ★★★☆☆', '5 minute read', 'Built as one unit');
 });
 testAsync('A rating drawn beside a comment count is saved', async () => {
