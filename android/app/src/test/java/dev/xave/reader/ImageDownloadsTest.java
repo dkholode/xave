@@ -71,6 +71,16 @@ public final class ImageDownloadsTest {
         assertEquals("1.png", failed.getJSONArray("blocks").getJSONObject(2).getString("file"));
     }
 
+    @Test public void aQuotesImageComesAfterTheAuthorsOwn() throws Exception {
+        // Kept beside the saved copy, whose highlights it shares, a new copy names the author's images as that one did.
+        assertEquals(Arrays.asList("1.gif", "0.png"), recapture(null, pictures(picture(GIF).put("ofQuote", true), picture(PNG))));
+        JSONObject doc = pictures(picture(GIF).put("ofQuote", true));
+        for (int i = 0; i < 200; i++) doc.getJSONArray("blocks").put(picture(PNG));
+        List<String> names = recapture(null, doc);
+        assertEquals("", names.get(0));
+        assertEquals("199.png", names.get(200));
+    }
+
     @Test public void aNewImageDoesNotTakeTheNameOfOneThatIsGone() throws Exception {
         JSONObject saved = pictures(picture("https://localhost:1/one.png").put("file", "0.png"), picture("https://localhost:1/gone.png").put("file", "1.png"));
         assertEquals(Arrays.asList("2.gif", ""), recapture(saved, pictures(picture(GIF).put("aside", true), picture("https://localhost:1/one.png"))));

@@ -63,11 +63,14 @@ final class ImageDownloads {
     static List<String> save(JSONObject doc, JSONObject replaced, Map<String, String> cookies, String userAgent, Map<String, Long> stored, File into,
                      BiConsumer<Integer, Integer> progress) {
         JSONArray blocks = doc.optJSONArray("blocks");
-        ArrayList<Integer> pictures = new ArrayList<>();
+        ArrayList<Integer> pictures = new ArrayList<>(), extras = new ArrayList<>();
         for (int i=0; i<blocks.length(); i++) {
             JSONObject block = blocks.optJSONObject(i);
-            if (block != null && "image".equals(block.optString("kind"))) pictures.add(i);
+            if (block == null || !"image".equals(block.optString("kind"))) continue;
+            (block.optBoolean("ofQuote") || block.optBoolean("aside") ? extras : pictures).add(i);
         }
+        // Last, so pictures of quotes and asides take neither the room nor the names the author's own had without them.
+        pictures.addAll(extras);
         int count = Math.min(MAX_IMAGES, pictures.size());
         Predicate<String> saved = stored::containsKey;
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIME_LIMIT_SECONDS);

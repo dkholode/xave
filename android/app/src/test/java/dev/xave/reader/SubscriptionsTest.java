@@ -25,6 +25,10 @@ public final class SubscriptionsTest {
         JSONObject whole = new JSONObject("{blocks:[{kind:'text',text:'A long post that ends here.'}]}");
         JSONObject cut = new JSONObject("{cut:true,blocks:[{kind:'text',text:'A long post that ends'},{kind:'text',text:'[Post cut off — see original]'}]}");
         assertEquals(-1, Subscriptions.firstChange(whole, cut));
+        // One that was already cut there loses nothing, so the thread's new posts still come in.
+        JSONObject grown = new JSONObject(cut.toString());
+        grown.getJSONArray("blocks").put(new JSONObject("{kind:'divider'}")).put(new JSONObject("{kind:'text',text:'A new post.'}"));
+        assertTrue(Subscriptions.firstChange(cut, grown) > 0);
     }
 
     @Test public void aNewSubtitleOrAsideDoesNotHideAnEndThatDidNotLoad() throws Exception {

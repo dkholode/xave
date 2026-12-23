@@ -125,9 +125,26 @@ final class Subscriptions {
         return Passages.text(new JSONObject(body));
     }
 
+    /** Whether after has a cut off post that before may hold more of: any but one before holds the same words of. */
+    private static boolean cutsShort(JSONObject before, JSONObject after) {
+        if (!after.optBoolean("cut")) return false;
+        Set<String> had = new HashSet<>();
+        JSONArray saved = before.optJSONArray("blocks"), blocks = after.optJSONArray("blocks");
+        for (int i = 0; saved != null && i < saved.length(); i++) {
+            JSONObject block = saved.optJSONObject(i);
+            if (block != null) had.add(block.optString("text"));
+        }
+        for (int i = 1; blocks != null && i < blocks.length(); i++) {
+            JSONObject block = blocks.optJSONObject(i), post = blocks.optJSONObject(i - 1);
+            if (block != null && "[Post cut off — see original]".equals(block.optString("text"))
+                && (post == null || !had.contains(post.optString("text")))) return true;
+        }
+        return false;
+    }
+
     static int firstChange(JSONObject before, JSONObject after) {
         String old = Passages.text(before), fresh = Passages.text(after);
-        if (fresh.isEmpty() || after.optBoolean("cut") || old.equals(fresh) || old.startsWith(fresh)
+        if (fresh.isEmpty() || cutsShort(before, after) || old.equals(fresh) || old.startsWith(fresh)
                 || ReaderDocument.postCount(after) < ReaderDocument.postCount(before)
                 || ReaderDocument.imageCount(after, before) < ReaderDocument.imageCount(before)
                 || fresh.length() < old.length() * 0.8) return -1;
