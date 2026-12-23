@@ -885,10 +885,11 @@
     let cut = -1;
     if (widened) cards.push(...[...root.querySelectorAll(widgets)].filter(widget));
     // Authors put tips and side notes in an <aside> beside their paragraphs. A site's own boxes are mostly links, sit apart
-    // from the paragraphs, or have a name for what they sell. Starlight docs mark their notes, so those stay wherever they are.
+    // from the paragraphs, or have a name for what they hold. A pull quote repeats the article's own words. Starlight docs mark their notes, so those stay wherever they are.
     const size = el => clean(el.innerText).length;
     const asides = new Set(isX ? [] : [...root.querySelectorAll('aside:not(.starlight-aside)')].filter(aside =>
-      /newsletter|promo|sponsor|ecom/i.test(aside.className + ' ' + aside.id) || aside.matches(meteredGate) || aside.querySelector(meteredGate) || ![...aside.parentElement.children].some(el => el.tagName === 'P' && size(el))
+      /newsletter|promo|sponsor|ecom|pull-?quote|related|authors?\b|after-entry|affiliate/i.test(aside.className + ' ' + aside.id)
+      || aside.matches(meteredGate) || aside.querySelector(meteredGate + ', [class*="pullquote" i], [class*="pull-quote" i], input[type="email"]') || ![...aside.parentElement.children].some(el => el.tagName === 'P' && size(el))
       || [...aside.querySelectorAll('a')].reduce((sum, link) => sum + size(link), 0) > .7 * size(aside)));
     // Tom's Hardware hides most of an article's text from screen readers while it shows on the page.
     const excluded = 'nav,footer,' + (isX ? 'aside,' : '') + '.sl-heading-wrapper > .sl-anchor-link,script,style,noscript,form,button,[role="navigation"],[hidden],[aria-hidden="true"]:not(.kiosq-b)'
@@ -1067,8 +1068,8 @@
     if (final && !isX && !part) {
       const underTitle = el => clean([...document.querySelectorAll('h1, h2, h3')].filter(h => h !== el && visible(h)
         && h.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING).pop()?.innerText) === title;
-      const lines = [...document.querySelectorAll(substack ? '.post-header .subtitle' : '.standfirst')].filter(el => !root.contains(el)
-        && !el.closest('a, aside, ' + pageChrome) && [null, root.closest('article')].includes(el.closest('article')) && visible(el) && underTitle(el)
+      const lines = [...document.querySelectorAll(substack ? '.post-header .subtitle, .dt-post-header-subtitle' : '.standfirst')].filter(el => !root.contains(el)
+        && !el.closest('a, aside, ' + pageChrome) && [null, root.closest('article')].includes(el.closest('article')) && visible(el) && (substack || underTitle(el))
         && el.compareDocumentPosition(root) & Node.DOCUMENT_POSITION_FOLLOWING);
       const line = lines.length === 1 ? clean(lines[0].innerText) : '';
       if (/[\p{L}\p{N}]/u.test(line) && clean(blocks.find(b => b.kind === 'text')?.text) !== line) blocks.unshift({kind: 'text', text: line});

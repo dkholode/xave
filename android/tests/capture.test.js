@@ -260,11 +260,11 @@ test('A post page without an article element saves its one marked body when the 
 test('A tip between the paragraphs of a post stays, and a box of links, a signup, or one apart from them goes', () => {
   const f = fixture(`${feed}<article><h1>Post</h1><p>${paragraph}</p><aside><svg width="20" height="20"></svg><div><strong>Tip:</strong> Try <a href="/plan">plan mode</a> first.</div></aside>`
     + `<p>${paragraph}</p><aside><h2>Related stories</h2><a href="/one">How the first agent learned to test its own work</a></aside><p>${paragraph}</p><aside class="newsletter-widget">Get our weekly mail</aside>`
-    + `<aside id="sponsor-box">A word from our sponsor</aside><aside><div id="paywall-overlay">Subscribe to read on</div></aside><table><tr><td>One<aside>Cell note</aside></td><td>Two</td></tr></table>`
+    + `<aside id="sponsor-box">A word from our sponsor</aside><aside><div class="pull-quote__text">A line said twice</div></aside><aside><div id="paywall-overlay">Subscribe to read on</div></aside><table><tr><td>One<aside>Cell note</aside></td><td>Two</td></tr></table>`
     + `<div><aside><p>Join our community of readers.</p></aside></div></article>`, 'https://example.org/blog/tips');
   const doc = f.capture();
   assert(doc.blocks.some(b => b.text === 'Tip: Try plan mode first.'), 'Lost the tip: ' + JSON.stringify(doc.blocks));
-  assert(!/Related stories|first agent|weekly mail|community|our sponsor|read on|Cell note/.test(JSON.stringify(doc.blocks)), 'Saved a site box');
+  assert(!/Related stories|first agent|weekly mail|community|our sponsor|said twice|read on|Cell note/.test(JSON.stringify(doc.blocks)), 'Saved a site box');
   f.close();
 });
 test('A related story in an aside does not replace the post around it', () => {
@@ -1225,6 +1225,8 @@ test('A picture X shows small is saved from its large version', () => {
 test('The line under a title is saved above the post', () => {
   const substack = fixture(`${feed}<article><div class="post-header"><h1 class="post-title">Friction</h1><h3 class="subtitle">Six patterns for judgment.</h3></div><div class="available-content"><div class="body markup"><p>${paragraph}</p></div></div></article>`, 'https://example.org/p/friction');
   assert(substack.capture().blocks[0].text === 'Six patterns for judgment.', 'Lost the Substack subtitle'); substack.close();
+  const newer = fixture(`${feed}<article><p class="dt-post-header-subtitle">Seven more patterns.</p><h1 class="post-title">Friction</h1><div class="available-content"><div class="body markup"><p>${paragraph}</p></div></div></article>`, 'https://example.org/p/friction');
+  assert(newer.capture().blocks[0].text === 'Seven more patterns.', 'Lost the subtitle in Substack\'s newer header'); newer.close();
   const declared = body => fixture(`<meta property="og:type" content="article"><div><h1>Reviews</h1><p class="standfirst">Reverts fell by two thirds.</p></div><div class="prose">${body}</div><div><p>Next post</p></div>`);
   const f = declared(`<p>${paragraph}</p>`);
   assert(f.capture().blocks[0].text === 'Reverts fell by two thirds.', 'Lost the standfirst'); f.close();
