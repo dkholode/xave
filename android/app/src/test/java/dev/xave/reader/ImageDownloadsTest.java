@@ -90,6 +90,12 @@ public final class ImageDownloadsTest {
         assertEquals(Arrays.asList("2.gif", ""), recapture(saved, pictures(picture(GIF).put("aside", true), picture("https://localhost:1/one.png"))));
     }
 
+    @Test public void aGifKeepsItsNumberWhenOnlyItsClipSaved() throws Exception {
+        JSONObject gif = picture(PNG).put("video", "https://localhost:1/a.mp4").put("clip", "1.mp4").put("stem", "1");
+        ImageDownloads.save(pictures(gif), Collections.emptyMap(), "test", Collections.singletonMap("1.mp4", 4L), folder.newFolder(), (done, count) -> { });
+        assertEquals("1.png", gif.getString("file"));
+    }
+
     @Test public void aCopyStoredBeforeItsImagesDownloadAlreadyKnowsTheirNames() throws Exception {
         JSONObject saved = pictures(picture("https://localhost:1/one.png").put("file", "0.png"), picture("https://localhost:1/two.png").put("file", "1.png"));
         JSONObject fresh = pictures(picture("https://localhost:1/new.png"), picture("https://localhost:1/two.png"));

@@ -364,6 +364,25 @@ public final class DocumentFilesTest {
         JSONObject fresh = new JSONObject().put("blocks", new JSONArray().put(image("https://example.org/latest.png", "0.png")));
         assertEquals(java.util.Arrays.asList("999.png"), DocumentFiles.newNames(old, fresh, staging, images, java.util.Arrays.asList("0.png")));
         assertEquals("999.png", fresh.getJSONArray("blocks").getJSONObject(0).getString("file"));
+        // Its next one can be of another type, and each needs a number of its own.
+        Files.write(new File(images, "998.gif").toPath(), new byte[]{3});
+        Files.write(new File(staging, "0.png").toPath(), new byte[]{2});
+        fresh.getJSONArray("blocks").getJSONObject(0).put("file", "0.png");
+        Files.write(new File(images, "999.gif").toPath(), new byte[]{4});
+        assertEquals(java.util.Arrays.asList("997.png"), DocumentFiles.newNames(old, fresh, staging, images, java.util.Arrays.asList("0.png")));
+        // A file no saved picture uses was left by an update that stopped, so it holds no name back.
+        Files.write(new File(staging, "0.png").toPath(), new byte[]{2});
+        fresh.getJSONArray("blocks").getJSONObject(0).put("file", "0.png");
+        assertEquals(java.util.Arrays.asList("0.png"), DocumentFiles.newNames(new JSONObject().put("blocks", new JSONArray()), fresh, staging, images, java.util.Arrays.asList("0.png")));
+    }
+
+    @Test public void aPictureShownTwiceKeepsBothItsFilesWhenOneFailsToDownload() throws Exception {
+        for (int i = 0; i < 2; i++) Files.write(new File(root, i + ".png").toPath(), new byte[]{1});
+        String link = "https://example.org/a.png";
+        JSONObject old = new JSONObject().put("blocks", new JSONArray().put(image(link, "1.png")).put(image(link, "0.png")));
+        JSONObject fresh = new JSONObject().put("blocks", new JSONArray().put(image(link, null).put("stem", "0")).put(image(link, "1.png")));
+        DocumentFiles.keepImages(old, fresh, root, 100, false);
+        assertEquals("0.png", fresh.getJSONArray("blocks").getJSONObject(0).getString("file"));
     }
 
     @Test public void aPictureAtANewAddressKeepsItsName() throws Exception {

@@ -116,7 +116,8 @@ final class ImageDownloads {
         String[] stems = new String[count];
         for (int n=0; n<count; n++) {
             String stem = pictures.get(n).optString("stem");
-            if (stem.matches("[0-9]{1,3}") && users.putIfAbsent(stem, n) == null) stems[n] = stem;
+            // A GIF whose still failed already uses its number for its clip.
+            if (stem.matches("[0-9]{1,3}") && users.getOrDefault(stem, n) == n) { users.put(stem, n); stems[n] = stem; }
         }
         for (int n=0; n<count; n++) {
             String stem = stems[n] != null ? stems[n] : String.valueOf(n);

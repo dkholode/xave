@@ -106,14 +106,26 @@ final class DocumentFiles {
                     stored.computeIfAbsent(link, key -> new ArrayDeque<>()).add(name);
                 else if (link.isEmpty()) unsaved--;
             }
+            // Copies of one picture each keep their own file: those that downloaded first, then those with a name noted.
+            List<JSONObject> lacking = new ArrayList<>();
             for (int i = 0; i < after.length(); i++) {
                 JSONObject block = after.optJSONObject(i);
                 if (block == null || !"image".equals(block.optString("kind"))) continue;
                 String link = ReaderDocument.imageKey(block.optString(field[0]));
-                if (link.isEmpty() && !block.has(field[1])) { unsaved++; continue; }
+                if (!block.has(field[1])) {
+                    if (link.isEmpty()) unsaved++;
+                    else lacking.add(block);
+                    continue;
+                }
                 Deque<String> names = stored.get(link);
-                String name = names == null ? null : names.poll();
-                if (name == null || block.has(field[1])) continue;
+                if (names != null && !names.remove(block.optString(field[1]))) names.poll();
+            }
+            for (JSONObject block : lacking) {
+                Deque<String> names = stored.get(ReaderDocument.imageKey(block.optString(field[0])));
+                if (names == null) continue;
+                String name = names.stream().filter(had -> stem(had).equals(block.optString("stem"))).findFirst().orElse(names.peek());
+                if (name == null) continue;
+                names.remove(name);
                 long size = new File(images, name).length();
                 if (size > room) return null;
                 room -= size;
@@ -206,9 +218,15 @@ final class DocumentFiles {
     static List<String> newNames(JSONObject old, JSONObject doc, File staging, File images, List<String> names) throws Exception {
         List<String> renamed = new ArrayList<>();
         int n = 999;
-        org.json.JSONArray blocks = doc.getJSONArray("blocks");
+        JSONArray blocks = doc.getJSONArray("blocks");
+        // Numbers, not whole names, since the next capture may give either of two files with one number another type.
+        Set<String> used = new HashSet<>();
+        String[] stored = images.list();
+        for (String name : stored == null ? new String[0] : stored) used.add(stem(name));
+        for (String name : names) used.add(stem(name));
         for (String name : names) {
-            if (!new File(images, name).exists() || onX(doc, name) && samePicture(old, doc, name)
+            // A file the saved article doesn't name is left from an update that stopped halfway.
+            if (!new File(images, name).exists() || !names(old).contains(name) || onX(doc, name) && samePicture(old, doc, name)
                 || sameBytes(new File(staging, name), new File(images, name))) {
                 renamed.add(name);
                 continue;
@@ -217,7 +235,7 @@ final class DocumentFiles {
             do {
                 if (n < 0) throw new java.io.IOException();
                 next = n-- + name.substring(name.lastIndexOf('.'));
-            } while (new File(images, next).exists() || names.contains(next));
+            } while (!used.add(stem(next)));
             Files.move(new File(staging, name).toPath(), new File(staging, next).toPath());
             renamed.add(next);
             for (int i = 0; i < blocks.length(); i++) {
@@ -234,6 +252,17 @@ final class DocumentFiles {
         Set<String> had = addresses(old, name);
         had.retainAll(addresses(doc, name));
         return !had.isEmpty();
+    }
+
+    /** The files doc's images and clips use. */
+    private static Set<String> names(JSONObject doc) {
+        Set<String> names = new HashSet<>();
+        JSONArray blocks = doc.optJSONArray("blocks");
+        for (int i = 0; blocks != null && i < blocks.length(); i++) {
+            JSONObject block = blocks.optJSONObject(i);
+            if (block != null) for (String field : new String[]{"file", "clip"}) names.add(block.optString(field));
+        }
+        return names;
     }
 
     private static boolean onX(JSONObject doc, String name) {
