@@ -123,17 +123,28 @@ test('An author\'s own topic links are kept', () => {
   has(texts, 'Bird surveys', 'I file these under birds now.', 'Duck surveys', 'Hills', 'owls', 'Algebra', 'Larks', 'Salt marsh', 'Coves', 'Dunes', 'Projects I follow');
   lacks(texts, 'Python', 'Coast');
 });
+test('A tag is kept when its class only contains "tag", its row holds other words, or its line holds code', () => {
+  const tag = name => `<a rel="tag" href="/tag/${name}">${name}</a>`, wrapped = body => `<div style="display:contents">${body}</div>`;
+  const grid = display => `<div class="tags" style="display:${display};grid-template-columns:1fr 1fr">${wrapped('<b>Major</b>' + tag(display + '-photos'))}${wrapped('<b>Minor</b>' + tag(display + '-drawings'))}</div>`;
+  const texts = saved(queuesPost(`<p>${paragraph}</p>${grid('grid')}${grid('flex')}<ul class="stage-1 heritage"><li>${tag('birds')}</li></ul><div class="meta"><a href="/topics/estuaries">estuaries</a></div><section><pre><code>...</code></pre><div class="TagsList">${tag('yaml')}</div></section><p>${paragraph}</p>`));
+  has(texts, 'grid-photos', 'grid-drawings', 'flex-photos', 'flex-drawings', 'birds', 'estuaries', '...');
+  lacks(texts, 'yaml');
+});
 test('A line of the author\'s that reads like a site label is kept', () => {
   const texts = saved(queuesPost(`<p>${paragraph}</p><p>Share</p><p>5 min read</p><p>3 comments</p><p>Advertisement</p><p>There are <a href="#comments">12 comments</a> below.</p><p><a href="#comments">What readers wrote back</a></p><p><a href="/first#comments">35 comments</a></p><p>★★★☆☆ <a href="#comments">6 comments</a></p><p class="reading-time"><code>4 min read</code></p><p class="read-time-note">Read time is a guess</p><figure><img width="300" height="200"><figcaption><a href="#comments">9 comments</a></figcaption></figure><p>${paragraph}</p>`));
   has(texts, 'Share', '5 min read', '3 comments', 'Advertisement', 'There are 12 comments below.', 'What readers wrote back', 'Read time is a guess', '9 comments', '35 comments', '★★★☆☆ 6 comments', '4 min read');
+});
+testAsync('A rating drawn beside a comment count is saved', async () => {
   const rated = queuesPost(`<p>${paragraph}</p><p><svg width="160" height="20"><rect width="160" height="20"/></svg><a href="#comments">8 comments</a></p>`);
-  assert(rated.capture().pending === true, 'Lost a rating drawn beside a comment count');
+  const doc = await drawnCapture(rated);
+  assert(doc.blocks.some(b => b.kind === 'image'), 'Lost the rating: ' + JSON.stringify(doc.blocks).slice(0, 300));
   rated.close();
 });
 test('Clipped text that says what a graphic shows is kept', () => {
   const hidden = text => `<span style="${clippedStyle}">${text}</span>`;
-  const texts = saved(queuesPost(`<p>${paragraph}</p><p>Mine: <i aria-hidden="true">★★</i>${hidden('2 out of 5 stars (opens in a new tab)')}</p><p>Gate: <i aria-hidden="true">●</i>${hidden('Open')}</p><p><a href="https://example.com/t">Map <svg width="16" height="16"></svg>${hidden('東京都 (opens in a new tab)')}</a></p><ol><li><svg width="16" height="16"></svg>${hidden('New tab')}</li></ol><p><a href="https://example.com/n"><span aria-hidden="true">Plus</span>${hidden('New window')}</a></p><p>Step one</p><div>▢</div>`));
+  const texts = saved(queuesPost(`<p>${paragraph}</p><p>Mine: <i aria-hidden="true">★★</i>${hidden('2 out of 5 stars (opens in a new tab)')}</p><p>Gate: <i aria-hidden="true">●</i>${hidden('Open')}</p><p><a href="https://example.com/t">Map <svg width="16" height="16"></svg>${hidden('東京都 (opens in a new tab)')}</a></p><ol><li><svg width="16" height="16"></svg>${hidden('New tab')}</li></ol><p><a href="https://example.com/n"><span aria-hidden="true">Plus</span>${hidden('New window')}</a></p><p><a href="https://example.com/m"><span aria-hidden="true">+</span>${hidden('In a new tab')}${hidden('(opens in new window)')}</a></p><p>Step one</p><div>▢</div>`));
   has(texts, '2 out of 5 stars (opens in a new tab)', '東京都 (opens in a new tab)', 'Open', 'New tab', 'New window', '▢');
+  assert(texts.some(t => t.includes('In a new tab')), 'Lost a link named only by clipped notes');
 });
 test('A closing sentence with a "subscribe" link is kept when the tags after it, or a note in it, go', () => {
   const texts = saved(queuesPost(`<p>${paragraph}</p><p>Call <a href="/api/subscribe">subscribe</a> before the worker starts.</p><div class="post-tags"><a href="/tag/api">API</a></div>`));

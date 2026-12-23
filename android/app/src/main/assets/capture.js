@@ -133,14 +133,18 @@
     ['[data-testid="storyReadTime"], [class*="read-time" i], [class*="readtime" i], [class*="reading-time" i], [class*="readingtime" i]', /^\d+[ -]min(ute)?s? read$/i],
     ['[data-testid="ad-label"], [class*="adunit" i] *', /^advertisement$/i],
   ];
-  const taxonomy = '[class*="tag" i], [class*="categor" i], [class*="cat-" i], [class*="term" i], [class*="taxonomy" i], [class*="meta" i]';
+  // The words of an element's classes, so that "stage-1" isn't a tag: "TagsList post_tag" gives tags, list, post and tag.
+  const classWords = el => (el.getAttribute('class') || '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z]+/);
+  const taxonomy = /^(tags?|cats?|catstags|categor(y|ies)|terms?|taxonomy|meta(data|box)?)$/;
   const mediumTag = '[href*="source=post_page---header_tags"], [href*="source=post_page---footer_tags"]';
   const inline = el => /^(inline|contents)/.test(getComputedStyle(el).display);
   function siteLines(root) {
     const words = /[\p{L}\p{N}]/u, base = pageBase(), boxes = new Map(), bare = url => url.split('#')[0].replace(/\/$/, '');
     // An author can use rel="tag" too, so it counts in a box the site names for its tags or details.
     const tagged = a => {
-      const box = a.parentElement.closest(a.matches('[rel~="tag"]') ? taxonomy : '[class*="tags" i]');
+      const name = a.matches('[rel~="tag"]') ? taxonomy : /^tags$/;
+      let box = a.parentElement;
+      while (box && box !== root && !classWords(box).some(word => name.test(word))) box = box.parentElement;
       if (box && !boxes.has(box)) boxes.set(box, box !== root && root.contains(box) && clean(box.textContent).length < 400
         && !box.querySelector('h2, h3, h4, p, dl, pre, table, blockquote, form'));
       return a.matches(mediumTag) || !!box && boxes.get(box);
@@ -174,20 +178,21 @@
     const rows = new Map();
     const shares = (el, sure) => {
       if (inline(el)) return true;
-      const row = el.parentElement;
+      let row = el.parentElement;
+      while (getComputedStyle(row).display === 'contents') row = row.parentElement;
       const {display, flexDirection} = getComputedStyle(row);
       if (!rows.has(row)) rows.set(row, !/grid/.test(display) && !(/flex/.test(display) && !/column/.test(flexDirection)) ? [false, false]
         : [[...row.childNodes].some(node => node.nodeType === Node.TEXT_NODE && words.test(node.data)), !only(row)]);
       return rows.get(row)[sure ? 0 : 1];
     };
-    // The whole line goes, with the commas between its links, unless it holds a picture or a player.
+    // The whole line goes, with the commas between its links, unless it holds more than them.
     const lines = new Map();
     return [...marks].flatMap(el => {
       let line = el.closest('ul, ol') || el.closest('p, td') || el;
       if (!root.contains(line)) line = el;
       const sure = !el.matches('a') || el.matches(mediumTag);
       while (line !== root && (only(line.parentElement) || shares(line, sure))) line = line.parentElement;
-      if (!lines.has(line)) lines.set(line, !only(line) ? null : line === root || pictured(line) ? [] : [line]);
+      if (!lines.has(line)) lines.set(line, !only(line) ? null : line === root || pictured(line) || line.querySelector(structures) ? [] : [line]);
       const whole = lines.get(line);
       return !whole ? [] : whole.length ? whole : [el];
     });
@@ -196,10 +201,11 @@
   const mediumLead = /^get .{1,100}['\u2019]s? stories in your inbox$/i;
   const mediumRest = /^\s*join medium for free to get updates from this writer\.\s*(subscribe\s*)*(remember me for faster sign in)?$/i;
   function signupBoxes(root) {
+    const seen = new Set();
     return [...root.querySelectorAll('input[placeholder*="email" i]')].flatMap(field => {
       let box = field.parentNode;
-      while (box !== root && !/inbox/.test(box.textContent)) box = box.parentNode;
-      if (box === root) return [];
+      while (box !== root && !seen.has(box) && !/inbox/.test(box.textContent)) { seen.add(box); box = box.parentNode; }
+      if (box === root || seen.has(box)) return [];
       const lead = clean(box.querySelector('h1, h2, h3, h4')?.textContent), text = clean(box.textContent);
       return mediumLead.test(lead) && mediumRest.test(text.replace(lead, '')) ? [box] : [];
     });
@@ -537,15 +543,17 @@
   const named = note => {
     const link = note.closest('a[href]'), texts = link && document.createTreeWalker(link, NodeFilter.SHOW_TEXT);
     while (texts?.nextNode()) if (/[\p{L}\p{N}]/u.test(texts.currentNode.data) && !note.contains(texts.currentNode)
-      && !texts.currentNode.parentElement.closest('[aria-hidden="true"], [hidden], svg') && visible(texts.currentNode.parentElement)) return true;
+      && !texts.currentNode.parentElement.closest('[aria-hidden="true"], [hidden], svg') && !shut(texts.currentNode.parentElement) && visible(texts.currentNode.parentElement)) return true;
     return false;
   };
-  const clipped = el => {
-    const note = clean(el.textContent);
-    if (el.childElementCount || !readerNote.test(note) || /new /i.test(note) && !named(el)) return false;
+  const shut = el => {
     const style = getComputedStyle(el), box = el.getBoundingClientRect(), sides = (style.clip.match(/-?[\d.]+px/g) || []).map(parseFloat);
     return /^(absolute|fixed)$/.test(style.position) && (sides.length === 4 && sides[2] - sides[0] <= 1 && sides[1] - sides[3] <= 1
       || /^inset\((50|100)%\)/.test(style.clipPath) || box.width <= 1 && box.height <= 1 && style.overflow !== 'visible');
+  };
+  const clipped = el => {
+    const note = clean(el.textContent);
+    return !el.childElementCount && readerNote.test(note) && shut(el) && (!/new /i.test(note) || named(el));
   };
   // A loaded image's pixel size lets the reader hold its space while the saved copy downloads.
   const image = el => ({kind: 'image', url: el.currentSrc || el.src,
