@@ -139,7 +139,7 @@ Open **⋮ > Settings** from the library or reader to change text size, theme, p
 
 - X threads contain the loaded posts by the linked post's author. Xave does not verify reply relationships or guarantee a complete thread. Check each capture.
 - Replies from other accounts aren't saved.
-- X shows only the start of a long post. Xave opens the rest, and if it doesn't load, marks the post as cut off with a link to the original.
+- X shows only the start of a long post. Xave opens the rest, and if it doesn't load, marks the post as cut off with a link to the original. When you're signed out, this works only when X shows in English.
 - Open the full reading view before capturing an X Article. Unusual Article layouts may capture incompletely.
 
 ### Blog posts
@@ -163,7 +163,7 @@ Open **⋮ > Settings** from the library or reader to change text size, theme, p
 
 ### Quoted posts and links
 
-- A quoted post includes its visible words, pictures and author when available. X may show only the start of a long one. If the quote didn't load, use its link to open the original.
+- A quoted post includes its visible words, pictures and author when available. X may show only the start of a long one. If the quote didn't load and has a link, use it to open the original.
 - Capturing needs internet access. Saved reading blocks scripts and network loads.
 - A link to another saved item opens that copy offline. Tap **‹** or press Back to return to the passage you left.
 - If the item isn't saved, Xave asks before opening X online. For other links, you can open the browser or save a supported article.
