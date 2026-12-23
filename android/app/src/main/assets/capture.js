@@ -142,7 +142,8 @@
       const to = safeLink(a.getAttribute('href'), base);
       return !!to && ('.' + location.hostname).endsWith('.' + new URL(to).hostname);
     };
-    const structures = 'h1, h2, h3, h4, h5, h6, [role="heading"], ol, dl, figure, blockquote, q, table, pre, code, kbd, samp';
+    // Medium marks its authors' paragraphs and list items as selectable.
+    const structures = '[data-selectable-paragraph], h1, h2, h3, h4, h5, h6, [role="heading"], ol, dl, figure, blockquote, q, table, pre, code, kbd, samp';
     const marks = new Set([...root.querySelectorAll(mediumTag)].filter(ownTag)
       .concat(...labels.map(([selector, text]) => [...root.querySelectorAll(selector)].filter(el => text.test(clean(el.textContent)))))
       .filter(el => !el.closest(structures) && !el.querySelector(structures) && !pictured(el)));
@@ -185,7 +186,7 @@
   const mediumRest = /^\s*join medium for free to get updates from this writer\.\s*(subscribe\s*)*(remember me for faster sign in)?$/i;
   function signupBoxes(root) {
     const seen = new Set();
-    return [...root.querySelectorAll('input[placeholder*="email" i]')].flatMap(field => {
+    return [...root.querySelectorAll('input[placeholder*="email" i]')].filter(field => !field.closest('figure, blockquote')).flatMap(field => {
       let box = field.parentNode;
       while (box !== root && !seen.has(box) && !/inbox/.test(box.textContent)) { seen.add(box); box = box.parentNode; }
       if (box === root || seen.has(box)) return [];
@@ -522,12 +523,13 @@
     && !['hidden', 'collapse'].includes(getComputedStyle(el).visibility);
   // A note that only a screen reader gets, clipped to nothing: that a link opens a new tab, how to enlarge a Medium image, or
   // a recipe's checkbox. Other clipped text can be all that says what a graphic shows, such as "4 out of 5 stars".
-  const readerNote = /^([\s\p{P}\p{S}]*(this |external )?(link )?((will )?opens? )?(in )?(an? )?new (browser )?(tab|window)[\s\p{P}\p{S}]*|press enter or click to view image in full size|[\u25a2\u2610])$/iu;
-  // A link that shows only an icon can have "New tab" as its name, so a note about a new tab needs other words beside it.
+  const readerNote = /^([\s\p{P}\p{S}]*(this |external )?(link )?((will )?opens? )?(in )?(an? )?new (browser )?(tab|window)[\s\p{P}\p{S}]*|press enter or click to view image in full size|\u25a2)$/iu;
+  // A link that shows only an icon can have "New tab" as its name, so a note about a new tab needs other words beside it, and a
+  // shortcut's keys don't name it.
   const named = note => {
     const link = note.closest('a[href]'), texts = link && document.createTreeWalker(link, NodeFilter.SHOW_TEXT);
     while (texts?.nextNode()) if (/[\p{L}\p{N}]/u.test(texts.currentNode.data) && !note.contains(texts.currentNode)
-      && !texts.currentNode.parentElement.closest('[aria-hidden="true"], [hidden], svg') && !shut(texts.currentNode.parentElement) && visible(texts.currentNode.parentElement)) return true;
+      && !texts.currentNode.parentElement.closest('[aria-hidden="true"], [hidden], svg, kbd') && !shut(texts.currentNode.parentElement) && visible(texts.currentNode.parentElement)) return true;
     return false;
   };
   const shut = el => {
@@ -536,8 +538,9 @@
       || /^inset\((50|100)%\)/.test(style.clipPath) || box.width <= 1 && box.height <= 1 && style.overflow !== 'visible');
   };
   const clipped = el => {
+    if (el.childElementCount) return false;
     const note = clean(el.textContent);
-    return !el.childElementCount && readerNote.test(note) && shut(el) && (!/new /i.test(note) || named(el));
+    return readerNote.test(note) && shut(el) && (!/new /i.test(note) || named(el));
   };
   // A loaded image's pixel size lets the reader hold its space while the saved copy downloads.
   const image = el => ({kind: 'image', url: el.currentSrc || el.src,
@@ -946,8 +949,13 @@
       }
       if (node.nodeType !== Node.ELEMENT_NODE || node.matches(excluded) && !questions.includes(node) || cards.includes(node) && !(widened && core.contains(node)) || !visible(node)) return;
       if (site.has(node) || final && !isX && clipped(node)) {
-        if (site.has(node) && !inline(node)) flush();
+        if (site.has(node) && !/^inline/.test(getComputedStyle(node).display)) flush();
         cut = site.has(node) && !pending.length ? blocks.length - 1 : blocks.length;
+        // A note can be all that keeps its link's words apart from the next link's.
+        const after = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), link = node.closest('a');
+        after.currentNode = node.lastChild || node;
+        if (link && !site.has(node) && after.nextNode() && /^[\p{L}\p{N}]/u.test(after.currentNode.data)
+          && ![null, link].includes(after.currentNode.parentElement.closest('a'))) append(' ', marks, context);
         return;
       }
       if (xArticle && (node.matches('[data-testid="twitter-article-title"]')
