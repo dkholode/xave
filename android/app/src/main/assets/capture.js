@@ -716,13 +716,13 @@
 
   // innerText drops emoji alt text, so text with emoji images is read from its runs.
   const wordsOf = (el, runs = textRuns(el)) => clean([...el.querySelectorAll('img')].some(emoji) ? runs.map(run => run.text).join('') : el.innerText);
-  // The quote's timestamp link names it, or the link an anonymous page lays over it, or that of a photo by its author. Links in
-  // its text can point anywhere, so without one of these the note stays unlinked.
   // An anonymous page keeps the button that opens a long post in the post's text, with only its label to tell it from a
   // button that does something else.
   const moreIn = text => [...text?.querySelectorAll(':scope > button') || []].find(b => visible(b) && /^show more$/i.test(clean(b.innerText)));
   const without = (label, words) => label && words.endsWith(label) ? words.slice(0, -label.length).trimEnd() : words;
   const quoteSizes = new WeakMap();
+  // The quote's timestamp link names it, or the link an anonymous page lays over it, or that of a photo by its author. Links in
+  // its text can point anywhere, so without one of these the note stays unlinked.
   function quoteBlocks(quote, from = source) {
     const post = link => link && new URL(link.getAttribute('href'), source).href.match(/\/([^/]+)\/status\/(\d+)/);
     // A post the quoted one quotes isn't its author's.
