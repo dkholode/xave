@@ -138,6 +138,7 @@
   const taxonomy = /^(tags?|cats?|catstags|categor(y|ies)|terms?|taxonomy|meta(data|box)?)$/;
   const mediumTag = '[href*="source=post_page---header_tags"], [href*="source=post_page---footer_tags"]';
   const inline = el => /^(inline|contents)/.test(getComputedStyle(el).display);
+  const pictured = el => !!el.querySelector('img, picture, video, audio, iframe') || [...el.querySelectorAll('svg')].some(svg => svg.getBoundingClientRect().width >= 120);
   function siteLines(root) {
     const words = /[\p{L}\p{N}]/u, base = pageBase(), boxes = new Map(), bare = url => url.split('#')[0].replace(/\/$/, '');
     // An author can use rel="tag" too, so it counts in a box the site names for its tags or details.
@@ -154,12 +155,14 @@
       const to = topicPath.test(a.getAttribute('href')) && words.test(a.textContent) && tagged(a) && safeLink(a.getAttribute('href'), base);
       return !!to && ('.' + location.hostname).endsWith('.' + new URL(to).hostname);
     };
-    const pictured = el => !!el.querySelector('img, picture, video, audio, iframe') || [...el.querySelectorAll('svg')].some(svg => svg.getBoundingClientRect().width >= 120);
     const count = a => /^\d+ comments?$/i.test(clean(a.textContent)) && /#(comments|respond)$/.test(a.getAttribute('href'))
       && bare(safeLink(a.getAttribute('href'), base) || '') === bare(location.href);
     const structures = 'h1, h2, h3, h4, h5, h6, ol, dl, figure, blockquote, q, table, pre, code, kbd, samp';
+    // A post has one reading time, so two that differ are the author's, as in a list of guides.
+    const labelled = labels.map(([selector, text]) => [...root.querySelectorAll(selector)].filter(el => text.test(clean(el.textContent))));
+    const times = new Set(labelled[0].map(el => parseInt(clean(el.textContent))));
     const marks = new Set([...root.querySelectorAll('a[href]')].filter(a => topic(a) || count(a))
-      .concat(...labels.map(([selector, text]) => [...root.querySelectorAll(selector)].filter(el => text.test(clean(el.textContent)))))
+      .concat(times.size > 1 ? [] : labelled[0], labelled[1])
       .filter(el => !el.closest(structures) && !el.querySelector(structures) && !pictured(el)));
     const marked = el => { while (el && el !== root && !marks.has(el)) el = el.parentElement; return marks.has(el); };
     // Only the marks between a site's links can sit beside them: a row of stars is a rating.
@@ -181,7 +184,8 @@
     };
     const shares = (el, sure) => {
       if (inline(el)) return true;
-      const row = el.parentElement;
+      let row = el.parentElement;
+      while (getComputedStyle(row).display === 'contents') row = row.parentElement;
       return acrossRow(row) && (sure ? [...row.childNodes].some(node => node.nodeType === Node.TEXT_NODE && words.test(node.data)) : !only(row));
     };
     // Medium's addresses mark its tags wherever they sit. Other tags in one column of a comparison are the author's,
@@ -199,21 +203,39 @@
       }
       return columns.get(el);
     };
-    // Tags right after a heading, a bold label or a colon are what it introduces, unless it only calls them tags.
-    const others = [], before = new Map();
+    // Inside the article, tags right after words that don't end a sentence are what those words introduce, as after any
+    // heading, bold label or colon. A label that only calls them tags is the site's.
+    const ownLabel = /^(tags?|tagged( with| as)?|(related )?topics?|categor(y|ies)|filed (under|in)|posted in)\W*$/i;
+    const others = [], before = new Map(), shown = new Map();
+    let prose = Infinity, lastProse = -1;
     if (marks.size) for (const texts = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); texts.nextNode();) {
-      let mark = texts.currentNode.parentElement;
-      while (mark && mark !== root && !marks.has(mark)) mark = mark.parentElement;
-      if (!marks.has(mark)) { if (/[\p{L}\p{N}:]/u.test(texts.currentNode.data)) others.push(texts.currentNode); }
-      else if (!before.has(mark)) before.set(mark, others.length);
+      const {data, parentElement} = texts.currentNode;
+      // One mark can sit inside another.
+      const around = [];
+      for (let el = parentElement; el && el !== root; el = el.parentElement) if (marks.has(el)) around.push(el);
+      for (const mark of around) if (!before.has(mark)) before.set(mark, others.length);
+      if (!around.length && /[^\s\u200b,;\u00b7\u2022|\/#&\u2013\u2014-]/.test(data)) {
+        if ((parentElement.closest('p')?.textContent.length || 0) > 100) { prose = Math.min(prose, others.length); lastProse = others.length; }
+        others.push(texts.currentNode);
+      }
     }
+    const midway = mark => before.get(mark) > prose && before.get(mark) <= lastProse;
+    const shownBefore = at => {
+      if (shown.has(at)) return shown.get(at);
+      const start = at;
+      for (at--; at >= 0 && !visible(others[at].parentElement);) at = shown.has(at) ? shown.get(at) : at - 1;
+      shown.set(start, at);
+      return at;
+    };
+    const heading = 'h2, h3, h4, h5, h6, [role="heading"], strong, b, dt, th, summary';
     const introduced = mark => {
-      let at = before.get(mark) - 1;
-      while (at >= 0 && !visible(others[at].parentElement)) at--;
+      if (midway(mark)) return true;
+      const at = shownBefore(before.get(mark));
       if (at < 0) return false;
-      const parent = others[at].parentElement;
-      const label = parent.closest('h2, h3, h4, h5, h6, strong, b, dt, th, summary') || (/:\s*$/.test(others[at].data) ? parent : null);
-      return !!label && root.contains(label) && !/^(tags?|tagged( with| as)?|(related )?topics?|categor(y|ies)|filed (under|in)|posted in)\W*$/i.test(clean(label.textContent));
+      const {data, parentElement} = others[at], label = parentElement.closest(heading) || parentElement;
+      if (label.closest('h1') || !root.contains(label) || ownLabel.test(clean(label.textContent))) return false;
+      return label.matches(heading) || parseInt(getComputedStyle(label).fontWeight) >= 600 || /[:\uff1a]\s*$/.test(data)
+        || at > prose && !/[.!?\u2026\u3002\uff01\uff1f]["'\u201d\u2019\u300d)\]]*\s*$/.test(data);
     };
     // The whole line goes, with the commas between its links, unless it holds more than them.
     const lines = new Map();
@@ -223,7 +245,7 @@
       const sure = !el.matches('a');
       while (line !== root && shares(line, sure)) line = line.parentElement;
       if (!lines.has(line)) lines.set(line, !only(line) ? null : line === root || pictured(line) || line.querySelector(structures) ? [] : [line]);
-      if (el.matches('a') && !el.matches(mediumTag) && (inColumn(line) || introduced(el))) return [];
+      if (el.matches('a') && !el.matches(mediumTag) && (inColumn(line) || introduced(el)) || labelled[0].includes(el) && midway(el)) return [];
       const whole = lines.get(line);
       return !whole ? [] : whole.length ? whole : [el];
     });
@@ -239,7 +261,7 @@
       if (box === root || seen.has(box)) return [];
       seen.add(box);
       const lead = clean(box.querySelector('h1, h2, h3, h4')?.textContent), text = clean(box.textContent);
-      return mediumLead.test(lead) && mediumRest.test(text.replace(lead, '')) ? [box] : [];
+      return mediumLead.test(lead) && mediumRest.test(text.replace(lead, '')) && !pictured(box) ? [box] : [];
     });
   }
   // One page of a post split over several links to its other pages. The first page may have no number, so on a numbered
