@@ -56,7 +56,10 @@ final class ImageDownloads {
         return save(doc, null, cookies, userAgent, stored, into, progress);
     }
 
-    /** As above. An image that replaced, the copy this capture replaces, also has keeps its name there, which its highlight knows it by. */
+    /**
+     * As above. An image that replaced, the copy this capture replaces, also has keeps its name there, which its highlight
+     * knows it by, and no other image takes a name from there. One that fails notes its name, so a retry gives it the same.
+     */
     static List<String> save(JSONObject doc, JSONObject replaced, Map<String, String> cookies, String userAgent, Map<String, Long> stored, File into,
                      BiConsumer<Integer, Integer> progress) {
         JSONArray blocks = doc.optJSONArray("blocks");
@@ -87,15 +90,18 @@ final class ImageDownloads {
         JSONArray earlier = replaced == null ? null : replaced.optJSONArray("blocks");
         for (int i=0; earlier != null && i<earlier.length(); i++) {
             JSONObject block = earlier.optJSONObject(i);
-            String name = block == null ? "" : block.optString("file"), link = block == null ? "" : block.optString("url");
-            if (ReaderDocument.imageFile(name) && !link.isEmpty())
-                before.computeIfAbsent(ReaderDocument.imageKey(link), key -> new ArrayDeque<>()).add(name.substring(0, name.indexOf('.')));
+            if (block == null || !"image".equals(block.optString("kind"))) continue;
+            String name = block.optString("file");
+            before.computeIfAbsent(ReaderDocument.imageKey(block), key -> new ArrayDeque<>())
+                .add(ReaderDocument.imageFile(name) ? name.substring(0, name.indexOf('.')) : block.optString("stem"));
         }
         for (int n=0; n<count; n++) {
-            ArrayDeque<String> names = before.get(ReaderDocument.imageKey(blocks.optJSONObject(pictures.get(n)).optString("url")));
-            String stem = names == null ? null : names.poll();
-            if (stem != null && users.putIfAbsent(stem, n) == null) stems[n] = stem;
+            JSONObject block = blocks.optJSONObject(pictures.get(n));
+            ArrayDeque<String> names = before.get(ReaderDocument.imageKey(block));
+            String stem = names == null ? block.optString("stem") : names.poll();
+            if (stem != null && stem.matches("[0-9]{1,3}") && users.putIfAbsent(stem, n) == null) stems[n] = stem;
         }
+        for (ArrayDeque<String> names : before.values()) for (String stem : names) if (!stem.isEmpty()) users.putIfAbsent(stem, -1);
         for (int n=0; n<count; n++) {
             String stem = stems[n] != null ? stems[n] : String.valueOf(n);
             for (int k=0; stem != null && users.getOrDefault(stem, n) != n; k++) stem = k < 1000 ? String.valueOf(k) : null;
@@ -127,6 +133,11 @@ final class ImageDownloads {
             round(pool, large, MAX_IMAGE_BYTES, deadline, written, finished);
         } catch (InterruptedException ignored) { }
         finally { pool.shutdownNow(); }
+        for (int n=0; n<count; n++) {
+            JSONObject block = blocks.optJSONObject(pictures.get(n));
+            block.remove("stem");
+            try { if (stems[n] != null && !ReaderDocument.imageFile(block.optString("file"))) block.put("stem", stems[n]); } catch (org.json.JSONException ignored) { }
+        }
         // An inline image is now a file or a placeholder, so its payload need not stay in the article.
         for (int i : pictures) if (blocks.optJSONObject(i).optString("url").startsWith("data:")) blocks.optJSONObject(i).remove("url");
         return written;

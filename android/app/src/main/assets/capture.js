@@ -718,6 +718,7 @@
   const wordsOf = (el, runs = textRuns(el)) => clean([...el.querySelectorAll('img')].some(emoji) ? runs.map(run => run.text).join('') : el.innerText);
   // The quote's timestamp link names it, or the link an anonymous page lays over it, or that of a photo by its author. Links in
   // its text can point anywhere, so without one of these the note stays unlinked.
+  const quoteSizes = new WeakMap();
   function quoteBlocks(quote, from = source) {
     const post = link => link && new URL(link.getAttribute('href'), source).href.match(/\/([^/]+)\/status\/(\d+)/);
     // A post the quoted one quotes isn't its author's.
@@ -731,6 +732,7 @@
     const quotedMatch = post(own('time')[0]?.closest('a') || own('a[href*="ct=engagement_view_post"]')[0])
       || (named && pictured?.[1].toLowerCase() === named.toLowerCase() ? pictured : null);
     const placeholder = {kind:'text', text:'[Quoted post — see original]'};
+    quoteSizes.set(placeholder, clean(quote.innerText).length);
     if (quotedMatch) placeholder.url = 'https://x.com/' + quotedMatch[1] + '/status/' + quotedMatch[2];
     // The quote's own words are kept with its author's handle, from its link or else its name line, for withQuotes() to
     // move out of the blocks, which hold only the words of the posts' own author.
@@ -810,8 +812,8 @@
       // Empty text doesn't count, so a post X renders without readable content is refused instead of saved blank.
       if (text && visible(text) && !text.closest('[data-testid="quoteTweet"]')) {
         const runs = textRuns(text);
-        if (label && runs.length) { const end = runs[runs.length - 1]; end.text = uncut(end.text); if (!end.text) runs.pop(); }
         const words = uncut(wordsOf(text, runs));
+        if (label && runs.length) { const end = runs[runs.length - 1]; end.text = uncut(end.text); if (!end.text) runs.pop(); }
         if (words) {
           // Only posts with a real link carry runs, so every other post keeps the plain text block.
           body = {kind: 'text', text: words};
@@ -889,7 +891,8 @@
     // Authors put tips and side notes in an <aside> beside their paragraphs. A site's own boxes are mostly links, sit apart
     // from the paragraphs, or have a name for what they hold. A pull quote repeats the article's own words. Starlight docs mark their notes, so those stay wherever they are.
     const size = el => clean(el.innerText).length;
-    const asides = new Set(isX ? [] : [...root.querySelectorAll('aside:not(.starlight-aside)')].filter(aside =>
+    const notes = new Set(isX ? [] : root.querySelectorAll('aside:not(.starlight-aside)'));
+    const asides = new Set([...notes].filter(aside =>
       /newsletter|promo|sponsor|ecom|pull-?quote|related|authors?\b|after-entry|affiliate/i.test(aside.className + ' ' + aside.id)
       || aside.matches(meteredGate) || aside.querySelector(meteredGate + ', [class*="pullquote" i], [class*="pull-quote" i], input[type="email"]') || ![...aside.parentElement.children].some(el => el.tagName === 'P' && size(el))
       || [...aside.querySelectorAll('a')].reduce((sum, link) => sum + size(link), 0) > .7 * size(aside)));
@@ -991,6 +994,16 @@
         return;
       }
       if (node.nodeType !== Node.ELEMENT_NODE || node.matches(excluded) && !questions.includes(node) || asides.has(node) || cards.includes(node) && !(widened && core.contains(node)) || !visible(node)) return;
+      // Marked, since a site can show its asides before the rest of the page: only the text and pictures beside them tell
+      // how much of an article a capture has.
+      if (notes.delete(node)) {
+        flush();
+        const from = blocks.length;
+        walk(node, context, marks);
+        flush();
+        blocks.slice(from).forEach(block => { block.aside = true; });
+        return;
+      }
       if (site.has(node) || final && !isX && clipped(node)) {
         if (site.has(node) && !/^inline/.test(getComputedStyle(node).display)) flush();
         cut = site.has(node) && !pending.length ? blocks.length - 1 : blocks.length;
@@ -1074,7 +1087,7 @@
         && !el.closest('a, aside, ' + pageChrome) && [null, root.closest('article')].includes(el.closest('article')) && visible(el) && (substack || underTitle(el))
         && el.compareDocumentPosition(root) & Node.DOCUMENT_POSITION_FOLLOWING);
       const line = lines.length === 1 ? clean(lines[0].innerText) : '';
-      if (/[\p{L}\p{N}]/u.test(line) && clean(blocks.find(b => b.kind === 'text')?.text) !== line) blocks.unshift({kind: 'text', text: line});
+      if (/[\p{L}\p{N}]/u.test(line) && clean(blocks.find(b => b.kind === 'text')?.text) !== line) blocks.unshift({kind: 'text', text: line, aside: true});
     }
     return {title, blocks};
   }
@@ -1082,8 +1095,9 @@
   // Text capture keeps, without titles, page clutter, or images, so loading and saving judge the same thing. Off X the
   // notes Xave adds for embeds don't count either, so a post of unloaded embeds waits for its text. A table counts only
   // its cells, not its caption or the tabs and line breaks between them, so a table of empty cells still loading waits too.
-  const readable = result => result.blocks.filter(b => isX ? b.kind !== 'image' : b.kind === 'code' || b.kind === 'table' || b.runs)
-    .map(b => b.kind === 'table' ? b.rows.flat().map(cell => cell.text).join('') : b.quoted?.text.length > b.text.length ? b.quoted.text : b.text || '').join('').length;
+  // A quote counts as much as the page shows of it.
+  const readable = result => result.blocks.filter(b => isX ? b.kind !== 'image' : !b.aside && (b.kind === 'code' || b.kind === 'table' || b.runs))
+    .reduce((sum, b) => sum + Math.max(quoteSizes.get(b) || 0, (b.kind === 'table' ? b.rows.flat().map(cell => cell.text).join('') : b.text || '').length), 0);
   // Polled by the app so the capture screen can say how much of the thread has loaded, and so it can
   // save without a tap once the linked post or the Article's text stops changing.
   function summary() {

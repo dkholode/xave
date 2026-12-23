@@ -264,6 +264,7 @@ test('A tip between the paragraphs of a post stays, and a box of links, a signup
     + `<div><aside><p>Join our community of readers.</p></aside></div></article>`, 'https://example.org/blog/tips');
   const doc = f.capture();
   assert(doc.blocks.some(b => b.text === 'Tip: Try plan mode first.'), 'Lost the tip: ' + JSON.stringify(doc.blocks));
+  assert(doc.blocks.filter(b => b.aside).map(b => b.text).join() === 'Tip: Try plan mode first.', 'Did not tell the tip from the post: ' + JSON.stringify(doc.blocks));
   assert(!/Related stories|first agent|weekly mail|community|our sponsor|said twice|read on|Cell note/.test(JSON.stringify(doc.blocks)), 'Saved a site box');
   f.close();
 });
@@ -1154,6 +1155,8 @@ test('A quote inside a short signed-in X Article is kept as a quote and counts a
   assert(doc.quotes[0].text === words + ' 🎉', 'Lost the emoji: ' + doc.quotes[0].text);
   const brief = xArticle('Notes', `<p>${'An intro of some length. '.repeat(4).slice(0, 89)}</p><div role="link"><div data-testid="User-Name">June @june</div><time>Dec 3</time><div data-testid="tweetText">Great!</div></div>`);
   assert(!brief.capture().error, 'Refused an Article for its short quote'); brief.close();
+  const named = xArticle('Notes', `<p>${'x'.repeat(70)}</p><div role="link"><div data-testid="User-Name">June @june</div><time>Dec 3</time><div data-testid="tweetText">The measure passed.</div></div>`);
+  assert(!named.capture().error, 'Refused an Article whose text and quote are long enough together'); named.close();
 });
 test('A quoted video is saved once, as a still that links to the post showing it', () => {
   const quote = '<div role="link"><div data-testid="User-Name">June @june</div><time>Dec 3</time><video poster="https://pbs.twimg.com/media/CLIP.jpg"></video><img src="https://pbs.twimg.com/media/CLIP?format=jpg&name=small"></div>';
@@ -1205,6 +1208,11 @@ testAsync('A long post whose button outlasts the wait for its text is not marked
   const f = fixture(signedIn(root, 'It rose from 7.5% to', `<button data-testid="tweet-text-show-more-link" onclick="document.querySelector('[data-testid=tweetText]').textContent = 'It rose from 7.5% to 30%.'">Show more</button>`), threadUrl);
   const doc = await settled(f);
   assert(doc.blocks[0].text === 'It rose from 7.5% to 30%.' && !doc.cut && !JSON.stringify(doc).includes('cut off'), 'Marked a whole post cut off: ' + JSON.stringify(doc));
+});
+testAsync('A cut post keeps its own words that match its button', async () => {
+  const f = fixture(`<article><div dir="auto" class="whitespace-pre-wrap"><span>To read it all <img alt="👉" src="https://abs-0.twimg.com/emoji/v2/svg/1f449.svg"> click Show more</span><button>Show more</button></div><a href="/alice/status/${root}"><time datetime="2026-12-04">Today</time></a></article>`, threadUrl);
+  const text = (await settled(f)).blocks[0].text;
+  assert(text === 'To read it all 👉 click Show more', 'Wrong words: ' + text);
 });
 test('A post drawn before its text saves once the text is there', () => {
   const f = fixture(signedIn(root, '', '<button data-testid="tweet-text-show-more-link">Show more</button><div data-testid="tweetPhoto"><img style="width:200px;height:200px" src="https://pbs.twimg.com/media/CARD?name=small"></div>'), threadUrl);

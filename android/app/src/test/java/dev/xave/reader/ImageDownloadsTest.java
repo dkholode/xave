@@ -12,6 +12,7 @@ import java.io.File;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -41,17 +42,38 @@ public final class ImageDownloadsTest {
         assertArrayEquals(new byte[]{(byte)0x89, 'P', 'N', 'G'}, Files.readAllBytes(new File(images, "0.png").toPath()));
     }
 
+    private static final String PNG = "data:image/png;base64,iVBORw==", GIF = "data:image/gif;base64,R0lGOA==";
+
+    private static JSONObject picture(String url) throws Exception { return new JSONObject().put("kind", "image").put("url", url); }
+    private static JSONObject pictures(JSONObject... images) throws Exception { return new JSONObject().put("blocks", new JSONArray(Arrays.asList(images))); }
+
+    /** Saves fresh over before and returns each picture's name, or the empty string for one that has no file. */
+    private List<String> recapture(JSONObject before, JSONObject fresh) throws Exception {
+        ImageDownloads.save(fresh, before, Collections.emptyMap(), "test", Collections.emptyMap(), folder.newFolder(), (done, count) -> { });
+        List<String> names = new ArrayList<>();
+        for (int i = 0; i < fresh.getJSONArray("blocks").length(); i++) names.add(fresh.getJSONArray("blocks").getJSONObject(i).optString("file"));
+        return names;
+    }
+
     @Test public void aRecapturedImageKeepsTheNameItsHighlightKnowsItBy() throws Exception {
-        String chart = "data:image/png;base64,iVBORw==", quoted = "data:image/gif;base64,R0lGOA==";
-        JSONObject own = new JSONObject().put("kind", "image").put("url", chart), quotes = new JSONObject().put("kind", "image").put("url", quoted);
-        // A chart saved first keeps its name when a quote's picture now comes before it, and one saved second keeps that name too.
-        for (String name : new String[]{"0.png", "1.png"}) {
-            JSONObject before = new JSONObject().put("blocks", new JSONArray().put(new JSONObject(own.toString()).put("file", name)));
-            JSONObject doc = new JSONObject().put("blocks", new JSONArray().put(new JSONObject(quotes.toString())).put(new JSONObject(own.toString())));
-            ImageDownloads.save(doc, before, Collections.emptyMap(), "test", Collections.emptyMap(), new File(folder.getRoot(), name), (done, count) -> { });
-            assertEquals(name, doc.getJSONArray("blocks").getJSONObject(1).getString("file"));
-            assertEquals("0.png".equals(name) ? "1.gif" : "0.gif", doc.getJSONArray("blocks").getJSONObject(0).getString("file"));
-        }
+        // Saved inline images have no address left, so they match in order, apart from those in asides.
+        JSONObject chart = new JSONObject().put("kind", "image").put("file", "0.png");
+        assertEquals(Arrays.asList("1.gif", "0.png"), recapture(pictures(chart), pictures(picture(GIF).put("aside", true), picture(PNG))));
+        // Unreachable addresses, so both fail, and a new image between them must not take either's name.
+        String one = "https://localhost:1/one.png", two = "https://localhost:1/two.png";
+        JSONObject saved = pictures(picture(one).put("file", "0.png"), picture(two).put("file", "1.png"));
+        JSONObject failed = pictures(picture(GIF).put("aside", true), picture(one), picture(two));
+        assertEquals(Arrays.asList("2.gif", "", ""), recapture(saved, failed));
+        // The retry finds the images there again.
+        for (int i = 1; i < 3; i++) failed.getJSONArray("blocks").getJSONObject(i).put("url", PNG);
+        ImageDownloads.save(failed, Collections.emptyMap(), "test", Collections.singletonMap("2.gif", 4L), folder.newFolder(), (done, count) -> { });
+        assertEquals("0.png", failed.getJSONArray("blocks").getJSONObject(1).getString("file"));
+        assertEquals("1.png", failed.getJSONArray("blocks").getJSONObject(2).getString("file"));
+    }
+
+    @Test public void aNewImageDoesNotTakeTheNameOfOneThatIsGone() throws Exception {
+        JSONObject saved = pictures(picture("https://localhost:1/one.png").put("file", "0.png"), picture("https://localhost:1/gone.png").put("file", "1.png"));
+        assertEquals(Arrays.asList("2.gif", ""), recapture(saved, pictures(picture(GIF).put("aside", true), picture("https://localhost:1/one.png"))));
     }
 
     @Test public void insecureImageUrlIsNotFetchedAndStaysAPlaceholder() throws Exception {

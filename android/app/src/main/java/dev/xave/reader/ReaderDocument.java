@@ -412,20 +412,34 @@ final class ReaderDocument {
         return count;
     }
 
-    /** Images in fresh to hold against those in saved. A quote's picture that saved lacks can't stand in for one of its own. */
+    /**
+     * Images in fresh to hold against those in saved. A quote's or an aside's picture counts only when saved has it too,
+     * besides those fresh shows elsewhere, so one that older captures left out can't stand in for one that is gone.
+     */
     static int imageCount(JSONObject fresh, JSONObject saved) {
         List<String> had = new ArrayList<>();
         JSONArray before = saved.optJSONArray("blocks"), after = fresh.optJSONArray("blocks");
         for (int i = 0; before != null && i < before.length(); ++i) {
             JSONObject block = before.optJSONObject(i);
-            if (block != null) had.add(imageKey(block.optString("url")));
+            if (block != null && "image".equals(block.optString("kind"))) had.add(imageKey(block));
         }
-        int count = imageCount(fresh);
+        List<String> extra = new ArrayList<>();
+        int count = 0;
         for (int i = 0; after != null && i < after.length(); ++i) {
             JSONObject block = after.optJSONObject(i);
-            if (block != null && "image".equals(block.optString("kind")) && block.optBoolean("ofQuote") && !had.remove(imageKey(block.optString("url")))) --count;
+            if (block == null || !"image".equals(block.optString("kind"))) continue;
+            if (block.optBoolean("ofQuote") || block.optBoolean("aside")) { extra.add(imageKey(block)); continue; }
+            had.remove(imageKey(block));
+            ++count;
         }
+        for (String key : extra) if (had.remove(key)) ++count;
         return count;
+    }
+
+    /** What tells an image apart from the others. An inline one loses its address once saved, so only its place among them does. */
+    static String imageKey(JSONObject block) {
+        String url = block.optString("url");
+        return url.isEmpty() || url.startsWith("data:") ? block.optBoolean("aside") ? "aside" : "" : imageKey(url);
     }
 
     /** An image's address without the size X names in it, since a capture can ask for another size than an older one did. */

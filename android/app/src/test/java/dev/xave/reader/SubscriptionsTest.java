@@ -27,6 +27,13 @@ public final class SubscriptionsTest {
         assertEquals(-1, Subscriptions.firstChange(whole, cut));
     }
 
+    @Test public void aNewSubtitleOrAsideDoesNotHideAnEndThatDidNotLoad() throws Exception {
+        JSONObject saved = new JSONObject("{blocks:[{kind:'text',text:'The opening of the article.'},{kind:'text',text:'The end.'}]}");
+        String subtitle = "{kind:'text',text:'What it is about.',aside:true},", opening = "{kind:'text',text:'The opening of the article.'}";
+        assertEquals(-1, Subscriptions.firstChange(saved, new JSONObject("{blocks:[" + subtitle + opening + "]}")));
+        assertEquals(0, Subscriptions.firstChange(saved, new JSONObject("{blocks:[" + subtitle + opening + ",{kind:'text',text:'The end.'}]}")));
+    }
+
     @Test public void aQuotesPictureDoesNotStandInForAPictureThePostLost() throws Exception {
         String chart = "{kind:'image',url:'https://pbs.twimg.com/media/CHART?name=small'}";
         String quoted = "{kind:'image',ofQuote:true,url:'https://pbs.twimg.com/media/QUOTED?name=large'}";
@@ -35,6 +42,11 @@ public final class SubscriptionsTest {
         assertEquals(0, Subscriptions.firstChange(saved, new JSONObject("{blocks:[{kind:'text',text:'First, edited.'}," + chart + "," + quoted + "]}")));
         JSONObject both = new JSONObject("{blocks:[{kind:'text',text:'First.'}," + quoted + "," + chart + "]}");
         assertEquals(-1, Subscriptions.firstChange(both, new JSONObject("{blocks:[{kind:'text',text:'First, edited.'}," + quoted + "," + quoted + "]}")));
+        // Nor does a quote showing one of the post's pictures again stand in for another.
+        String photo = chart.replace("CHART", "PHOTO"), again = photo.replace("kind", "ofQuote:true,kind");
+        JSONObject two = new JSONObject("{blocks:[{kind:'text',text:'First.'}," + photo + "," + chart + "]}");
+        assertEquals(-1, Subscriptions.firstChange(two, new JSONObject("{blocks:[{kind:'text',text:'First, edited.'}," + again + "," + photo + "]}")));
+        assertEquals(-1, Subscriptions.firstChange(two, new JSONObject("{blocks:[{kind:'text',text:'First, edited.'}," + photo + "," + photo.replace("kind", "aside:true,kind") + "]}")));
         // Older copies saved a quote's picture as the post's own.
         JSONObject older = new JSONObject("{blocks:[{kind:'text',text:'First.'}," + quoted.replace("ofQuote:true,", "").replace("large", "small") + "]}");
         assertEquals(0, Subscriptions.firstChange(older, new JSONObject("{blocks:[{kind:'text',text:'First, edited.'}," + quoted + "]}")));
