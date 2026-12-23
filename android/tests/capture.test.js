@@ -1168,6 +1168,26 @@ test('A quote on a signed-in page keeps its words and picture apart from the pos
   assert(pictures.length === 1 && pictures[0].url === 'https://pbs.twimg.com/media/JUNE?format=jpg&name=large' && pictures[0].ofQuote === true, 'Lost the picture or whose it is: ' + JSON.stringify(pictures));
   assert(JSON.stringify(doc.quotes) === JSON.stringify([{author: 'june', text: 'June wrote this', url: 'https://x.com/june/status/30000000000000000003'}]), 'Wrong quote: ' + JSON.stringify(doc.quotes));
 });
+// How a signed-in page draws an @name, and a long link with the parts of its address it hides.
+const nameBox = who => `<div style="display:inline-flex"><span style="display:block"><a href="/${who}">@${who}</a></span></div>`;
+const longLink = '<a href="https://t.co/abc" style="position:relative"><span aria-hidden="true" style="position:absolute;opacity:0">https://</span>example.org/essays/beyond-<span aria-hidden="true" style="position:absolute;opacity:0">retrieval?lang=en</span><span aria-hidden="true">…</span></a>';
+test('Names and long links on a signed-in page stay in their line, as X shows them', () => {
+  const f = fixture(signedIn(root, `<span>Work at </span>${nameBox('bob')}<span> with </span>${nameBox('carol')}<span>.\n\nRead </span>${longLink}<span>\nThe end</span>`).replace('dir="auto"', 'dir="auto" style="white-space:pre-wrap"'), threadUrl);
+  const block = f.capture().blocks.find(b => b.kind === 'text'); f.close();
+  assert(block.text === 'Work at @bob with @carol.\n\nRead example.org/essays/beyond-…\nThe end', 'Wrong text: ' + JSON.stringify(block.text));
+  assertRuns(block.runs, [{text: 'Work at '}, {text: '@bob', url: 'https://x.com/bob'}, {text: ' with '}, {text: '@carol', url: 'https://x.com/carol'},
+    {text: '.\n\nRead '}, {text: 'example.org/essays/beyond-…', url: 'https://t.co/abc'}, {text: '\nThe end'}]);
+});
+test('Names and long links in a quote on a signed-in page stay in their line', () => {
+  const quote = `<div role="link"><div data-testid="User-Name">June @june</div><time>Dec 3</time><div data-testid="tweetText"><span>Ask </span>${nameBox('bob')}<span> about </span>${longLink}</div></div>`;
+  const f = fixture(signedIn(root, 'Alice wrote this', quote), threadUrl), doc = f.capture(); f.close();
+  assert(doc.quotes[0].text === 'Ask @bob about example.org/essays/beyond-…', 'Wrong quote: ' + JSON.stringify(doc.quotes));
+});
+test('A bookmark on a signed-in page lists names and long links in their line', () => {
+  const f = fixture(signedIn(root, `<span>Ask </span>${nameBox('bob')}<span> about </span>${longLink}`), 'https://x.com/i/bookmarks');
+  const listed = JSON.parse(f.doc.defaultView.__xaveCollector.bookmarks()); f.close();
+  assert(listed[0]?.text === 'Ask @bob about example.org/essays/beyond-…', 'Wrong bookmark text: ' + JSON.stringify(listed));
+});
 test('A quote does not take the words or picture of a post it quotes, and its handle is not read from its name', () => {
   const photo = (who, id, name) => `<a href="/${who}/status/${id}/photo/1"><div data-testid="tweetPhoto"><img src="https://pbs.twimg.com/media/${name}?format=jpg&name=small"></div></a>`;
   const inner = `<div role="link"><div data-testid="User-Name">June @june</div><time>Dec 3</time><div data-testid="tweetText">June wrote this</div>${photo('june', '30000000000000000003', 'JUNE')}</div>`;

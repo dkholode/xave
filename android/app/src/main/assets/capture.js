@@ -667,16 +667,19 @@
     const walk = (node, linked) => {
       if (node.nodeType === Node.TEXT_NODE) { add((collapse ? node.textContent.replace(/[ \t\n\r\f]+/g, ' ') : node.textContent).replace(/\u00a0/g, ' '), linked); return; }
       if (node.nodeType !== Node.ELEMENT_NODE || !visible(node) || skip && node.matches(skip)) return;
+      const {display, opacity} = getComputedStyle(node);
       if (node.tagName === 'IMG') { if (emoji(node)) add(node.alt, linked); return; }
+      // X leaves the parts of a long address it doesn't show in the link, see-through.
+      if (!collapse && opacity === '0') return;
       if (node.tagName === 'BR') { add('\n', linked); return; }
-      // innerText breaks the line around each block box, and `text` comes from innerText, so runs match it. Table cells also
-      // count flex and grid boxes, as innerText does; other text keeps the narrower rule its X fixtures cover.
-      const block = (collapse ? /^(block|list-item|flex|grid|flow-root|table)$/ : /^(block|list-item)$/).test(getComputedStyle(node).display);
+      // A block box starts a line, as in innerText, except in the inline box a signed-in page puts around each @name. Table
+      // cells also count flex and grid boxes, as innerText does; other text keeps the narrower rule its X fixtures cover.
+      const block = collapse ? /^(block|list-item|flex|grid|flow-root|table)$/.test(display)
+        : /^(block|list-item)$/.test(display) && getComputedStyle(node.parentElement).display !== 'inline-flex';
       const newLine = () => { if (block && runs.length && !runs[runs.length - 1].text.endsWith('\n')) add('\n', linked); };
       newLine();
       const url = node.tagName === 'A' && node.hasAttribute('href') ? safeLink(node.getAttribute('href'), from) : null;
-      if (url && !skip) add(node.innerText.replace(/\u00a0/g, ' '), url);
-      else node.childNodes.forEach(child => walk(child, url || linked));
+      node.childNodes.forEach(child => walk(child, url || linked));
       newLine();
     };
     el.childNodes.forEach(child => walk(child));
@@ -714,8 +717,8 @@
     return match ? {card, own, time, timestamp, match} : null;
   }
 
-  // innerText drops emoji alt text, so text with emoji images is read from its runs.
-  const wordsOf = (el, runs = textRuns(el)) => clean([...el.querySelectorAll('img')].some(emoji) ? runs.map(run => run.text).join('') : el.innerText);
+  // innerText drops emoji alt text, and shows the address parts X hides, so a post's words are read from its runs.
+  const wordsOf = (el, runs = textRuns(el)) => clean(runs.map(run => run.text).join(''));
   // An anonymous page keeps the button that opens a long post in the post's text, with only its label to tell it from a
   // button that does something else.
   const moreIn = text => [...text?.querySelectorAll(':scope > button') || []].find(b => visible(b) && /^show more$/i.test(clean(b.innerText)));
@@ -789,7 +792,7 @@
         const title = article ? clean(own('[dir="auto"]').find(el => !el.closest('[data-testid="User-Name"], [data-testid="tweetText"]')
           && clean(el.innerText))?.innerText) : '';
         const words = own('[data-testid="tweetText"], [dir="auto"].whitespace-pre-wrap')[0];
-        const text = title || clean(words?.innerText) || cards(own, words)[0]?.text || '';
+        const text = title || (words ? wordsOf(words) : '') || cards(own, words)[0]?.text || '';
         const kept = bookmarks.get(match[2]);
         if (!kept || text.length > kept.text.length)
           bookmarks.set(match[2], {url: 'https://x.com/' + match[1] + '/status/' + match[2], author: match[1], text, article});
