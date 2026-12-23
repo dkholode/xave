@@ -41,13 +41,17 @@ public final class ImageDownloadsTest {
         assertArrayEquals(new byte[]{(byte)0x89, 'P', 'N', 'G'}, Files.readAllBytes(new File(images, "0.png").toPath()));
     }
 
-    @Test public void aPostsOwnPicturesAreNamedBeforeAQuotesPictures() throws Exception {
-        JSONObject doc = new JSONObject().put("blocks", new JSONArray()
-            .put(new JSONObject().put("kind", "image").put("url", "data:image/png;base64,iVBORw==").put("ofQuote", true))
-            .put(new JSONObject().put("kind", "image").put("url", "data:image/gif;base64,R0lGOA==")));
-        ImageDownloads.save(doc, Collections.emptyMap(), "test", Collections.emptyMap(), new File(folder.getRoot(), "images"), (done, count) -> { });
-        assertEquals("1.png", doc.getJSONArray("blocks").getJSONObject(0).getString("file"));
-        assertEquals("0.gif", doc.getJSONArray("blocks").getJSONObject(1).getString("file"));
+    @Test public void aRecapturedImageKeepsTheNameItsHighlightKnowsItBy() throws Exception {
+        String chart = "data:image/png;base64,iVBORw==", quoted = "data:image/gif;base64,R0lGOA==";
+        JSONObject own = new JSONObject().put("kind", "image").put("url", chart), quotes = new JSONObject().put("kind", "image").put("url", quoted);
+        // A chart saved first keeps its name when a quote's picture now comes before it, and one saved second keeps that name too.
+        for (String name : new String[]{"0.png", "1.png"}) {
+            JSONObject before = new JSONObject().put("blocks", new JSONArray().put(new JSONObject(own.toString()).put("file", name)));
+            JSONObject doc = new JSONObject().put("blocks", new JSONArray().put(new JSONObject(quotes.toString())).put(new JSONObject(own.toString())));
+            ImageDownloads.save(doc, before, Collections.emptyMap(), "test", Collections.emptyMap(), new File(folder.getRoot(), name), (done, count) -> { });
+            assertEquals(name, doc.getJSONArray("blocks").getJSONObject(1).getString("file"));
+            assertEquals("0.png".equals(name) ? "1.gif" : "0.gif", doc.getJSONArray("blocks").getJSONObject(0).getString("file"));
+        }
     }
 
     @Test public void insecureImageUrlIsNotFetchedAndStaysAPlaceholder() throws Exception {

@@ -33,6 +33,8 @@ public final class SubscriptionsTest {
         JSONObject saved = new JSONObject("{blocks:[{kind:'text',text:'First.'}," + chart + "]}");
         assertEquals(-1, Subscriptions.firstChange(saved, new JSONObject("{blocks:[{kind:'text',text:'First, edited.'}," + quoted + "]}")));
         assertEquals(0, Subscriptions.firstChange(saved, new JSONObject("{blocks:[{kind:'text',text:'First, edited.'}," + chart + "," + quoted + "]}")));
+        JSONObject both = new JSONObject("{blocks:[{kind:'text',text:'First.'}," + quoted + "," + chart + "]}");
+        assertEquals(-1, Subscriptions.firstChange(both, new JSONObject("{blocks:[{kind:'text',text:'First, edited.'}," + quoted + "," + quoted + "]}")));
         // Older copies saved a quote's picture as the post's own.
         JSONObject older = new JSONObject("{blocks:[{kind:'text',text:'First.'}," + quoted.replace("ofQuote:true,", "").replace("large", "small") + "]}");
         assertEquals(0, Subscriptions.firstChange(older, new JSONObject("{blocks:[{kind:'text',text:'First, edited.'}," + quoted + "]}")));

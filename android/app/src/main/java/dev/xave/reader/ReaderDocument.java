@@ -13,7 +13,6 @@ import java.time.format.DateTimeParseException;
 import java.time.format.FormatStyle;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -415,7 +414,7 @@ final class ReaderDocument {
 
     /** Images in fresh to hold against those in saved. A quote's picture that saved lacks can't stand in for one of its own. */
     static int imageCount(JSONObject fresh, JSONObject saved) {
-        Set<String> had = new HashSet<>();
+        List<String> had = new ArrayList<>();
         JSONArray before = saved.optJSONArray("blocks"), after = fresh.optJSONArray("blocks");
         for (int i = 0; before != null && i < before.length(); ++i) {
             JSONObject block = before.optJSONObject(i);
@@ -424,7 +423,7 @@ final class ReaderDocument {
         int count = imageCount(fresh);
         for (int i = 0; after != null && i < after.length(); ++i) {
             JSONObject block = after.optJSONObject(i);
-            if (block != null && "image".equals(block.optString("kind")) && block.optBoolean("ofQuote") && !had.contains(imageKey(block.optString("url")))) --count;
+            if (block != null && "image".equals(block.optString("kind")) && block.optBoolean("ofQuote") && !had.remove(imageKey(block.optString("url")))) --count;
         }
         return count;
     }

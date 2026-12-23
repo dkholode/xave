@@ -10,6 +10,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
@@ -52,14 +53,18 @@ final class ImageDownloads {
      */
     static List<String> save(JSONObject doc, Map<String, String> cookies, String userAgent, Map<String, Long> stored, File into,
                      BiConsumer<Integer, Integer> progress) {
+        return save(doc, null, cookies, userAgent, stored, into, progress);
+    }
+
+    /** As above. An image that replaced, the copy this capture replaces, also has keeps its name there, which its highlight knows it by. */
+    static List<String> save(JSONObject doc, JSONObject replaced, Map<String, String> cookies, String userAgent, Map<String, Long> stored, File into,
+                     BiConsumer<Integer, Integer> progress) {
         JSONArray blocks = doc.optJSONArray("blocks");
         ArrayList<Integer> pictures = new ArrayList<>();
         for (int i=0; i<blocks.length(); i++) {
             JSONObject block = blocks.optJSONObject(i);
             if (block != null && "image".equals(block.optString("kind"))) pictures.add(i);
         }
-        // A quote's pictures come last, so the post's own keep the names their highlights know them by.
-        pictures.sort(java.util.Comparator.comparing(i -> blocks.optJSONObject(i).optBoolean("ofQuote")));
         int count = Math.min(MAX_IMAGES, pictures.size());
         Predicate<String> saved = stored::containsKey;
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIME_LIMIT_SECONDS);
@@ -78,8 +83,21 @@ final class ImageDownloads {
         }
         // The reader accepts names of up to three digits, so an image with none of those free stays missing.
         String[] stems = new String[count];
+        Map<String, ArrayDeque<String>> before = new HashMap<>();
+        JSONArray earlier = replaced == null ? null : replaced.optJSONArray("blocks");
+        for (int i=0; earlier != null && i<earlier.length(); i++) {
+            JSONObject block = earlier.optJSONObject(i);
+            String name = block == null ? "" : block.optString("file"), link = block == null ? "" : block.optString("url");
+            if (ReaderDocument.imageFile(name) && !link.isEmpty())
+                before.computeIfAbsent(ReaderDocument.imageKey(link), key -> new ArrayDeque<>()).add(name.substring(0, name.indexOf('.')));
+        }
         for (int n=0; n<count; n++) {
-            String stem = String.valueOf(n);
+            ArrayDeque<String> names = before.get(ReaderDocument.imageKey(blocks.optJSONObject(pictures.get(n)).optString("url")));
+            String stem = names == null ? null : names.poll();
+            if (stem != null && users.putIfAbsent(stem, n) == null) stems[n] = stem;
+        }
+        for (int n=0; n<count; n++) {
+            String stem = stems[n] != null ? stems[n] : String.valueOf(n);
             for (int k=0; stem != null && users.getOrDefault(stem, n) != n; k++) stem = k < 1000 ? String.valueOf(k) : null;
             if (stem != null) users.put(stem, n);
             stems[n] = stem;

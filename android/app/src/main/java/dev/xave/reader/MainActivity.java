@@ -1381,9 +1381,11 @@ public class MainActivity extends Activity {
         boolean light = !dark;
         File staging = staging();
         captures.execute(() -> {
+            JSONObject replaced = null;
             if (replaces != null) {
                 try {
-                    JSONArray posts = readSavedDocument(replaces).optJSONArray("fromPosts");
+                    replaced = readSavedDocument(replaces);
+                    JSONArray posts = replaced.optJSONArray("fromPosts");
                     if (posts != null) doc.put("fromPosts", posts);
                 } catch (Exception ignored) { }
             }
@@ -1421,7 +1423,7 @@ public class MainActivity extends Activity {
                 if (open) ui.postDelayed(early, images ? READER_WAIT_MS : 0);
                 // Folders earlier downloads left behind, when the app was killed or a late download wrote into one.
                 clear(staging.getParentFile());
-                List<String> downloaded = ImageDownloads.save(doc, cookies, userAgent, Collections.emptyMap(), staging,
+                List<String> downloaded = ImageDownloads.save(doc, replaced, cookies, userAgent, Collections.emptyMap(), staging,
                     (finished, count) -> runOnUiThread(() -> {
                         MainActivity now = onScreen.get();
                         if (open && now != null) now.showSavingProgress(file, finished, count);

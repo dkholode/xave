@@ -1140,7 +1140,8 @@ test('A quote on a signed-in page keeps its words and picture apart from the pos
 test('A quote does not take the words or picture of a post it quotes, and its handle is not read from its name', () => {
   const photo = (who, id, name) => `<a href="/${who}/status/${id}/photo/1"><div data-testid="tweetPhoto"><img src="https://pbs.twimg.com/media/${name}?format=jpg&name=small"></div></a>`;
   const inner = `<div role="link"><div data-testid="User-Name">June @june</div><time>Dec 3</time><div data-testid="tweetText">June wrote this</div>${photo('june', '30000000000000000003', 'JUNE')}</div>`;
-  const quote = `<div role="link"><div data-testid="User-Name"><span>Bob @work</span> <span>@bob</span></div><time>Dec 4</time>${photo('bob', '30000000000000000004', 'BOB')}${inner}</div>`;
+  const bare = `<article><div data-testid="tweetText">June wrote this</div>${photo('june', '30000000000000000003', 'JUNE')}</article>`;
+  const quote = `<div role="link"><div data-testid="User-Name"><span>Bob @work</span> <span>@bob</span></div><time>Dec 4</time>${photo('bob', '30000000000000000004', 'BOB')}${inner}${bare}</div>`;
   const f = fixture(signedIn(root, 'Alice wrote this', quote), threadUrl), doc = f.capture(); f.close();
   assert(!/June wrote|JUNE/.test(JSON.stringify(doc)), 'Gave a nested quote to the quote around it: ' + JSON.stringify(doc));
   assert(doc.blocks.some(b => b.ofQuote && b.url.includes('BOB')) && doc.blocks.some(b => b.url === 'https://x.com/bob/status/30000000000000000004'), 'Lost the quote or its link: ' + JSON.stringify(doc.blocks));
@@ -1151,6 +1152,8 @@ test('A quote inside a short signed-in X Article is kept as a quote and counts a
   const doc = f.capture(); f.close();
   assert(!doc.blocks?.some(b => b.text.includes('June wrote')) && doc.quotes?.[0].author === 'june', 'Gave the quote to the Article: ' + JSON.stringify(doc));
   assert(doc.quotes[0].text === words + ' 🎉', 'Lost the emoji: ' + doc.quotes[0].text);
+  const brief = xArticle('Notes', `<p>${'An intro of some length. '.repeat(4).slice(0, 89)}</p><div role="link"><div data-testid="User-Name">June @june</div><time>Dec 3</time><div data-testid="tweetText">Great!</div></div>`);
+  assert(!brief.capture().error, 'Refused an Article for its short quote'); brief.close();
 });
 test('A quoted video is saved once, as a still that links to the post showing it', () => {
   const quote = '<div role="link"><div data-testid="User-Name">June @june</div><time>Dec 3</time><video poster="https://pbs.twimg.com/media/CLIP.jpg"></video><img src="https://pbs.twimg.com/media/CLIP?format=jpg&name=small"></div>';

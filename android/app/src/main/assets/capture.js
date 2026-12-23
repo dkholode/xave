@@ -721,7 +721,9 @@
   function quoteBlocks(quote, from = source) {
     const post = link => link && new URL(link.getAttribute('href'), source).href.match(/\/([^/]+)\/status\/(\d+)/);
     // A post the quoted one quotes isn't its author's.
-    const nested = [...quote.querySelectorAll(quoteBox)].concat([...quote.querySelectorAll('article')].filter(a => quote.contains(a.parentElement.closest('article'))));
+    const who = quote.querySelector('[data-testid="User-Name"]');
+    const nested = [...quote.querySelectorAll(quoteBox)].concat([...quote.querySelectorAll('article')]
+      .filter(a => quote.contains(a.parentElement.closest('article')) || who && !a.contains(who)));
     const own = selector => [...quote.querySelectorAll(selector)].filter(el => !nested.some(inner => inner.contains(el)));
     // A display name can hold an @ too, but the handle comes after it.
     const named = [...(own('[data-testid="User-Name"]')[0]?.innerText || '').matchAll(/@(\w{1,15})/g)].pop()?.[1];
@@ -738,7 +740,7 @@
     if (text) placeholder.quoted = {...(handle ? {author: handle} : {}), text, ...(placeholder.url ? {url: placeholder.url} : {})};
     // Its pictures are marked as the quote's, so the reader draws them with its words. X can lay a video's still over it.
     const file = src => src.replace(/^https:\/\/[^/]+|[?#].*$|\.\w+(?=$|[?#])/g, '');
-    const stills = own('video').map(video => file(video.poster));
+    const stills = own('video').filter(visible).map(video => file(video.poster));
     const pictures = own('img[src^="https://pbs.twimg.com/media/"], video').filter(el => visible(el) && !(el.tagName === 'IMG' && stills.includes(file(el.src))))
       .map(el => ({...(el.tagName === 'VIDEO' ? media(el, placeholder.url || from) : image(el)), ofQuote: true}));
     return [placeholder, ...pictures];
@@ -1081,7 +1083,7 @@
   // notes Xave adds for embeds don't count either, so a post of unloaded embeds waits for its text. A table counts only
   // its cells, not its caption or the tabs and line breaks between them, so a table of empty cells still loading waits too.
   const readable = result => result.blocks.filter(b => isX ? b.kind !== 'image' : b.kind === 'code' || b.kind === 'table' || b.runs)
-    .map(b => b.kind === 'table' ? b.rows.flat().map(cell => cell.text).join('') : b.quoted?.text || b.text || '').join('').length;
+    .map(b => b.kind === 'table' ? b.rows.flat().map(cell => cell.text).join('') : b.quoted?.text.length > b.text.length ? b.quoted.text : b.text || '').join('').length;
   // Polled by the app so the capture screen can say how much of the thread has loaded, and so it can
   // save without a tap once the linked post or the Article's text stops changing.
   function summary() {
