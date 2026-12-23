@@ -932,9 +932,11 @@ final class ReaderDocument {
     static String quotation(JSONObject document, JSONObject block) {
         JSONArray quotes = document.optJSONArray("quotes");
         JSONObject quote = quotes == null ? null : quotes.optJSONObject(block.optInt("quote", -1));
-        if (quote == null || quote.optString("text").isEmpty()) return "";
-        String author = quote.optString("author");
-        return (author.isEmpty() ? "Quoted post" : "@" + author) + "\n" + quote.optString("text");
+        if (quote == null) return "";
+        String author = quote.optString("author"), text = quote.optString("text");
+        // A quote of only a picture still says whose it is.
+        if (text.isEmpty()) return author.isEmpty() ? "" : "@" + author;
+        return (author.isEmpty() ? "Quoted post" : "@" + author) + "\n" + text;
     }
 
     /** Consecutive list items share open lists, so screen readers announce them as lists; other blocks close every open list. */

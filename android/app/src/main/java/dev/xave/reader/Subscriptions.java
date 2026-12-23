@@ -125,19 +125,25 @@ final class Subscriptions {
         return Passages.text(new JSONObject(body));
     }
 
-    /** Whether after has a cut off post that before may hold more of: any but one before holds the same words of. */
+    /** Whether after has a cut off post that before may hold more of: any but one before holds as the same words. */
     private static boolean cutsShort(JSONObject before, JSONObject after) {
         if (!after.optBoolean("cut")) return false;
         Set<String> had = new HashSet<>();
         JSONArray saved = before.optJSONArray("blocks"), blocks = after.optJSONArray("blocks");
-        for (int i = 0; saved != null && i < saved.length(); i++) {
+        // Each post ends with its link, which tells it from another that starts with the same words.
+        String post = "";
+        for (int i = saved == null ? -1 : saved.length() - 1; i >= 0; i--) {
             JSONObject block = saved.optJSONObject(i);
-            if (block != null) had.add(block.optString("text"));
+            if (block == null) continue;
+            if ("link".equals(block.optString("kind"))) post = block.optString("url");
+            had.add(post + "\n" + block.optString("text"));
         }
-        for (int i = 1; blocks != null && i < blocks.length(); i++) {
-            JSONObject block = blocks.optJSONObject(i), post = blocks.optJSONObject(i - 1);
-            if (block != null && "[Post cut off — see original]".equals(block.optString("text"))
-                && (post == null || !had.contains(post.optString("text")))) return true;
+        for (int i = 0; blocks != null && i < blocks.length(); i++) {
+            JSONObject block = blocks.optJSONObject(i), words = i == 0 ? null : blocks.optJSONObject(i - 1);
+            if (block == null || !"[Post cut off — see original]".equals(block.optString("text"))) continue;
+            // A post none of whose words came has only this line.
+            if (words == null || !"text".equals(words.optString("kind"))) words = block;
+            if (!had.contains(block.optString("url") + "\n" + words.optString("text"))) return true;
         }
         return false;
     }

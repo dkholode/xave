@@ -49,6 +49,10 @@ public final class ReaderDocumentTest {
         String html = ReaderDocument.html(doc, name -> null);
         int open = html.indexOf("<blockquote>"), picture = html.indexOf("Quoted chart");
         assertTrue(open >= 0 && open < picture && picture < html.indexOf("</blockquote>"));
+        // Its author's name goes above it when the page gave one.
+        doc.put("quotes", new JSONArray().put(new JSONObject().put("author", "june").put("text", ""))).getJSONArray("blocks").getJSONObject(0).put("quote", 0);
+        html = ReaderDocument.html(doc, name -> null);
+        assertTrue(html.indexOf("<blockquote>") < html.indexOf("@june") && html.indexOf("@june") < html.indexOf("Quoted chart"));
     }
 
     @Test public void savedArticleKeepsTheShortLinkThatOpenedItFromAThread() throws Exception {

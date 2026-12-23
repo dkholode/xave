@@ -19,6 +19,7 @@ import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -133,16 +134,82 @@ final class DocumentFiles {
     }
 
     /**
+     * Gives each new picture in staging that is byte for byte one old stored in images that one's name, which highlights
+     * know it by, for a picture whose address changed or, once saved inline, is gone. Returns all the names in staging.
+     */
+    static List<String> matchNames(JSONObject old, JSONObject doc, File staging, File images, List<String> names) throws Exception {
+        Set<String> free = new LinkedHashSet<>(), used = new HashSet<>();
+        JSONArray before = old.getJSONArray("blocks"), blocks = doc.getJSONArray("blocks");
+        for (int i = 0; i < before.length(); i++) {
+            JSONObject block = before.optJSONObject(i);
+            if (block == null) continue;
+            String name = block.optString("file");
+            if (ReaderDocument.imageFile(name) && new File(images, name).isFile()) free.add(name);
+            used.add(stem(name));
+            used.add(stem(block.optString("clip")));
+        }
+        for (String name : names) used.add(stem(name));
+        for (int i = 0; i < blocks.length(); i++) {
+            JSONObject block = blocks.optJSONObject(i);
+            // A picture that didn't download keeps the name noted for it.
+            if (block == null || !block.has("stem")) continue;
+            used.add(block.optString("stem"));
+            free.removeIf(name -> stem(name).equals(block.optString("stem")));
+        }
+        List<String> loose = new ArrayList<>();
+        for (String name : names) {
+            if (!ReaderDocument.imageFile(name)) continue;
+            if (free.contains(name) && (samePicture(old, doc, name) || sameBytes(new File(staging, name), new File(images, name)))) free.remove(name);
+            else loose.add(name);
+        }
+        Map<String, String> renamed = new HashMap<>();
+        for (String name : loose) for (String stored : free) {
+            if (!sameBytes(new File(staging, name), new File(images, stored))) continue;
+            renamed.put(name, stored);
+            free.remove(stored);
+            break;
+        }
+        if (renamed.isEmpty()) return names;
+        // Another new picture with a name given away takes an unused one.
+        for (String stored : new ArrayList<>(renamed.values())) {
+            if (!names.contains(stored) || renamed.containsKey(stored)) continue;
+            int n = 0;
+            while (used.contains(String.valueOf(n))) n++;
+            if (n > 999) return names;
+            used.add(String.valueOf(n));
+            renamed.put(stored, n + stored.substring(stored.lastIndexOf('.')));
+        }
+        // Two can trade names, so all step aside first.
+        for (String name : renamed.keySet()) Files.move(new File(staging, name).toPath(), new File(staging, name + ".renamed").toPath());
+        for (Map.Entry<String, String> name : renamed.entrySet())
+            Files.move(new File(staging, name.getKey() + ".renamed").toPath(), new File(staging, name.getValue()).toPath());
+        for (int i = 0; i < blocks.length(); i++) {
+            JSONObject block = blocks.optJSONObject(i);
+            if (block != null && renamed.containsKey(block.optString("file"))) block.put("file", renamed.get(block.optString("file")));
+        }
+        List<String> all = new ArrayList<>();
+        for (String name : names) all.add(renamed.getOrDefault(name, name));
+        return all;
+    }
+
+    private static String stem(String name) { return name.replaceFirst("\\..*", ""); }
+
+    private static boolean sameBytes(File one, File other) throws IOException {
+        return one.length() == other.length() && Arrays.equals(Files.readAllBytes(one.toPath()), Files.readAllBytes(other.toPath()));
+    }
+
+    /**
      * Renames the files in staging whose names in images belong to other pictures, since a refreshed capture must never
-     * overwrite those while the current article still shows them. The same picture keeps its name, which highlights know it by.
+     * overwrite those while the current article still shows them. A blog can put another picture at the same address, but
+     * X never does, so there one in another size keeps its name, which highlights know it by.
      */
     static List<String> newNames(JSONObject old, JSONObject doc, File staging, File images, List<String> names) throws Exception {
         List<String> renamed = new ArrayList<>();
         int n = 999;
         org.json.JSONArray blocks = doc.getJSONArray("blocks");
         for (String name : names) {
-            if (!new File(images, name).exists() || samePicture(old, doc, name)
-                || Arrays.equals(Files.readAllBytes(new File(staging, name).toPath()), Files.readAllBytes(new File(images, name).toPath()))) {
+            if (!new File(images, name).exists() || onX(doc, name) && samePicture(old, doc, name)
+                || sameBytes(new File(staging, name), new File(images, name))) {
                 renamed.add(name);
                 continue;
             }
@@ -167,6 +234,12 @@ final class DocumentFiles {
         Set<String> had = addresses(old, name);
         had.retainAll(addresses(doc, name));
         return !had.isEmpty();
+    }
+
+    private static boolean onX(JSONObject doc, String name) {
+        Set<String> found = addresses(doc, name);
+        found.removeIf(link -> link.startsWith("https://pbs.twimg.com/media/"));
+        return found.isEmpty();
     }
 
     private static Set<String> addresses(JSONObject doc, String name) {

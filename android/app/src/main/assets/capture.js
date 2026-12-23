@@ -733,7 +733,7 @@
     // A display name can hold an @ too, but the handle comes after it.
     const named = [...(own('[data-testid="User-Name"]')[0]?.innerText || '').matchAll(/@(\w{1,15})/g)].pop()?.[1];
     const pictured = post(own('[data-testid="tweetPhoto"]')[0]?.closest('a[href*="/status/"]'));
-    const quotedMatch = post(own('time')[0]?.closest('a') || own('a[href*="ct=engagement_view_post"]')[0])
+    const quotedMatch = post(own('time')[0]?.closest('a') || own('a[href*="ct=engagement_view_post"]')[0] || own('a[href*="/status/"][id$="-time"]')[0])
       || (named && pictured?.[1].toLowerCase() === named.toLowerCase() ? pictured : null);
     const placeholder = {kind:'text', text:'[Quoted post — see original]'};
     quoteSizes.set(placeholder, clean(quote.innerText).length);
@@ -743,12 +743,13 @@
     const words = own('[data-testid="tweetText"], [dir="auto"].whitespace-pre-wrap')[0];
     const text = words && visible(words) ? without(clean(moreIn(words)?.innerText), wordsOf(words)) : '';
     const handle = quotedMatch ? quotedMatch[1] : named;
-    if (text) placeholder.quoted = {...(handle ? {author: handle} : {}), text, ...(placeholder.url ? {url: placeholder.url} : {})};
     // Its pictures are marked as the quote's, so the reader draws them with its words. X can lay a video's still over it.
     const file = src => src.replace(/^https:\/\/[^/]+|[?#].*$|\.\w+(?=$|[?#])/g, '');
     const stills = own('video').filter(visible).map(video => file(video.poster));
     const pictures = own('img[src^="https://pbs.twimg.com/media/"], video').filter(el => visible(el) && !(el.tagName === 'IMG' && stills.includes(file(el.src))))
       .map(el => ({...(el.tagName === 'VIDEO' ? media(el, placeholder.url || from) : image(el)), ofQuote: true}));
+    // A quote can be only a picture, which still says whose it is.
+    if (text || handle && pictures.length) placeholder.quoted = {...(handle ? {author: handle} : {}), text, ...(placeholder.url ? {url: placeholder.url} : {})};
     return [placeholder, ...pictures];
   }
   // A saved document lists quoted posts in quotes, and each placeholder names its own by its index there as quote.
@@ -844,11 +845,14 @@
         if (body) blocks[0] = kept; else blocks.unshift(kept);
         body = kept;
       }
-      const cut = cutAt !== null && body.text.length <= cutAt;
+      // A button without any text means the words are still to come, even once the click takes the button away.
+      const cut = cutAt !== null ? body.text.length <= cutAt : !body && (!!before?.cut || !!more && visible(more));
       posts.set(match[2], {id: match[2], blocks, body, original, cutAt, cut});
       last = card;
-      // X can draw the button anew while it loads the text, so a post's button is clicked once per capture, not each one drawn.
-      if (cut && more && !clicked.has(match[2])) { clicked.add(match[2]); more.click(); }
+      // X can draw the button anew while it loads the text, so a post's button is clicked once per capture, not each one drawn,
+      // and once more if the first click came before any text.
+      const press = match[2] + (body ? '' : ' without text');
+      if (cut && more && !clicked.has(press)) { clicked.add(press); more.click(); }
     });
   }
 
@@ -894,7 +898,7 @@
     const size = el => clean(el.innerText).length;
     const notes = new Set(isX ? [] : root.querySelectorAll('aside:not(.starlight-aside)'));
     const asides = new Set([...notes].filter(aside =>
-      /newsletter|promo|sponsor|ecom|pull-?quote|related|authors?\b|after-entry|affiliate/i.test(aside.className + ' ' + aside.id)
+      /newsletter|promo|sponsor|ecom|pull-?quote|related|authors?\b(?!-(?:note|tip|comment)s?\b)|after-entry|affiliate/i.test(aside.className + ' ' + aside.id)
       || aside.matches(meteredGate) || aside.querySelector(meteredGate + ', [class*="pullquote" i], [class*="pull-quote" i], input[type="email"]') || ![...aside.parentElement.children].some(el => el.tagName === 'P' && size(el))
       || [...aside.querySelectorAll('a')].reduce((sum, link) => sum + size(link), 0) > .7 * size(aside)));
     // Tom's Hardware hides most of an article's text from screen readers while it shows on the page.
@@ -912,7 +916,7 @@
     const bodies = outermost(part || isX || substack || root.tagName !== 'ARTICLE' ? [] : [...root.querySelectorAll(several ? blogBody + ', #article-body' : blogBody)].filter(el => shown(el) && (!several || el.closest('article') === root)));
     const body = bodies.length === 1 ? bodies[0] : null;
     let pending = [], pendingContext = {}, skippedTitle = false;
-    let lastListBlock = null, lastListContext = null;
+    let lastListBlock = null, lastListContext = null, itemNotes = null;
     function flush() {
       while (pending.length && !pending[0].text.trim()) pending.shift();
       while (pending.length && !pending[pending.length-1].text.trim()) pending.pop();
@@ -997,12 +1001,15 @@
       if (node.nodeType !== Node.ELEMENT_NODE || node.matches(excluded) && !questions.includes(node) || asides.has(node) || cards.includes(node) && !(widened && core.contains(node)) || !visible(node)) return;
       // Marked, since a site can show its asides before the rest of the page: only the text and pictures beside them tell
       // how much of an article a capture has.
-      if (notes.delete(node)) {
+      if (notes.has(node)) {
+        // One in a list item comes after it, so the item stays whole under its one marker.
+        if (itemNotes) { itemNotes.push(node); return; }
+        notes.delete(node);
         flush();
-        lastListBlock = null;
-        const from = blocks.length;
-        walk(node, context.kind === 'listItem' ? {kind: 'text'} : context, marks);
+        const from = blocks.length, outerCut = cut;
+        walk(node, context, marks);
         flush();
+        cut = outerCut;
         blocks.slice(from).forEach(block => { block.aside = true; });
         return;
       }
@@ -1046,8 +1053,12 @@
         [...node.children].forEach(li => {
           if (li.tagName !== 'LI') return;
           if (li.hasAttribute('value')) number = Number(li.getAttribute('value')) || number;
+          const outer = itemNotes, inside = itemNotes = [];
           walk(li, {kind:'listItem', depth, marker:tag === 'OL' ? (number++) + '.' : '•'});
           flush();
+          itemNotes = null;
+          inside.forEach(note => walk(note));
+          itemNotes = outer;
         });
         return;
       }
@@ -1086,8 +1097,12 @@
     }
     // The line under a post's title sits above its body. It carries no runs, so it doesn't count as loaded text.
     if (final && !isX && !part) {
-      const underTitle = el => clean([...document.querySelectorAll('h1, h2, h3')].filter(h => h !== el && visible(h)
-        && h.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING).pop()?.innerText) === title;
+      // An <article> without its title in it is named by the tab, which can add the site's name after the title above it.
+      const underTitle = el => {
+        const above = [...document.querySelectorAll('h1, h2, h3')].filter(h => h !== el && visible(h) && h.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING).pop();
+        const name = clean(above?.innerText);
+        return name === title || !!name && above === h1s[0] && h1s.length === 1 && title.startsWith(name) && /^\s*[|·•:–—-]\s/.test(title.slice(name.length));
+      };
       const lines = [...document.querySelectorAll(substack ? '.post-header .subtitle, .dt-post-header-subtitle' : '.standfirst')].filter(el => !root.contains(el)
         && !el.closest('a, aside, ' + pageChrome) && [null, root.closest('article')].includes(el.closest('article')) && visible(el) && (substack || underTitle(el))
         && el.compareDocumentPosition(root) & Node.DOCUMENT_POSITION_FOLLOWING);
@@ -1151,7 +1166,7 @@
     if (status && !document.querySelector(articleView)) {
       if (!posts.has(status[2])) return JSON.stringify({error: 'The linked post isn\'t loaded. Open it, then try again.'});
       if (Date.now() < openUntil && [...posts.values()].some(p => p.cut)) return JSON.stringify({pending: true});
-      const shown = p => p.cut && p.body ? [p.body, {kind: 'text', text: '[Post cut off — see original]', url: p.original}, ...p.blocks.slice(1)] : p.blocks;
+      const shown = p => p.cut ? [...(p.body ? [p.body] : []), {kind: 'text', text: '[Post cut off — see original]', url: p.original}, ...p.blocks.slice(p.body ? 1 : 0)] : p.blocks;
       // Snowflake IDs sort chronologically without floating-point precision loss.
       const ordered = [...posts.values()].sort((a,b) => a.id.length-b.id.length || a.id.localeCompare(b.id));
       return JSON.stringify(withQuotes({title: '@' + author + ' · ' + ordered.length + (ordered.length === 1 ? ' post' : ' posts'),

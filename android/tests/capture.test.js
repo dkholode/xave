@@ -268,15 +268,25 @@ test('A tip between the paragraphs of a post stays, and a box of links, a signup
   assert(!/Related stories|first agent|weekly mail|community|our sponsor|said twice|read on|Cell note/.test(JSON.stringify(doc.blocks)), 'Saved a site box');
   f.close();
 });
-test('A tip inside a list step is kept apart from the step', () => {
-  const f = fixture(`${feed}<article><h1>Post</h1><p>${paragraph}</p><ol><li><p>Install the tool.</p><aside>Tip: Use the beta.</aside></li><li><p>Run it.</p></li></ol></article>`, 'https://example.org/blog/steps');
+test('A tip inside a list step comes after the step, which stays whole', () => {
+  const f = fixture(`${feed}<article><h1>Post</h1><p>${paragraph}</p><ol><li><p>Install the tool.</p><aside>Tip: Use the beta.</aside><p>Restart.</p></li><li><p>Run it.</p></li></ol></article>`, 'https://example.org/blog/steps');
   const steps = f.capture().blocks.slice(1).map(b => [b.marker || '', b.text, !!b.aside].join('|')).join(); f.close();
-  assert(steps === '1.|Install the tool.|false,|Tip: Use the beta.|true,2.|Run it.|false', 'Wrong steps: ' + steps);
+  assert(steps === '1.|Install the tool.\n\nRestart.|false,|Tip: Use the beta.|true,2.|Run it.|false', 'Wrong steps: ' + steps);
 });
 test('The closing invitation to subscribe goes when an aside follows it', () => {
   const f = fixture(`${feed}<article><h1>Post</h1><p>${paragraph}</p><p><a href="/subscribe">Subscribe to my newsletter</a> for more.</p><aside>Thanks to Dana for reading drafts.</aside></article>`, 'https://example.org/blog/thanks');
   const texts = f.capture().blocks.map(b => b.text); f.close();
   assert(texts.length === 2 && texts[1] === 'Thanks to Dana for reading drafts.', 'Wrong ending: ' + JSON.stringify(texts.slice(1)));
+});
+test('A label in a note after the closing invitation does not bring the invitation back', () => {
+  const f = fixture(`${feed}<article><h1>Post</h1><p>${paragraph}</p><p><a href="/subscribe">Subscribe to my newsletter</a> for more.</p><aside>Thanks to <a href="https://example.com/">Dana<span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)">(opens in a new tab)</span></a> for reading drafts of this.</aside></article>`, 'https://example.org/blog/thanks');
+  const texts = f.capture().blocks.map(b => b.text); f.close();
+  assert(texts.length === 2 && texts[1] === 'Thanks to Dana for reading drafts of this.', 'Wrong ending: ' + JSON.stringify(texts.slice(1)));
+});
+test('A note the author names as theirs stays, and the box about the author goes', () => {
+  const f = fixture(`${feed}<article><h1>Post</h1><p>${paragraph}</p><aside class="author-note">I was wrong about this.</aside><p>${paragraph}</p><aside class="authors-note">So was Dana.</aside><p>${paragraph}</p><aside class="author-bio">Lee writes about tools.</aside></article>`, 'https://example.org/blog/notes');
+  const notes = f.capture().blocks.filter(b => b.aside).map(b => b.text).join('|'); f.close();
+  assert(notes === 'I was wrong about this.|So was Dana.', 'Wrong notes: ' + notes);
 });
 test('A related story in an aside does not replace the post around it', () => {
   const f = fixture(`${feed}<article><h1>Post</h1><p>${paragraph}</p><aside class="related"><div class="post-content"><p>Another story.</p></div></aside><p>The conclusion.</p></article>`, 'https://example.org/blog/related');
@@ -1193,6 +1203,22 @@ test('An anonymous page saves a post that quotes another', () => {
   assert(doc.blocks?.[0].text === 'Alice wrote this', 'Did not save the post: ' + JSON.stringify(doc));
   assert(JSON.stringify(doc.quotes) === JSON.stringify([{author: 'june', text: 'June wrote this', url: 'https://x.com/june/status/30000000000000000003'}]), 'Wrong quote: ' + JSON.stringify(doc.quotes));
 });
+test('A quote of only a picture or video keeps its author', () => {
+  const photo = '<a href="/june/status/30000000000000000003/photo/1"><div data-testid="tweetPhoto"><img src="https://pbs.twimg.com/media/JUNE?format=jpg&name=small"></div></a>';
+  const video = '<video style="width:200px;height:200px" poster="https://pbs.twimg.com/amplify_video_thumb/1/img/A.jpg"></video>';
+  for (const media of [photo, video]) {
+    const f = fixture(signedIn(root, 'Alice wrote this', `<div role="link"><div data-testid="User-Name">June @june</div><time>Dec 3</time>${media}</div>`), threadUrl);
+    const doc = f.capture(); f.close();
+    const at = doc.blocks.findIndex(b => b.quote === 0);
+    assert(doc.quotes?.[0].author === 'june' && doc.blocks[at + 1].ofQuote, 'Lost whose picture it is: ' + JSON.stringify(doc));
+  }
+});
+test('An anonymous quote on a desktop is named by its time link', () => {
+  const words = text => `<div dir="auto" class="whitespace-pre-wrap"><span>${text}</span></div>`;
+  const f = fixture(`<article>${words('Alice wrote this')}<div role="link"><article>${words('June wrote this')}<a id="q-time" href="/june/status/30000000000000000003">Dec 4</a></article></div><a href="/alice/status/${root}" aria-current="page">Dec 5</a></article>`, threadUrl);
+  const doc = f.capture(); f.close();
+  assert(doc.quotes?.[0].author === 'june', 'Lost the author: ' + JSON.stringify(doc.quotes));
+});
 test('An anonymous quote is saved without the button of its long post', () => {
   const link = (who, id) => `<a href="https://m.x.com/${who}/status/${id}?ct=engagement_view_post">Dec 4</a>`;
   const words = (text, more = '') => `<div dir="auto" class="whitespace-pre-wrap"><span>${text}</span>${more}</div>`;
@@ -1249,6 +1275,17 @@ test('A post drawn before its text saves once the text is there', () => {
   const doc = f.capture(); f.close();
   assert(doc.blocks?.[0].text === 'All of it' && !doc.cut, 'Did not save it: ' + JSON.stringify(doc));
 });
+const photographed = '<div data-testid="tweetPhoto"><img style="width:200px;height:200px" src="https://pbs.twimg.com/media/CARD?name=small"></div>';
+testAsync('A long post whose text comes only once its button is clicked is saved whole', async () => {
+  const f = fixture(signedIn(root, '', showMore + photographed), threadUrl);
+  const doc = await settled(f);
+  assert(doc.blocks?.[0].text === 'It rose from 7.5% to 30%.' && !doc.cut, 'Did not wait for its text: ' + JSON.stringify(doc));
+});
+testAsync('A post whose text never comes says so', async () => {
+  const f = fixture(signedIn(root, '', '<button data-testid="tweet-text-show-more-link">Show more</button>' + photographed), threadUrl);
+  const doc = await settled(f);
+  assert(doc.cut === true && doc.blocks[0].text === '[Post cut off — see original]' && doc.blocks[1].kind === 'image', 'Saved it without a word: ' + JSON.stringify(doc));
+});
 test('Only the button that opens a long post is pressed', () => {
   const f = fixture(`<article><div dir="auto" class="whitespace-pre-wrap"><span>All of it</span><button onclick="this.dataset.pressed = 1">Translate post</button></div><a href="/alice/status/${root}"><time datetime="2026-12-04">Today</time></a></article>`, threadUrl);
   const doc = f.capture(), pressed = f.doc.querySelector('[data-pressed]'); f.close();
@@ -1268,6 +1305,12 @@ test('The line under a title is saved above the post', () => {
   const declared = body => fixture(`<meta property="og:type" content="article"><div><h1>Reviews</h1><p class="standfirst">Reverts fell by two thirds.</p></div><div class="prose">${body}</div><div><p>Next post</p></div>`);
   const f = declared(`<p>${paragraph}</p>`);
   assert(f.capture().blocks[0].text === 'Reverts fell by two thirds.', 'Lost the standfirst'); f.close();
+  // The tab can name the site after the title, or the site before the post, whose name isn't the post's title.
+  for (const [name, tab, kept] of [['Tools', 'Tools | Example', true], ['Example', 'Tools | Example', false]]) {
+    const above = fixture(`${feed}<header><h1>${name}</h1><p class="standfirst">What we use.</p></header><article><p>${paragraph}</p></article>`, 'https://example.org/blog/tools');
+    above.doc.title = tab;
+    assert((above.capture().blocks[0].text === 'What we use.') === kept, 'Wrong line under ' + name); above.close();
+  }
   const repeated = declared(`<p>Reverts fell by two thirds.</p><p>${paragraph}</p>`);
   assert(repeated.capture().blocks.filter(b => b.text === 'Reverts fell by two thirds.').length === 1, 'Saved the line twice'); repeated.close();
   const teaser = fixture(`<meta property="og:type" content="article"><div><h1>School budget</h1><h3>Fire downtown</h3><p class="standfirst">Crews worked all night.</p></div><div class="prose"><p>${paragraph}</p></div>`);

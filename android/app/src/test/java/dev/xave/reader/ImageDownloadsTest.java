@@ -49,7 +49,8 @@ public final class ImageDownloadsTest {
 
     /** Saves fresh over before and returns each picture's name, or the empty string for one that has no file. */
     private List<String> recapture(JSONObject before, JSONObject fresh) throws Exception {
-        ImageDownloads.save(fresh, before, Collections.emptyMap(), "test", Collections.emptyMap(), folder.newFolder(), (done, count) -> { });
+        if (before != null) ImageDownloads.plan(fresh, before);
+        ImageDownloads.save(fresh, Collections.emptyMap(), "test", Collections.emptyMap(), folder.newFolder(), (done, count) -> { });
         List<String> names = new ArrayList<>();
         for (int i = 0; i < fresh.getJSONArray("blocks").length(); i++) names.add(fresh.getJSONArray("blocks").getJSONObject(i).optString("file"));
         return names;
@@ -79,11 +80,26 @@ public final class ImageDownloadsTest {
         List<String> names = recapture(null, doc);
         assertEquals("", names.get(0));
         assertEquals("199.png", names.get(200));
+        // The one past the limit isn't an image to try again.
+        doc.getJSONArray("blocks").getJSONObject(0).put("url", "https://example.org/quote.png");
+        assertEquals(0, ImageDownloads.retryable(doc, name -> true));
     }
 
     @Test public void aNewImageDoesNotTakeTheNameOfOneThatIsGone() throws Exception {
         JSONObject saved = pictures(picture("https://localhost:1/one.png").put("file", "0.png"), picture("https://localhost:1/gone.png").put("file", "1.png"));
         assertEquals(Arrays.asList("2.gif", ""), recapture(saved, pictures(picture(GIF).put("aside", true), picture("https://localhost:1/one.png"))));
+    }
+
+    @Test public void aCopyStoredBeforeItsImagesDownloadAlreadyKnowsTheirNames() throws Exception {
+        JSONObject saved = pictures(picture("https://localhost:1/one.png").put("file", "0.png"), picture("https://localhost:1/two.png").put("file", "1.png"));
+        JSONObject fresh = pictures(picture("https://localhost:1/new.png"), picture("https://localhost:1/two.png"));
+        ImageDownloads.plan(fresh, saved);
+        // Android closes Xave here, and the images download from the stored text on a retry.
+        JSONObject stored = new JSONObject(fresh.toString());
+        for (int i = 0; i < 2; i++) stored.getJSONArray("blocks").getJSONObject(i).put("url", PNG);
+        ImageDownloads.save(stored, Collections.emptyMap(), "test", Collections.emptyMap(), folder.newFolder(), (done, count) -> { });
+        assertEquals("2.png", stored.getJSONArray("blocks").getJSONObject(0).getString("file"));
+        assertEquals("1.png", stored.getJSONArray("blocks").getJSONObject(1).getString("file"));
     }
 
     @Test public void insecureImageUrlIsNotFetchedAndStaysAPlaceholder() throws Exception {

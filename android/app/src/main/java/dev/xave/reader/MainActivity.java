@@ -1342,11 +1342,11 @@ public class MainActivity extends Activity {
                             && ReaderDocument.imageCount(doc, saved) >= ReaderDocument.imageCount(saved)) {
                         save(doc, cookies, userAgent, replaces, token);
                     } else if (token != generation) {
-                        save(doc, cookies, userAgent, null, token);
+                        save(doc, cookies, userAgent, null, replaces, token, null, null);
                     } else {
                         show(new AlertDialog.Builder(this)
                             .setTitle("Replace saved copy?").setMessage("Your saved copy has " + size(saved, saved) + ". This capture has " + size(doc, saved) + ".")
-                            .setNegativeButton("Keep both", (d,w) -> save(doc, cookies, userAgent, null, token))
+                            .setNegativeButton("Keep both", (d,w) -> save(doc, cookies, userAgent, null, replaces, token, null, null))
                             .setPositiveButton("Replace", (d,w) -> save(doc, cookies, userAgent, replaces, token))
                             .setOnCancelListener(d -> busy = false));
                     }
@@ -1362,15 +1362,16 @@ public class MainActivity extends Activity {
     }
 
     private void save(JSONObject doc, Map<String, String> cookies, String userAgent, File replaces, int token) {
-        save(doc, cookies, userAgent, replaces, token, null, null);
+        save(doc, cookies, userAgent, replaces, replaces, token, null, null);
     }
 
     /**
      * Downloads the images and writes the capture. It finishes even if you leave the screen, so no save is lost silently.
      * With written, it saves in the background, as an import does, and tells written the stored file, or null when the
-     * text couldn't be stored. queued is a shared link whose post this is, noted on the queue with the file it saves as.
+     * text couldn't be stored. earlier is the copy it replaces or joins, whose highlights both share, so an image in both
+     * gets the same name. queued is a shared link whose post this is, noted on the queue with the file it saves as.
      */
-    private void save(JSONObject doc, Map<String, String> cookies, String userAgent, File replaces, int screenToken,
+    private void save(JSONObject doc, Map<String, String> cookies, String userAgent, File replaces, File earlier, int screenToken,
             java.util.function.Consumer<File> written, String queued) {
         boolean open = written == null;
         int token = open ? screenToken : -1;
@@ -1381,14 +1382,17 @@ public class MainActivity extends Activity {
         boolean light = !dark;
         File staging = staging();
         captures.execute(() -> {
-            JSONObject replaced = null;
-            if (replaces != null) {
+            JSONObject before = null;
+            if (earlier != null) {
                 try {
-                    replaced = readSavedDocument(replaces);
-                    JSONArray posts = replaced.optJSONArray("fromPosts");
-                    if (posts != null) doc.put("fromPosts", posts);
+                    before = readSavedDocument(earlier);
+                    JSONArray posts = before.optJSONArray("fromPosts");
+                    if (posts != null && replaces != null) doc.put("fromPosts", posts);
+                    // Stored with the text, so images a save stopped by Android still lacks get these names on a retry.
+                    ImageDownloads.plan(doc, before);
                 } catch (Exception ignored) { }
             }
+            JSONObject shared = before;
             File file = new File(library(), UUID.randomUUID() + ".json");
             // Noted before the post is written, so a link whose save Android cuts short still resumes this post's links.
             if (queued != null) try { new ShareQueue(getFilesDir()).stored(queued, file); } catch (Exception ignored) { }
@@ -1423,7 +1427,7 @@ public class MainActivity extends Activity {
                 if (open) ui.postDelayed(early, images ? READER_WAIT_MS : 0);
                 // Folders earlier downloads left behind, when the app was killed or a late download wrote into one.
                 clear(staging.getParentFile());
-                List<String> downloaded = ImageDownloads.save(doc, replaced, cookies, userAgent, Collections.emptyMap(), staging,
+                List<String> downloaded = ImageDownloads.save(doc, cookies, userAgent, Collections.emptyMap(), staging,
                     (finished, count) -> runOnUiThread(() -> {
                         MainActivity now = onScreen.get();
                         if (open && now != null) now.showSavingProgress(file, finished, count);
@@ -1433,7 +1437,8 @@ public class MainActivity extends Activity {
                     synchronized (deleting) {
                         // Deleted while its images downloaded; rewriting it would bring it back.
                         if (!file.exists()) return;
-                        moveIn(downloaded, staging, DocumentFiles.images(file));
+                        moveIn(shared == null ? downloaded : DocumentFiles.matchNames(shared, doc, staging, DocumentFiles.images(earlier), downloaded),
+                            staging, DocumentFiles.images(file));
                         String stored = doc.toString();
                         writeAtomic(file, stored);
                         // A copy, since a download cancelled at the time limit can still be finishing with doc.
@@ -1895,7 +1900,7 @@ public class MainActivity extends Activity {
         if (post != null) {
             importWriting++;
             int run = importRun;
-            save(post, cookies, userAgent, null, generation, file -> {
+            save(post, cookies, userAgent, null, null, generation, file -> {
                 if (run != importRun) return;
                 importWriting--;
                 importPost = file;
@@ -2087,7 +2092,7 @@ public class MainActivity extends Activity {
                 boolean shared = bookmark.optBoolean("shared");
                 importWriting++;
                 int run = importRun;
-                save(doc, CapturePage.imageCookies(doc.optJSONArray("blocks"), source), userAgent, null, generation, stored -> {
+                save(doc, CapturePage.imageCookies(doc.optJSONArray("blocks"), source), userAgent, null, null, generation, stored -> {
                     if (stored != null && links) {
                         try { bookmark.put("file", stored.getName()); } catch (Exception ignored) { }
                     }

@@ -354,9 +354,40 @@ public final class DocumentFilesTest {
         assertEquals(java.util.Arrays.asList("0.png"), DocumentFiles.newNames(old, fresh, staging, images, java.util.Arrays.asList("0.png")));
     }
 
+    @Test public void aChangedPictureAtTheSameAddressWaitsUnderAnotherName() throws Exception {
+        // An update stopped halfway must not leave yesterday's words with today's chart.
+        File root = folder.newFolder(), images = new File(root, "images"), staging = new File(root, "staging");
+        images.mkdirs(); staging.mkdirs();
+        Files.write(new File(images, "0.png").toPath(), new byte[]{1});
+        Files.write(new File(staging, "0.png").toPath(), new byte[]{2});
+        JSONObject old = new JSONObject().put("blocks", new JSONArray().put(image("https://example.org/latest.png", "0.png")));
+        JSONObject fresh = new JSONObject().put("blocks", new JSONArray().put(image("https://example.org/latest.png", "0.png")));
+        assertEquals(java.util.Arrays.asList("999.png"), DocumentFiles.newNames(old, fresh, staging, images, java.util.Arrays.asList("0.png")));
+        assertEquals("999.png", fresh.getJSONArray("blocks").getJSONObject(0).getString("file"));
+    }
+
+    @Test public void aPictureAtANewAddressKeepsItsName() throws Exception {
+        File root = folder.newFolder(), images = new File(root, "images"), staging = new File(root, "staging");
+        images.mkdirs(); staging.mkdirs();
+        for (int i = 0; i < 2; i++) Files.write(new File(images, i + ".png").toPath(), new byte[]{(byte)i});
+        // The new capture's first picture is new, and the two saved ones follow it in the other order.
+        for (int i = 0; i < 3; i++) Files.write(new File(staging, i + ".png").toPath(), new byte[]{(byte)(2 - i)});
+        JSONObject old = new JSONObject().put("blocks", new JSONArray().put(image("https://example.org/a.png?sig=1", "0.png")).put(image("https://example.org/b.png?sig=1", "1.png")));
+        JSONObject fresh = new JSONObject().put("blocks", new JSONArray().put(image("https://example.org/c.png", "0.png"))
+            .put(image("https://example.org/b.png?sig=2", "1.png")).put(image("https://example.org/a.png?sig=2", "2.png")));
+        assertEquals(java.util.Arrays.asList("3.png", "1.png", "0.png"),
+            DocumentFiles.matchNames(old, fresh, staging, images, java.util.Arrays.asList("0.png", "1.png", "2.png")));
+        String[] names = {"3.png", "1.png", "0.png"};
+        for (int i = 0; i < 3; i++) {
+            assertEquals(names[i], fresh.getJSONArray("blocks").getJSONObject(i).getString("file"));
+            assertArrayEquals(new byte[]{(byte)(2 - i)}, Files.readAllBytes(new File(staging, names[i]).toPath()));
+        }
+    }
+
     private static java.util.List<String> update(JSONObject old, JSONObject fresh, File staging, File images) throws Exception {
-        java.util.List<String> names = DocumentFiles.newNames(old, fresh, staging, images, ImageDownloads.save(fresh, old,
-            java.util.Collections.emptyMap(), "test", java.util.Collections.emptyMap(), staging, (done, count) -> { }));
+        ImageDownloads.plan(fresh, old);
+        java.util.List<String> names = ImageDownloads.save(fresh, java.util.Collections.emptyMap(), "test", java.util.Collections.emptyMap(), staging, (done, count) -> { });
+        names = DocumentFiles.newNames(old, fresh, staging, images, DocumentFiles.matchNames(old, fresh, staging, images, names));
         java.util.Collections.sort(names);
         return names;
     }

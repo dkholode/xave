@@ -29,6 +29,16 @@ public final class SubscriptionsTest {
         JSONObject grown = new JSONObject(cut.toString());
         grown.getJSONArray("blocks").put(new JSONObject("{kind:'divider'}")).put(new JSONObject("{kind:'text',text:'A new post.'}"));
         assertTrue(Subscriptions.firstChange(cut, grown) > 0);
+        // Another post that starts with the same words doesn't stand in for the one cut now.
+        String words = "{kind:'text',text:'Daily note: what I read today.'}", line = ",{kind:'text',text:'[Post cut off — see original]',url:'";
+        String first = "https://x.com/alice/status/1", second = "https://x.com/alice/status/2";
+        String link = ",{kind:'link',text:'Today',url:'", rest = ",{kind:'text',text:'A reply long enough that the lost words are few beside it.'}";
+        JSONObject saved = new JSONObject("{cut:true,blocks:[" + words + line + first + "'}" + link + first + "'},{kind:'text',text:'Daily note: what I read today. A book.'}" + link + second + "'}]}");
+        JSONObject shorter = new JSONObject("{cut:true,blocks:[" + words + line + first + "'}" + link + first + "'}," + words + line + second + "'}" + link + second + "'}" + rest + "]}");
+        assertEquals(-1, Subscriptions.firstChange(saved, shorter));
+        // Nor does a post whose words never came.
+        JSONObject wordless = new JSONObject("{cut:true,blocks:[" + line.substring(1) + first + "'}" + link + first + "'}" + rest + "]}");
+        assertEquals(-1, Subscriptions.firstChange(new JSONObject("{blocks:[" + words + link + first + "'}]}"), wordless));
     }
 
     @Test public void aNewSubtitleOrAsideDoesNotHideAnEndThatDidNotLoad() throws Exception {
