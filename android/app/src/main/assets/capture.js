@@ -173,26 +173,57 @@
       while (texts.nextNode()) if (/[^\s\u200b,.:;\u00b7\u2022|\/#&\u2013\u2014-]/.test(texts.currentNode.data) && !marked(texts.currentNode.parentElement)) return false;
       return true;
     };
-    // An inline element shares its line, as does one in a row with other words. A row can hold a byline beside a label or a
-    // Medium tag, which are the site's wherever they sit, unless the row has words of its own.
-    const rows = new Map();
+    // An inline element shares its line, as does one in a row with other words. A row can hold a byline beside a reading
+    // time or an ad's label, which are the site's wherever they sit, unless the row has words of its own.
+    const acrossRow = row => {
+      const {display, flexDirection} = getComputedStyle(row);
+      return /grid/.test(display) || /flex/.test(display) && !/column/.test(flexDirection);
+    };
     const shares = (el, sure) => {
       if (inline(el)) return true;
-      let row = el.parentElement;
-      while (getComputedStyle(row).display === 'contents') row = row.parentElement;
-      const {display, flexDirection} = getComputedStyle(row);
-      if (!rows.has(row)) rows.set(row, !/grid/.test(display) && !(/flex/.test(display) && !/column/.test(flexDirection)) ? [false, false]
-        : [[...row.childNodes].some(node => node.nodeType === Node.TEXT_NODE && words.test(node.data)), !only(row)]);
-      return rows.get(row)[sure ? 0 : 1];
+      const row = el.parentElement;
+      return acrossRow(row) && (sure ? [...row.childNodes].some(node => node.nodeType === Node.TEXT_NODE && words.test(node.data)) : !only(row));
+    };
+    // Medium's addresses mark its tags wherever they sit. Other tags in one column of a comparison are the author's,
+    // however deep in the column they sit, and so are tags in one of several like boxes, as columns stack on a phone.
+    const holders = new Set();
+    for (const mark of marks) for (let el = mark; el !== root && !holders.has(el); el = el.parentElement) holders.add(el);
+    const floats = el => !!el && getComputedStyle(el).float !== 'none' && !only(el);
+    const alike = (el, other) => !!other && other.tagName === el.tagName && other.className === el.className && holders.has(other) && !only(other);
+    const columns = new Map([[root, false]]);
+    const inColumn = el => {
+      if (!columns.has(el)) {
+        const {display, float} = getComputedStyle(el), row = el.parentElement, last = el.previousElementSibling;
+        columns.set(el, (/^(inline|table-cell)/.test(display) || float !== 'none' || floats(last) || acrossRow(row)) && !only(row)
+          || !only(el) && (alike(el, last) || alike(el, el.nextElementSibling)) || inColumn(row));
+      }
+      return columns.get(el);
+    };
+    // Tags right after a heading, a bold label or a colon are what it introduces, unless it only calls them tags.
+    const others = [], before = new Map();
+    if (marks.size) for (const texts = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); texts.nextNode();) {
+      let mark = texts.currentNode.parentElement;
+      while (mark && mark !== root && !marks.has(mark)) mark = mark.parentElement;
+      if (!marks.has(mark)) { if (/[\p{L}\p{N}:]/u.test(texts.currentNode.data)) others.push(texts.currentNode); }
+      else if (!before.has(mark)) before.set(mark, others.length);
+    }
+    const introduced = mark => {
+      let at = before.get(mark) - 1;
+      while (at >= 0 && !visible(others[at].parentElement)) at--;
+      if (at < 0) return false;
+      const parent = others[at].parentElement;
+      const label = parent.closest('h2, h3, h4, h5, h6, strong, b, dt, th, summary') || (/:\s*$/.test(others[at].data) ? parent : null);
+      return !!label && root.contains(label) && !/^(tags?|tagged( with| as)?|(related )?topics?|categor(y|ies)|filed (under|in)|posted in)\W*$/i.test(clean(label.textContent));
     };
     // The whole line goes, with the commas between its links, unless it holds more than them.
     const lines = new Map();
     return [...marks].flatMap(el => {
       let line = el.closest('ul, ol') || el.closest('p, td') || el;
       if (!root.contains(line)) line = el;
-      const sure = !el.matches('a') || el.matches(mediumTag);
-      while (line !== root && (only(line.parentElement) || shares(line, sure))) line = line.parentElement;
+      const sure = !el.matches('a');
+      while (line !== root && shares(line, sure)) line = line.parentElement;
       if (!lines.has(line)) lines.set(line, !only(line) ? null : line === root || pictured(line) || line.querySelector(structures) ? [] : [line]);
+      if (el.matches('a') && !el.matches(mediumTag) && (inColumn(line) || introduced(el))) return [];
       const whole = lines.get(line);
       return !whole ? [] : whole.length ? whole : [el];
     });
@@ -206,6 +237,7 @@
       let box = field.parentNode;
       while (box !== root && !seen.has(box) && !/inbox/.test(box.textContent)) { seen.add(box); box = box.parentNode; }
       if (box === root || seen.has(box)) return [];
+      seen.add(box);
       const lead = clean(box.querySelector('h1, h2, h3, h4')?.textContent), text = clean(box.textContent);
       return mediumLead.test(lead) && mediumRest.test(text.replace(lead, '')) ? [box] : [];
     });
