@@ -332,4 +332,32 @@ public final class DocumentFilesTest {
         assertEquals("0.png", fresh.getJSONArray("blocks").getJSONObject(0).getString("file"));
         assertFalse(fresh.getJSONArray("blocks").getJSONObject(1).has("file"));
     }
+
+    @Test public void anUpdatedPictureKeepsTheNameItsHighlightKnowsItBy() throws Exception {
+        File root = folder.newFolder(), images = new File(root, "images"), staging = new File(root, "staging");
+        images.mkdirs();
+        String chart = "data:image/png;base64,iVBORw==", note = "data:image/gif;base64,R0lGOA==", other = "data:image/png;base64,iVBORwE=";
+        Files.write(new File(images, "0.png").toPath(), java.util.Base64.getDecoder().decode("iVBORw=="));
+        JSONObject old = new JSONObject().put("blocks", new JSONArray().put(new JSONObject().put("kind", "image").put("file", "0.png")));
+        JSONObject fresh = new JSONObject().put("blocks", new JSONArray().put(image(note, null).put("aside", true)).put(image(chart, null)));
+        assertEquals(java.util.Arrays.asList("0.png", "1.gif"), update(old, fresh, staging, images));
+        assertEquals("0.png", fresh.getJSONArray("blocks").getJSONObject(1).getString("file"));
+        // Another picture in its place must not overwrite the one the saved article shows until the update is whole.
+        JSONObject swapped = new JSONObject().put("blocks", new JSONArray().put(image(other, null)));
+        assertEquals(java.util.Arrays.asList("999.png"), update(old, swapped, new File(root, "second"), images));
+        assertEquals("999.png", swapped.getJSONArray("blocks").getJSONObject(0).getString("file"));
+        // X's larger size of a picture replaces the smaller one saved before it.
+        String photo = "https://pbs.twimg.com/media/PHOTO?format=png&name=";
+        old = new JSONObject().put("blocks", new JSONArray().put(image(photo + "small", "0.png")));
+        fresh = new JSONObject().put("blocks", new JSONArray().put(image(photo + "large", "0.png")));
+        Files.write(new File(staging, "0.png").toPath(), new byte[]{1, 2, 3});
+        assertEquals(java.util.Arrays.asList("0.png"), DocumentFiles.newNames(old, fresh, staging, images, java.util.Arrays.asList("0.png")));
+    }
+
+    private static java.util.List<String> update(JSONObject old, JSONObject fresh, File staging, File images) throws Exception {
+        java.util.List<String> names = DocumentFiles.newNames(old, fresh, staging, images, ImageDownloads.save(fresh, old,
+            java.util.Collections.emptyMap(), "test", java.util.Collections.emptyMap(), staging, (done, count) -> { }));
+        java.util.Collections.sort(names);
+        return names;
+    }
 }

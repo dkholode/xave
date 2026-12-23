@@ -132,13 +132,17 @@ final class DocumentFiles {
         return lacking == null || !lacking.isEmpty();
     }
 
-    // A refreshed capture must never overwrite the images the current article still references.
-    static List<String> newNames(JSONObject doc, File staging, File images, List<String> names) throws Exception {
+    /**
+     * Renames the files in staging whose names in images belong to other pictures, since a refreshed capture must never
+     * overwrite those while the current article still shows them. The same picture keeps its name, which highlights know it by.
+     */
+    static List<String> newNames(JSONObject old, JSONObject doc, File staging, File images, List<String> names) throws Exception {
         List<String> renamed = new ArrayList<>();
         int n = 999;
         org.json.JSONArray blocks = doc.getJSONArray("blocks");
         for (String name : names) {
-            if (!new File(images, name).exists()) {
+            if (!new File(images, name).exists() || samePicture(old, doc, name)
+                || Arrays.equals(Files.readAllBytes(new File(staging, name).toPath()), Files.readAllBytes(new File(images, name).toPath()))) {
                 renamed.add(name);
                 continue;
             }
@@ -156,6 +160,26 @@ final class DocumentFiles {
             }
         }
         return renamed;
+    }
+
+    /** Whether old and doc both use name for the image or clip at one address. */
+    private static boolean samePicture(JSONObject old, JSONObject doc, String name) {
+        Set<String> had = addresses(old, name);
+        had.retainAll(addresses(doc, name));
+        return !had.isEmpty();
+    }
+
+    private static Set<String> addresses(JSONObject doc, String name) {
+        Set<String> found = new HashSet<>();
+        JSONArray blocks = doc.optJSONArray("blocks");
+        for (int i = 0; blocks != null && i < blocks.length(); i++) {
+            JSONObject block = blocks.optJSONObject(i);
+            if (block == null) continue;
+            if (name.equals(block.optString("file"))) found.add(ReaderDocument.imageKey(block.optString("url")));
+            if (name.equals(block.optString("clip"))) found.add(block.optString("video"));
+        }
+        found.remove("");
+        return found;
     }
 
     /**
