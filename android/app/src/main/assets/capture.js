@@ -126,44 +126,25 @@
     });
     return lists;
   }
-  // The site's own lines: links to the post's topics, its reading time, its comment count and an ad's label. An author can
-  // write any of these too, so the page has to mark them, and they have to fill a line outside the text's own structures.
-  const topicPath = /\/(t|tags?|topics?|categor(y|ies))\/[^/?#]+\/?([?#]|$)/i;
+  // The site's own lines: Medium's tags and reading time, and an ad's label. Other sites' tags, reading times and comment
+  // counts stay, as an author can write the same ones.
+  const mediumTag = '[href*="source=post_page---header_tags"], [href*="source=post_page---footer_tags"]';
   const labels = [
-    ['[data-testid="storyReadTime"], [class*="read-time" i], [class*="readtime" i], [class*="reading-time" i], [class*="readingtime" i]', /^\d+[ -]min(ute)?s? read$/i],
+    ['[data-testid="storyReadTime"]', /^\d+[ -]min(ute)?s? read$/i],
     ['[data-testid="ad-label"], [class*="adunit" i] *', /^advertisement$/i],
   ];
-  // The words of an element's classes, so that "stage-1" isn't a tag: "TagsList post_tag" gives tags, list, post and tag.
-  const classWords = el => (el.getAttribute('class') || '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z]+/);
-  const taxonomy = /^(tags?|cats?|catstags|categor(y|ies)|terms?|taxonomy|meta(data|box)?)$/;
-  const mediumTag = '[href*="source=post_page---header_tags"], [href*="source=post_page---footer_tags"]';
-  const mediumOwn = mediumTag + ', [data-testid="storyReadTime"]';
   const inline = el => /^(inline|contents)/.test(getComputedStyle(el).display);
   const pictured = el => !!el.querySelector('img, picture, video, audio, iframe') || [...el.querySelectorAll('svg')].some(svg => svg.getBoundingClientRect().width >= 120);
   function siteLines(root) {
-    const words = /[\p{L}\p{N}]/u, base = pageBase(), boxes = new Map(), bare = url => url.split('#')[0].replace(/\/$/, '');
-    // An author can use rel="tag" too, so it counts in a box the site names for its tags or details.
-    const tagged = a => {
-      const name = a.matches('[rel~="tag"]') ? taxonomy : /^tags$/;
-      let box = a.parentElement;
-      while (box && box !== root && !classWords(box).some(word => name.test(word))) box = box.parentElement;
-      if (box && !boxes.has(box)) boxes.set(box, box !== root && root.contains(box) && clean(box.textContent).length < 400
-        && !box.querySelector('h2, h3, h4, p, dl, pre, table, blockquote, form'));
-      return a.matches(mediumTag) || !!box && boxes.get(box);
-    };
-    // A blog can sit on a subdomain of the site that holds its topics.
-    const topic = a => {
-      const to = topicPath.test(a.getAttribute('href')) && words.test(a.textContent) && tagged(a) && safeLink(a.getAttribute('href'), base);
+    const words = /[\p{L}\p{N}]/u, base = pageBase();
+    // Medium's blogs sit on its subdomains. A link from another site to one of its tags is the author's.
+    const ownTag = a => {
+      const to = safeLink(a.getAttribute('href'), base);
       return !!to && ('.' + location.hostname).endsWith('.' + new URL(to).hostname);
     };
-    const count = a => /^\d+ comments?$/i.test(clean(a.textContent)) && /#(comments|respond)$/.test(a.getAttribute('href'))
-      && bare(safeLink(a.getAttribute('href'), base) || '') === bare(location.href);
     const structures = 'h1, h2, h3, h4, h5, h6, [role="heading"], ol, dl, figure, blockquote, q, table, pre, code, kbd, samp';
-    // A post has one reading time, so two that differ are the author's, as in a list of guides.
-    const labelled = labels.map(([selector, text]) => [...root.querySelectorAll(selector)].filter(el => text.test(clean(el.textContent))));
-    const times = new Set(labelled[0].map(el => parseInt(clean(el.textContent))));
-    const marks = new Set([...root.querySelectorAll('a[href]')].filter(a => topic(a) || count(a))
-      .concat(times.size > 1 ? [] : labelled[0], labelled[1])
+    const marks = new Set([...root.querySelectorAll(mediumTag)].filter(ownTag)
+      .concat(...labels.map(([selector, text]) => [...root.querySelectorAll(selector)].filter(el => text.test(clean(el.textContent)))))
       .filter(el => !el.closest(structures) && !el.querySelector(structures) && !pictured(el)));
     const marked = el => { while (el && el !== root && !marks.has(el)) el = el.parentElement; return marks.has(el); };
     // Only the marks between a site's links can sit beside them: a row of stars is a rating.
@@ -179,77 +160,22 @@
     };
     // An inline element shares its line, as does one in a row with other words. A row can hold a byline beside a reading
     // time or an ad's label, which are the site's wherever they sit, unless the row has words of its own.
-    const acrossRow = row => {
-      const {display, flexDirection} = getComputedStyle(row);
-      return /grid/.test(display) || /flex/.test(display) && !/column/.test(flexDirection);
-    };
-    const shares = (el, sure) => {
+    const shares = el => {
       if (inline(el)) return true;
       let row = el.parentElement;
       while (getComputedStyle(row).display === 'contents') row = row.parentElement;
-      return acrossRow(row) && (sure ? [...row.childNodes].some(node => node.nodeType === Node.TEXT_NODE && words.test(node.data)) : !only(row));
-    };
-    // Medium's addresses mark its tags wherever they sit. Other tags in one column of a comparison are the author's,
-    // however deep in the column they sit, and so are tags in one of several like boxes, as columns stack on a phone.
-    const holders = new Set();
-    for (const mark of marks) for (let el = mark; el !== root && !holders.has(el); el = el.parentElement) holders.add(el);
-    const floats = el => !!el && getComputedStyle(el).float !== 'none' && !only(el);
-    const alike = (el, other) => !!other && other.tagName === el.tagName && other.className === el.className && holders.has(other) && !only(other);
-    const columns = new Map([[root, false]]);
-    const inColumn = el => {
-      if (!columns.has(el)) {
-        const {display, float} = getComputedStyle(el), row = el.parentElement, last = el.previousElementSibling;
-        columns.set(el, (/^(inline|table-cell)/.test(display) || float !== 'none' || floats(last) || acrossRow(row)) && !only(row)
-          || !only(el) && (alike(el, last) || alike(el, el.nextElementSibling)) || inColumn(row));
-      }
-      return columns.get(el);
-    };
-    // Inside the article, tags right after words that don't end a sentence are what those words introduce, as after any
-    // heading, bold label or colon. A label that only calls them tags is the site's.
-    const ownLabel = /^(tags?|tagged( with| as)?|(related )?topics?|categor(y|ies)|filed (under|in)|posted in)\W*$/i;
-    const others = [], before = new Map(), shown = new Map();
-    const long = new Map();
-    let prose = Infinity, lastProse = -1;
-    if (marks.size) for (const texts = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); texts.nextNode();) {
-      const {data, parentElement} = texts.currentNode;
-      // One mark can sit inside another.
-      const around = [];
-      for (let el = parentElement; el && el !== root; el = el.parentElement) if (marks.has(el)) around.push(el);
-      for (const mark of around) if (!before.has(mark)) before.set(mark, others.length);
-      if (!around.length && /[^\s\u200b,;\u00b7\u2022|\/#&\u2013\u2014-]/.test(data)) {
-        const paragraph = parentElement.closest('p');
-        if (!long.has(paragraph)) long.set(paragraph, !!paragraph && paragraph.textContent.length > 100);
-        if (long.get(paragraph)) { prose = Math.min(prose, others.length); lastProse = others.length; }
-        others.push(texts.currentNode);
-      }
-    }
-    const midway = mark => before.get(mark) > prose && before.get(mark) <= lastProse;
-    const shownBefore = at => {
-      if (shown.has(at)) return shown.get(at);
-      const start = at;
-      for (at--; at >= 0 && !visible(others[at].parentElement);) at = shown.has(at) ? shown.get(at) : at - 1;
-      shown.set(start, at);
-      return at;
-    };
-    const heading = 'h2, h3, h4, h5, h6, [role="heading"], strong, b, dt, th, summary';
-    const introduced = mark => {
-      if (midway(mark)) return true;
-      const at = shownBefore(before.get(mark));
-      if (at < 0) return false;
-      const {data, parentElement} = others[at], label = parentElement.closest(heading) || parentElement;
-      if (label.closest('h1') || !root.contains(label) || ownLabel.test(clean(label.textContent))) return false;
-      return label.matches(heading) || parseInt(getComputedStyle(label).fontWeight) >= 600 || /[:\uff1a]\s*$/.test(data)
-        || at >= prose && !/[.!?\u2026\u3002\uff01\uff1f]["'\u201d\u2019\u300d)\]]*\s*$/.test(data);
+      const {display, flexDirection} = getComputedStyle(row);
+      if (!/grid/.test(display) && !(/flex/.test(display) && !/column/.test(flexDirection))) return false;
+      return el.querySelector(mediumTag) || el.matches(mediumTag) ? !only(row)
+        : [...row.childNodes].some(node => node.nodeType === Node.TEXT_NODE && words.test(node.data));
     };
     // The whole line goes, with the commas between its links, unless it holds more than them.
     const lines = new Map();
     return [...marks].flatMap(el => {
       let line = el.closest('ul, ol') || el.closest('p, td') || el;
       if (!root.contains(line)) line = el;
-      const sure = el.matches(mediumOwn) && !el.matches('a') || labelled[1].includes(el);
-      while (line !== root && shares(line, sure)) line = line.parentElement;
+      while (line !== root && shares(line)) line = line.parentElement;
       if (!lines.has(line)) lines.set(line, !only(line) ? null : line === root || pictured(line) || line.querySelector(structures) ? [] : [line]);
-      if (!el.matches(mediumOwn) && !labelled[1].includes(el) && (inColumn(line) || introduced(el))) return [];
       const whole = lines.get(line);
       return !whole ? [] : whole.length ? whole : [el];
     });

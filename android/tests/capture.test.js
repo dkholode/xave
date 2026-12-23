@@ -116,55 +116,21 @@ test('Sections of the author\'s named like related stories or comments are kept'
   const texts = saved(queuesPost(`<p>${paragraph.repeat(4)}</p><section class="related-articles"><h2>My other walks</h2><ul>${links}</ul></section><section id="comments"><h2>Style the box</h2><p>It grows with its text</p><form><textarea></textarea></form></section>`));
   has(texts, 'My other walks', 'Tracking herons', 'It grows with its text');
 });
-test('An author\'s own topic links are kept', () => {
-  const texts = saved(queuesPost(`<div class="entry-meta"><a rel="tag" href="/category/coast">Coast</a></div><div><a href="/category/birds">Bird surveys</a></div><p>${paragraph}</p><p class="meta">I file these under <a rel="tag" href="/tag/birds">birds</a> now.</p><p>Noted.</p><div class="meta first">See <span style="display:inline-block"><a rel="tag" href="/tag/bugs">bugs</a></span> first. <span class="later" style="display:contents"><a rel="tag" href="/tag/jobs">jobs</a></span> later.</div><p>Noted.</p><div class="meta" style="display:flex">Read <span><a rel="tag" href="/tag/tides">tides</a></span> now.</div><p>Noted.</p><div class="meta" style="display:flex"><span>Start with this one.</span><div><a style="display:block" rel="tag" href="/tag/owls">owls</a></div></div><p>Noted.</p><ul><li><a rel="tag" href="/tag/algebra">Algebra</a></li></ul><p>Noted.</p><ol class="tags"><li><a rel="tag" href="/tag/larks">Larks</a></li></ol><p>Noted.</p><dl class="meta"><dt>Habitat</dt><dd><a rel="tag" href="/tag/marsh">Salt marsh</a></dd></dl><p>Noted.</p><div class="meta"><a rel="tag" href="/tag/coves"><h2>Coves</h2></a></div><p>Noted.</p><ul class="tags"><li><a href="https://example.com/guide">Field guide</a></li><li><a rel="tag" href="/category/ducks">Duck surveys</a></li></ul><p>Noted.</p><h2 class="category"><a rel="tag" href="/category/hills">Hills</a></h2><p>Noted.</p><section class="meta"><audio controls></audio><a rel="tag" href="/tag/talk">Talk</a></section><p>Noted.</p><div class="tags-i-use"><h2>Where I walk</h2><p><a href="/category/dunes">Dunes</a></p></div><p>Noted.</p><div class="meta"><a rel="tag" href="https://github.com/topics/queues">Projects I follow</a></div><h2>Topics</h2><ul class="post-tags"><li><a href="/topics/python">Python</a></li></ul>`));
-  assert(texts.some(t => t.includes('bugs')) && texts.some(t => t.includes('jobs')) && texts.some(t => t.includes('tides')), 'Lost a tag inside a sentence');
+// A link with the address Medium gives its own tags.
+const mediumTag = name => `<a href="/tag/${name}?source=post_page---footer_tags--1">${name}</a>`;
+test('Tags, reading times and comment counts of other sites are kept', () => {
+  const texts = saved(queuesPost(`<p>${paragraph}</p><ul class="post-tags"><li><a rel="tag" href="/tag/python">Python</a></li></ul><div class="reading-time">8 min read</div><p><a href="#comments">3 comments</a></p>`));
+  has(texts, 'Python', '8 min read', '3 comments');
+});
+test('A Medium tag is kept beside the author\'s words, and so is what stands beside one', () => {
+  const row = (name, style) => `<div style="${style}"><span>I like</span><div>${mediumTag(name)}</div></div>`;
+  const texts = saved(queuesPost(`<p>${paragraph}</p><p>I file these under ${mediumTag('birds')} now.</p>${row('grid', 'display:grid;grid-template-columns:1fr 1fr')}${row('flex', 'display:flex')}<div style="display:flex"><span>I like</span><div style="display:contents">${mediumTag('wrapped')}</div></div>`
+    + `<div>See <span style="display:inline-block">${mediumTag('bugs')}</span> first, <span style="display:contents">${mediumTag('jobs')}</span> later.</div><h2>${mediumTag('hills')}</h2><ol><li>${mediumTag('larks')}</li></ol><p><code>...</code> ${mediumTag('yaml')}</p><p>${mediumTag('rated')} ★★★☆☆</p>`
+    + `<ul><li><a href="/guide">Field guide</a></li><li>${mediumTag('ducks')}</li></ul><p>${mediumTag('played')}<iframe src="https://www.youtube.com/embed/abc" width="300" height="200"></iframe></p><div><a href="/tag/x?source=post_page---header_tags--1"><h3>Coves</h3></a></div><div role="heading">${mediumTag('dunes')}</div><p><a href="https://medium.com/tag/coast?source=post_page---header_tags--1">Coast</a></p>`));
+  has(texts, 'I file these under birds now.', 'grid', 'flex', 'wrapped', 'hills', 'larks', '...', 'rated ★★★☆☆', 'ducks', 'Coves', 'dunes', 'Coast');
+  assert(texts.some(t => t.includes('bugs')) && texts.some(t => t.includes('jobs')), 'Lost a tag inside a sentence');
   assert(texts.some(t => t.includes('not saved offline')), 'Lost a player beside a tag');
-  has(texts, 'Bird surveys', 'I file these under birds now.', 'Duck surveys', 'Hills', 'owls', 'Algebra', 'Larks', 'Salt marsh', 'Coves', 'Dunes', 'Projects I follow');
-  lacks(texts, 'Python', 'Coast');
-});
-test('A tag is kept when its class only contains "tag" or its row holds other words, and code beside a tag is kept', () => {
-  const tag = name => `<a rel="tag" href="/tag/${name}">${name}</a>`, wrapped = (body, name = '') => `<div class="${name}" style="display:contents">${body}</div>`;
-  const grid = display => `<div class="tags" style="display:${display};grid-template-columns:1fr 1fr">${wrapped('<i>Major.</i>' + tag(display + '-photos'))}${wrapped('<i>Minor.</i>' + tag(display + '-drawings'), 'last')}</div>`;
-  const texts = saved(queuesPost(`<p>${paragraph}</p>${grid('grid')}<p>Noted.</p>${grid('flex')}<p>Noted.</p><ul class="stage-1 heritage"><li>${tag('birds')}</li></ul><p>Noted.</p><div class="meta"><a href="/topics/estuaries">estuaries</a></div><p>Noted.</p><div class="TagsList"><code>...</code> ${tag('yaml')}</div><p>Noted.</p>`));
-  has(texts, 'grid-photos', 'grid-drawings', 'flex-photos', 'flex-drawings', 'birds', 'estuaries', '...');
   lacks(texts, 'yaml');
-});
-test('Tags are kept in a column beside other words, or right after a label of the author\'s', () => {
-  const tag = name => `<div class="tags"><a href="/tag/${name}">${name}</a></div>`;
-  const pair = (name, style, last = 'last') => `<div style="${style}"><span>Required.</span>${tag(name + '-needed')}</div><div class="${last}" style="${style}"><span>Optional.</span>${tag(name + '-extra')}</div>`;
-  const rows = {grid: `<div style="display:grid;grid-template-columns:1fr 1fr">${pair('grid', '')}</div>`, flex: `<div style="display:flex">${pair('flex', '')}</div>`,
-    block: `<div>${pair('block', 'display:inline-block;width:45%')}</div>`, float: `<div>${pair('float', 'float:left;width:45%')}</div><p style="clear:both">Noted.</p>`,
-    cell: `<div style="display:table"><div style="display:table-row"><div style="display:table-cell">Required.</div><div style="display:table-cell">${tag('cell-needed')}${tag('cell-extra')}</div></div></div>`,
-    stacked: pair('stacked', '', '').replace(' class=""', ''), label: `<div><div style="float:left">Required.</div>${tag('label-needed')}</div><div class="last" style="clear:both"><div style="float:left">Optional.</div>${tag('label-extra')}</div>`,
-    bold: `<div><strong>Required.</strong>${tag('bold-needed')}</div><h3>Optional.</h3>${tag('bold-extra')}`};
-  const texts = saved(queuesPost(`<p>${paragraph}</p>${Object.values(rows).join(`<p>Noted.</p>`)}<p>Noted.</p>`
-    + `<div style="display:flex"><span>My favorite is</span><a href="/tag/tides?source=post_page---header_tags--1">tides</a></div><p>Noted.</p><h4>Tags</h4>${tag('site')}<p><b>Topics:</b></p>${tag('blog')}`));
-  has(texts, ...Object.keys(rows).flatMap(name => [name + '-needed', name + '-extra']), 'tides');
-  lacks(texts, 'site', 'blog');
-  const more = saved(queuesPost(`<p>${paragraph}</p><div><b>Required</b><p style="display:none">Menu.</p>${tag('hidden')}</div><p>Noted.</p><div class="meta"><p>These come up often.</p><ul><li><a rel="tag" href="/tag/wrapped">wrapped</a></li></ul></div>`
-    + `<p class="tags"><a href="/tag/played">played</a><iframe src="https://www.youtube.com/embed/abc" width="300" height="200"></iframe></p><p>Noted.</p><p>I call this a <span class="reading-time">5 min read</span> at most.</p><h3>Closing words</h3><div><a href="/tag/medium?source=post_page---footer_tags--1">medium</a></div>`));
-  lacks(more, 'medium');
-  has(more, 'hidden', 'wrapped', 'I call this a 5 min read at most.');
-  assert(more.some(t => t.includes('not saved offline')), 'Lost a player in a line of tags');
-});
-test('Tags are kept after any words that introduce them, and reading times that compare guides are kept', () => {
-  const tag = name => `<div class="tags"><a href="/tag/${name}">${name}</a></div>`, end = `<p>Noted.</p>`;
-  const texts = saved(queuesPost(`<p>${paragraph}</p><div style="font-weight:600">Prerequisites.</div>${tag('git')}<div role="heading">Extras.</div>${tag('linux')}${end}<p>What you need</p>${tag('make')}${end}<p>必要なもの</p>${tag('curl')}`
-    + `${end}<div style="display:grid;grid-template-columns:1fr 1fr"><b>Short version</b><span class="read-time">5 min read</span><b>Full tutorial</b><span class="read-time">30 min read</span></div>`
-    + `${end}<div style="display:flex"><span>My favorite is</span><div style="display:contents"><a href="/tag/tides?source=post_page---header_tags--1">tides</a></div></div>${end}<p>That is all.</p>${tag('ending')}`));
-  has(texts, 'git', 'linux', 'make', 'curl', '5 min read', '30 min read', 'tides');
-  lacks(texts, 'ending');
-  has(saved(queuesPost(`<p>Short version.</p><div class="read-time">5 min read</div><p>Full tutorial.</p><div class="read-time">30 min read</div><p>${paragraph}</p>`)), '5 min read', '30 min read');
-  const compared = saved(queuesPost(`<p>${paragraph.slice(0, 150)} in the following languages</p>${tag('rust')}<p>Noted.</p><div style="display:grid;grid-template-columns:1fr 1fr"><span>Transcript.</span><span class="read-time">5 min read</span><span>Podcast.</span><span>12 min listen</span></div>`
-    + `<p>Noted.</p><section class="tags"><div role="heading"><a href="/tag/shorebirds">Shorebirds</a></div><div>Look at low tide.</div></section>`));
-  has(compared, 'rust', '5 min read', 'Shorebirds');
-  const early = saved(queuesPost(`<div>Ada Li</div>${tag('top')}<p>${paragraph}</p>`));
-  lacks(early, 'top');
-  has(saved(queuesPost(`<p>I use these tools:</p>${tag('make')}<p>使用する言語：</p>${tag('bash')}<p>${paragraph}</p>`)), 'make', 'bash');
-  const middle = saved(queuesPost(`<p>${paragraph}</p><p>These are the tools I used.</p>${tag('early')}<div class="reading-time"><span class="read-time">5 min read</span></div><p><a href="#comments">3 comments</a></p><p>${paragraph}</p>${tag('late')}`));
-  has(middle, 'early', '5 min read', '3 comments');
-  lacks(middle, 'late');
 });
 testAsync('A drawing in the same box as Medium\'s signup form is saved', async () => {
   const f = queuesPost(`<p>${paragraph}</p><div><svg width="300" height="100"><rect width="300" height="100"/></svg><h2>Get Ada's stories in your inbox</h2><p>Join Medium for free to get updates from this writer.</p><input placeholder="Enter your email"></div>`);
@@ -173,11 +139,11 @@ testAsync('A drawing in the same box as Medium\'s signup form is saved', async (
   f.close();
 });
 test('A line of the author\'s that reads like a site label is kept', () => {
-  const texts = saved(queuesPost(`<p>${paragraph}</p><p>Share</p><p>Noted.</p><p>5 min read</p><p>3 comments</p><p>Advertisement</p><p>There are <a href="#comments">12 comments</a> below.</p><p>Noted.</p><p><a href="#comments">What readers wrote back</a></p><p>Noted.</p><p><a href="/first#comments">35 comments</a></p><p>Noted.</p><p><a href="#comments">6 comments</a> ★★★☆☆</p><p>Noted.</p><p class="reading-time"><code>5 minute read</code></p><p>Noted.</p><div class="adunit"><p>Built as one unit</p></div><p>Noted.</p><p class="read-time-note">Read time is a guess</p><figure><img width="300" height="200"><figcaption><a href="#comments">9 comments</a></figcaption></figure><p>Noted.</p>`));
-  has(texts, 'Share', '5 min read', '3 comments', 'Advertisement', 'There are 12 comments below.', 'What readers wrote back', 'Read time is a guess', '9 comments', '35 comments', '6 comments ★★★☆☆', '5 minute read', 'Built as one unit');
+  const texts = saved(queuesPost(`<p>${paragraph}</p><p>Share</p><p>5 min read</p><p>Advertisement</p><div data-testid="storyReadTime">Read time is a guess</div><div class="adunit"><p>Built as one unit</p></div><div style="display:flex">About <span data-testid="storyReadTime">4 min read</span></div><p data-testid="storyReadTime"><code>9 min read</code></p>`));
+  has(texts, 'Share', '5 min read', 'Advertisement', 'Read time is a guess', 'Built as one unit', '4 min read', '9 min read');
 });
-testAsync('A rating drawn beside a comment count is saved', async () => {
-  const rated = queuesPost(`<p>${paragraph}</p><p><svg width="160" height="20"><rect width="160" height="20"/></svg><a href="#comments">8 comments</a></p>`);
+testAsync('A rating drawn beside a Medium tag is saved', async () => {
+  const rated = queuesPost(`<p>${paragraph}</p><p><svg width="160" height="20"><rect width="160" height="20"/></svg>${mediumTag('rated')}</p>`);
   const doc = await drawnCapture(rated);
   assert(doc.blocks.some(b => b.kind === 'image'), 'Lost the rating: ' + JSON.stringify(doc.blocks).slice(0, 300));
   rated.close();
@@ -189,30 +155,30 @@ test('Clipped text that says what a graphic shows is kept', () => {
   assert(texts.some(t => t.includes('In a new tab')), 'Lost a link named only by clipped notes');
 });
 test('A closing sentence with a "subscribe" link is kept when the tags after it, or a note in it, go', () => {
-  const texts = saved(queuesPost(`<p>${paragraph}</p><p>Call <a href="/api/subscribe">subscribe</a> before the worker starts.</p><div class="post-tags"><a href="/tag/api">API</a></div>`));
+  const texts = saved(queuesPost(`<p>${paragraph}</p><p>Call <a href="/api/subscribe">subscribe</a> before the worker starts.</p><div>${mediumTag('API')}</div>`));
   has(texts, 'Call subscribe before the worker starts.');
   lacks(texts, 'API');
-  const closing = saved(queuesPost(`<p>${paragraph}</p><p>First <a href="/cal">subscribe to the calendar</a>.</p><div class="post-tags"><a href="/tag/api">API</a></div><p><a href="/news">Subscribe to my newsletter</a></p>`));
+  const closing = saved(queuesPost(`<p>${paragraph}</p><p>First <a href="/cal">subscribe to the calendar</a>.</p><div>${mediumTag('API')}</div><p><a href="/news">Subscribe to my newsletter</a></p>`));
   has(closing, 'First subscribe to the calendar.');
   lacks(closing, 'newsletter');
   has(saved(queuesPost(`<p>${paragraph}</p><p>You must <a href="https://example.com/cal">subscribe to the calendar<span style="${clippedStyle}">(opens in a new tab)</span></a> first.</p>`)), 'You must subscribe to the calendar first.');
   has(saved(queuesPost(`<p>${paragraph}</p><p>Please <a href="/cal">subscribe to the calendar</a> first.</p><a href="https://example.com/share"><svg width="16" height="16"></svg><span style="${clippedStyle}">(opens in a new window)</span></a>`)), 'Please subscribe to the calendar first.');
-  lacks(saved(queuesPost(`<div class="post-tags"><a href="/tag/api">API</a></div><p>${paragraph}</p><p><a href="/subscribe">Subscribe to my newsletter</a></p>`)), 'Subscribe');
+  lacks(saved(queuesPost(`<div>${mediumTag('API')}</div><p>${paragraph}</p><p><a href="/subscribe">Subscribe to my newsletter</a></p>`)), 'Subscribe');
 });
 test('The site\'s text does not decide which sections make up the post', () => {
   const hidden = `<p aria-hidden="true">${paragraph.slice(0, 160)}</p>`.repeat(5);
-  has(saved(fixture(`<meta property="og:type" content="article"><main><h1>Queues</h1><section><p>An introduction that says a few words about queues and the workers that empty them.</p><div class="tags"><a href="/tag/a">Message queues</a><a href="/tag/b">Background workers</a></div>${hidden}</section><section><p>The second part holds the rest.</p><p>${paragraph.repeat(3)}</p><p>${paragraph}</p></section></main>`, 'https://example.org/blog/queues')), 'The second part holds the rest.');
+  has(saved(fixture(`<meta property="og:type" content="article"><main><h1>Queues</h1><section><p>An introduction that says a few words about queues and the workers that empty them.</p><div>${mediumTag('Message queues')}</div><div>${mediumTag('Background workers')}</div>${hidden}</section><section><p>The second part holds the rest.</p><p>${paragraph.repeat(3)}</p><p>${paragraph}</p></section></main>`, 'https://example.org/blog/queues')), 'The second part holds the rest.');
 });
 test('Only Medium\'s own signup box goes, not a tutorial\'s or the text around one', () => {
   const form = '<input placeholder="Your email"><button>Subscribe</button>', medium = '<h2>Get Ada\'s stories in your inbox</h2><p>Join Medium for free to get updates from this writer.</p>';
   const texts = saved(queuesPost(`<p>${paragraph}</p><section><h2>Join our newsletter</h2><p>Paste the token.</p>${form}</section><section><p>Get it here.</p>${medium}${form}</section><section>${medium}${form}<h5>Correction</h5></section><section>${medium.replace('Get Ada\'s stories in', 'Write to')}${form}</section>`));
   has(texts, 'Join our newsletter', 'Paste the token.', 'Get it here.', 'Correction', 'Write to your inbox');
 });
-test('Tags, a reading time, a comment count and an ad\'s label that the page marks are left out', () => {
-  const texts = saved(queuesPost(`<div><a href="/tag/python?source=post_page---header_tags--1">Python</a></div><div style="display:flex"><div>Ada Li</div><div data-testid="storyReadTime">7 min read</div></div><div class="reading-time">7 minute read</div><p>${paragraph}</p><section>It failed.<div class="adUnit"><span>Advertisement</span></div>Then it worked.</section><p>${paragraph}</p><div style="display:flex;flex-direction:column"><div>Filed in May.</div><div class="post-tags"><a href="/tag/lists">Lists</a>, <a href="/tag/maps">Maps</a></div></div><div><a href="/blog/queues#comments">12 Comments</a></div><div><a href="#respond">1 comment</a></div>`));
+test('Medium\'s tags and reading time, and an ad\'s label, are left out', () => {
+  const texts = saved(queuesPost(`<div><a href="/tag/python?source=post_page---header_tags--1">Python</a></div><div style="display:flex"><div>Ada Li</div><div data-testid="storyReadTime">7 min read</div></div><p>${paragraph}</p><section>It failed.<div class="adUnit"><span>Advertisement</span></div>Then it worked.</section><p>${paragraph}</p><div style="display:flex;flex-direction:column"><div>Filed in May.</div><div>${mediumTag('Lists')}, ${mediumTag('Maps')}</div></div>`));
   has(texts, 'Filed in May.', 'Ada Li', 'It failed.', 'Then it worked.');
   assert(!texts.includes(','), 'Left the comma between two tags');
-  lacks(texts, 'Python', '7 min read', '7 minute read', 'Advertisement', 'Lists', 'Maps', '12 Comments', '1 comment');
+  lacks(texts, 'Python', '7 min read', 'Advertisement', 'Lists', 'Maps');
 });
 test('Substack widget rules do not remove text from other blogs', () => {
   const f = fixture(`${feed}<article><h1>Course notes</h1><p>${paragraph}</p><p class="button-wrapper">Download the course notes.</p></article>`);
