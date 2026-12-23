@@ -150,6 +150,7 @@ Open **⋮ > Settings** from the library or reader to change text size, theme, p
 - To save a YouTube transcript, open the video link directly in Xave. In the desktop layout, expand the description, choose **Show transcript**, then tap **Capture**. **Xave later** cannot open the transcript for you. Only videos with an available transcript work. The video stays online.
 - Xave leaves out Substack's and Medium's signup boxes, most closing subscribe links, Medium's topics and reading time, and the "Advertisement" label over an ad. It also leaves out the share buttons and related posts that common WordPress plugins add. When the site marks its post body, it also leaves out whatever follows it, such as related posts. Some site text can remain, such as a "Read next" list, a line that says only "Share", or another site's tags.
 - Other text a site adds after every post may be saved with it.
+- Xave keeps an author's tips and side notes between paragraphs. A site's own box there, such as a poll, can be saved too.
 
 ### Images and media
 

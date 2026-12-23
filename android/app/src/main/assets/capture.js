@@ -794,7 +794,7 @@
       // Empty text doesn't count, so a post X renders without readable content is refused instead of saved blank.
       if (text && visible(text) && !text.closest('[data-testid="quoteTweet"]')) {
         const runs = textRuns(text);
-        if (label) { const end = runs[runs.length - 1]; end.text = uncut(end.text); if (!end.text) runs.pop(); }
+        if (label && runs.length) { const end = runs[runs.length - 1]; end.text = uncut(end.text); if (!end.text) runs.pop(); }
         // innerText drops emoji alt text, so a post with emoji images takes its text from the runs.
         const words = [...text.querySelectorAll('img')].some(emoji) ? clean(runs.map(run => run.text).join('')) : uncut(clean(text.innerText));
         if (words) {
@@ -869,9 +869,14 @@
     const site = new Set(isX || !final ? [] : siteLines(root).concat(signupBoxes(root), several || byText ? [] : [...root.querySelectorAll(plugins)].filter(widget)));
     let cut = -1;
     if (widened) cards.push(...[...root.querySelectorAll(widgets)].filter(widget));
-    // Starlight docs put their notes, tips, and cautions in an <aside> inside the page body. Tom's Hardware hides most of an
-    // article's text from screen readers while it shows on the page.
-    const excluded = 'nav,footer,aside:not(.starlight-aside),.sl-heading-wrapper > .sl-anchor-link,script,style,noscript,form,button,[role="navigation"],[hidden],[aria-hidden="true"]:not(.kiosq-b)'
+    // Authors put tips and side notes in an <aside> beside their paragraphs. A site's own boxes are mostly links, sit apart
+    // from the paragraphs, or have a name for what they sell. Starlight docs mark their notes, so those stay wherever they are.
+    const size = el => clean(el.innerText).length;
+    const asides = new Set(isX ? [] : [...root.querySelectorAll('aside:not(.starlight-aside)')].filter(aside =>
+      /newsletter|promo|sponsor|ecom/i.test(aside.className) || ![...aside.parentElement.children].some(el => el.tagName === 'P' && size(el))
+      || [...aside.querySelectorAll('a')].reduce((sum, link) => sum + size(link), 0) > .7 * size(aside)));
+    // Tom's Hardware hides most of an article's text from screen readers while it shows on the page.
+    const excluded = 'nav,footer,' + (isX ? 'aside,' : '') + '.sl-heading-wrapper > .sl-anchor-link,script,style,noscript,form,button,[role="navigation"],[hidden],[aria-hidden="true"]:not(.kiosq-b)'
       + (isX ? '' : ',' + signupWidgets) + (several ? ',' + extras : '') + (byText ? ',' + meteredGate : '') + (substack ? ',.subscription-widget-wrap,.button-wrapper' : '');
     // A button can hold a question that opens its answer.
     const questions = several ? [...root.querySelectorAll('button')].filter(b => {
@@ -879,7 +884,7 @@
       return asked && clean(b.innerText) && clean(asked.innerText) === clean(b.innerText);
     }) : [];
     // A hidden or empty match is a theme's leftover.
-    const shown = el => { const hidden = el.closest(excluded); return !(hidden && root.contains(hidden)) && visible(el) && el.innerText.trim(); };
+    const shown = el => { const hidden = el.closest(excluded); return !(hidden && root.contains(hidden)) && !asides.has(el.closest('aside')) && visible(el) && el.innerText.trim(); };
     // A root that is itself the marked body, on a page without <article>, holds only the post, so none of it is cut.
     const bodies = outermost(part || isX || substack || root.tagName !== 'ARTICLE' ? [] : [...root.querySelectorAll(several ? blogBody + ', #article-body' : blogBody)].filter(el => shown(el) && (!several || el.closest('article') === root)));
     const body = bodies.length === 1 ? bodies[0] : null;
@@ -966,7 +971,7 @@
         if (figures) { const block = {kind: 'image', text: describe(node)}; blocks.push(block); figures.push({node, block}); }
         return;
       }
-      if (node.nodeType !== Node.ELEMENT_NODE || node.matches(excluded) && !questions.includes(node) || cards.includes(node) && !(widened && core.contains(node)) || !visible(node)) return;
+      if (node.nodeType !== Node.ELEMENT_NODE || node.matches(excluded) && !questions.includes(node) || asides.has(node) || cards.includes(node) && !(widened && core.contains(node)) || !visible(node)) return;
       if (site.has(node) || final && !isX && clipped(node)) {
         if (site.has(node) && !/^inline/.test(getComputedStyle(node).display)) flush();
         cut = site.has(node) && !pending.length ? blocks.length - 1 : blocks.length;
@@ -1037,19 +1042,19 @@
       if (cover && !root.contains(cover)) blocks.push(image(cover));
     }
     walk(root); flush();
+    // A blog post often ends with the author asking you to subscribe, as a paragraph whose link starts with the invitation,
+    // as in "Subscribe to my newsletter". "Subscriber growth" and code such as PushManager.subscribe() don't count.
+    // Nor does a paragraph that only reads so because the site's text around it, or a note in it, went.
+    while (!isX && !part && cut < blocks.length - 1 && blocks[blocks.length-1]?.kind === 'text'
+        && blocks[blocks.length-1].runs?.some(r => r.url && !r.code && /^subscrib(e|ing)\b/i.test(r.text.trim()))) blocks.pop();
     // The line under a post's title sits above its body. It carries no runs, so it doesn't count as loaded text.
     if (final && !isX && !part) {
       const lines = [...document.querySelectorAll(substack ? '.post-header .subtitle' : '.standfirst')].filter(el => !root.contains(el)
         && !el.closest('a, aside, ' + pageChrome) && [null, root.closest('article')].includes(el.closest('article')) && visible(el)
         && el.compareDocumentPosition(root) & Node.DOCUMENT_POSITION_FOLLOWING);
       const line = lines.length === 1 ? clean(lines[0].innerText) : '';
-      if (line) blocks.unshift({kind: 'text', text: line});
+      if (/[\p{L}\p{N}]/u.test(line)) blocks.unshift({kind: 'text', text: line});
     }
-    // A blog post often ends with the author asking you to subscribe, as a paragraph whose link starts with the invitation,
-    // as in "Subscribe to my newsletter". "Subscriber growth" and code such as PushManager.subscribe() don't count.
-    // Nor does a paragraph that only reads so because the site's text around it, or a note in it, went.
-    while (!isX && !part && cut < blocks.length - 1 && blocks[blocks.length-1]?.kind === 'text'
-        && blocks[blocks.length-1].runs?.some(r => r.url && !r.code && /^subscrib(e|ing)\b/i.test(r.text.trim()))) blocks.pop();
     return {title, blocks};
   }
   const articleView = '[data-testid="twitterArticleReadView"], [data-testid="twitterArticleRichTextView"], [data-article-part="body"]';

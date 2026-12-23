@@ -257,6 +257,15 @@ test('A post page without an article element saves its one marked body when the 
   assert(!/Home|Contents|© Site/.test(text), 'Captured page chrome');
   f.close();
 });
+test('A tip between the paragraphs of a post stays, and a box of links, a signup, or one apart from them goes', () => {
+  const f = fixture(`${feed}<article><h1>Post</h1><p>${paragraph}</p><aside><svg width="20" height="20"></svg><div><strong>Tip:</strong> Try <a href="/plan">plan mode</a> first.</div></aside>`
+    + `<p>${paragraph}</p><aside><h2>Related stories</h2><a href="/one">How the first agent learned to test its own work</a></aside><p>${paragraph}</p><aside class="newsletter-widget">Get our weekly mail</aside>`
+    + `<div><aside><p>Join our community of readers.</p></aside></div></article>`, 'https://example.org/blog/tips');
+  const doc = f.capture();
+  assert(doc.blocks.some(b => b.text === 'Tip: Try plan mode first.'), 'Lost the tip: ' + JSON.stringify(doc.blocks));
+  assert(!/Related stories|first agent|weekly mail|community/.test(JSON.stringify(doc.blocks)), 'Saved a site box');
+  f.close();
+});
 test('A page without an article element is refused unless it declares an article and marks one body', () => {
   const website = unwrapped('website');
   assert(!!website.capture().error && website.summary().article === false, 'Saved a page that does not declare an article');
