@@ -67,9 +67,10 @@ final class ImageDownloads {
         List<JSONObject> pictures = pictures(doc);
         Map<String, ArrayDeque<String>> names = new HashMap<>();
         for (JSONObject block : pictures(before)) {
-            String name = block.optString("file");
+            // A GIF whose still never saved shares the number of its clip.
+            String name = ReaderDocument.imageFile(block.optString("file")) || !block.optString("stem").isEmpty() ? block.optString("file") : block.optString("clip");
             names.computeIfAbsent(ReaderDocument.imageKey(block), key -> new ArrayDeque<>())
-                .add(ReaderDocument.imageFile(name) ? name.substring(0, name.indexOf('.')) : block.optString("stem"));
+                .add(ReaderDocument.imageFile(name) || ReaderDocument.clipFile(name) ? name.substring(0, name.indexOf('.')) : block.optString("stem"));
         }
         Set<String> taken = new HashSet<>();
         for (ArrayDeque<String> stems : names.values()) taken.addAll(stems);

@@ -369,7 +369,8 @@ public final class DocumentFilesTest {
         Files.write(new File(staging, "0.png").toPath(), new byte[]{2});
         fresh.getJSONArray("blocks").getJSONObject(0).put("file", "0.png");
         Files.write(new File(images, "999.gif").toPath(), new byte[]{4});
-        assertEquals(java.util.Arrays.asList("997.png"), DocumentFiles.newNames(old, fresh, staging, images, java.util.Arrays.asList("0.png")));
+        fresh.getJSONArray("blocks").put(image("https://example.org/failed.png", null).put("stem", "997"));
+        assertEquals(java.util.Arrays.asList("996.png"), DocumentFiles.newNames(old, fresh, staging, images, java.util.Arrays.asList("0.png")));
         // A file no saved picture uses was left by an update that stopped, so it holds no name back.
         Files.write(new File(staging, "0.png").toPath(), new byte[]{2});
         fresh.getJSONArray("blocks").getJSONObject(0).put("file", "0.png");

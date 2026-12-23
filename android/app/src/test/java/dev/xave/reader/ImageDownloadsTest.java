@@ -105,6 +105,10 @@ public final class ImageDownloadsTest {
         JSONObject gif = picture(PNG).put("video", "https://localhost:1/a.mp4").put("clip", "1.mp4").put("stem", "1");
         ImageDownloads.save(pictures(gif), Collections.emptyMap(), "test", Collections.singletonMap("1.mp4", 4L), folder.newFolder(), (done, count) -> { });
         assertEquals("1.png", gif.getString("file"));
+        // Nor does a new picture take the number of a clip saved without its still.
+        JSONObject still = picture("https://localhost:1/a.png").put("video", "https://localhost:1/a.mp4");
+        JSONObject fresh = pictures(picture(PNG), new JSONObject(still.toString()));
+        assertEquals("1.png", recapture(pictures(still.put("clip", "0.mp4")), fresh).get(0));
     }
 
     @Test public void aCopyStoredBeforeItsImagesDownloadAlreadyKnowsTheirNames() throws Exception {

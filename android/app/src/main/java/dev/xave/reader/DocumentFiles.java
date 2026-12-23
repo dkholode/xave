@@ -226,6 +226,8 @@ final class DocumentFiles {
         String[] stored = images.list();
         for (String name : stored == null ? new String[0] : stored) used.add(stem(name));
         for (String name : names) used.add(stem(name));
+        // One that failed to download keeps the number noted for it.
+        for (int i = 0; i < blocks.length(); i++) if (blocks.optJSONObject(i) != null) used.add(blocks.optJSONObject(i).optString("stem"));
         for (String name : names) {
             // A file the saved article doesn't name is left from an update that stopped halfway.
             if (!new File(images, name).exists() || !names(old).contains(name) || onX(doc, name) && samePicture(old, doc, name)
