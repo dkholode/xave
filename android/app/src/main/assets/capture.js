@@ -89,6 +89,7 @@
   // body, and Nature's job ads.
   const comments = '.comments, #comments, .comment, .comment-list, .commentlist';
   const extras = comments + ', [class*="relatedposts" i], [class*="related-posts" i], [class*="related_posts" i], [class*="related-stories" i], [class*="related-articles" i], .yarpp, .yarpp-related, .crp_related, .wp_rp_wrap, .sharedaddy, .js-jobs-career-wrapper';
+  const plugins = '.jp-relatedposts, .yarpp-related, .crp_related, .rp4wp-related-posts, .wp_rp_wrap, .sharedaddy, .js-jobs-career-wrapper';
   const heading = el => el.querySelector('h1, h2, h3, h4, h5, h6');
   // A card for another post: its heading links to another page of the site. Another query, as a live blog's updates have,
   // is still the same page.
@@ -124,6 +125,75 @@
       if (stories(list).length > 1 && list.reduce((sum, el) => sum + size(el), 0) * 3 < size(root)) lists.push(...(list[0] === label ? [box, ...list.slice(1)] : list));
     });
     return lists;
+  }
+  // The site's own lines: Medium's tags and reading time, and an ad's label. Other sites' tags, reading times and comment
+  // counts stay, as an author can write the same ones.
+  const mediumTag = '[href*="source=post_page---header_tags"], [href*="source=post_page---footer_tags"]';
+  const labels = [
+    ['[data-testid="storyReadTime"]', /^\d+[ -]min(ute)?s? read$/i],
+    ['[data-testid="ad-label"], [class*="adunit" i] *', /^advertisement$/i],
+  ];
+  const inline = el => /^(inline|contents)/.test(getComputedStyle(el).display);
+  const pictured = el => !!el.querySelector('img, picture, video, audio, iframe') || [...el.querySelectorAll('svg')].some(svg => svg.getBoundingClientRect().width >= 120);
+  function siteLines(root) {
+    const words = /[\p{L}\p{N}]/u, base = pageBase();
+    // Medium's blogs sit on its subdomains. A link from another site to one of its tags is the author's.
+    const ownTag = a => {
+      const to = safeLink(a.getAttribute('href'), base);
+      return !!to && ('.' + location.hostname).endsWith('.' + new URL(to).hostname);
+    };
+    // Medium marks its authors' paragraphs and list items as selectable.
+    const structures = '[data-selectable-paragraph], h1, h2, h3, h4, h5, h6, [role="heading"], ol, dl, figure, blockquote, q, table, pre, code, kbd, samp';
+    const marks = new Set([...root.querySelectorAll(mediumTag)].filter(ownTag)
+      .concat(...labels.map(([selector, text]) => [...root.querySelectorAll(selector)].filter(el => text.test(clean(el.textContent)))))
+      .filter(el => !el.closest(structures) && !el.querySelector(structures) && !pictured(el)));
+    const marked = el => { while (el && el !== root && !marks.has(el)) el = el.parentElement; return marks.has(el); };
+    // Only the marks between a site's links can sit beside them: a row of stars is a rating.
+    const alone = new Map();
+    const only = el => {
+      if (!alone.has(el)) alone.set(el, holdsOnly(el));
+      return alone.get(el);
+    };
+    const holdsOnly = el => {
+      const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      while (texts.nextNode()) if (/[^\s\u200b,.:;\u00b7\u2022|\/#&\u2013\u2014-]/.test(texts.currentNode.data) && !marked(texts.currentNode.parentElement)) return false;
+      return true;
+    };
+    // An inline element shares its line, as does one in a row with other words. A row can hold a byline beside a reading
+    // time or an ad's label, which are the site's wherever they sit, unless the row has words of its own.
+    const shares = el => {
+      if (inline(el)) return true;
+      let row = el.parentElement;
+      while (getComputedStyle(row).display === 'contents') row = row.parentElement;
+      const {display, flexDirection} = getComputedStyle(row);
+      if (!/grid/.test(display) && !(/flex/.test(display) && !/column/.test(flexDirection))) return false;
+      return el.querySelector(mediumTag) || el.matches(mediumTag) ? !only(row)
+        : [...row.childNodes].some(node => node.nodeType === Node.TEXT_NODE && words.test(node.data));
+    };
+    // The whole line goes, with the commas between its links, unless it holds more than them.
+    const lines = new Map();
+    return [...marks].flatMap(el => {
+      let line = el.closest('ul, ol') || el.closest('p, td') || el;
+      if (!root.contains(line)) line = el;
+      while (line !== root && shares(line)) line = line.parentElement;
+      if (!lines.has(line)) lines.set(line, !only(line) ? null : line === root || pictured(line) || line.querySelector(structures) ? [] : [line]);
+      const whole = lines.get(line);
+      return !whole ? [] : whole.length ? whole : [el];
+    });
+  }
+  // Medium's signup box, by its whole text. Other wording can be a tutorial's, and other text in the box the author's.
+  const mediumLead = /^get .{1,100}['\u2019]s? stories in your inbox$/i;
+  const mediumRest = /^\s*join medium for free to get updates from this writer\.\s*(subscribe\s*)*(remember me for faster sign in)?$/i;
+  function signupBoxes(root) {
+    const seen = new Set();
+    return [...root.querySelectorAll('input[placeholder*="email" i]')].filter(field => !field.closest('figure, blockquote')).flatMap(field => {
+      let box = field.parentNode;
+      while (box !== root && !seen.has(box) && !/inbox/.test(box.textContent)) { seen.add(box); box = box.parentNode; }
+      if (box === root || seen.has(box)) return [];
+      seen.add(box);
+      const lead = clean(box.querySelector('h1, h2, h3, h4')?.textContent), text = clean(box.textContent);
+      return mediumLead.test(lead) && mediumRest.test(text.replace(lead, '')) && !pictured(box) ? [box] : [];
+    });
   }
   // One page of a post split over several links to its other pages. The first page may have no number, so on a numbered
   // page a link back to the bare address counts when it is named 1 or as the page before.
@@ -451,6 +521,27 @@
   // display:contents wrappers have no boxes of their own but still show their children.
   const visible = el => !!(el.getClientRects().length || getComputedStyle(el).display === 'contents')
     && !['hidden', 'collapse'].includes(getComputedStyle(el).visibility);
+  // A note that only a screen reader gets, clipped to nothing: that a link opens a new tab, how to enlarge a Medium image, or
+  // a recipe's checkbox. Other clipped text can be all that says what a graphic shows, such as "4 out of 5 stars".
+  const readerNote = /^([\s\p{P}\p{S}]*(this |external )?(link )?((will )?opens? )?(in )?(an? )?new (browser )?(tab|window)[\s\p{P}\p{S}]*|press enter or click to view image in full size|\u25a2)$/iu;
+  // A link that shows only an icon can have "New tab" as its name, so a note about a new tab needs other words beside it, and a
+  // shortcut's keys don't name it.
+  const named = note => {
+    const link = note.closest('a[href]'), texts = link && document.createTreeWalker(link, NodeFilter.SHOW_TEXT);
+    while (texts?.nextNode()) if (/[\p{L}\p{N}]/u.test(texts.currentNode.data) && !note.contains(texts.currentNode)
+      && !texts.currentNode.parentElement.closest('[aria-hidden="true"], [hidden], svg, kbd') && !shut(texts.currentNode.parentElement) && visible(texts.currentNode.parentElement)) return true;
+    return false;
+  };
+  const shut = el => {
+    const style = getComputedStyle(el), box = el.getBoundingClientRect(), sides = (style.clip.match(/-?[\d.]+px/g) || []).map(parseFloat);
+    return /^(absolute|fixed)$/.test(style.position) && (sides.length === 4 && sides[2] - sides[0] <= 1 && sides[1] - sides[3] <= 1
+      || /^inset\((50|100)%\)/.test(style.clipPath) || box.width <= 1 && box.height <= 1 && style.overflow !== 'visible');
+  };
+  const clipped = el => {
+    if (el.childElementCount) return false;
+    const note = clean(el.textContent);
+    return readerNote.test(note) && shut(el) && (!/new /i.test(note) || named(el));
+  };
   // A loaded image's pixel size lets the reader hold its space while the saved copy downloads.
   const image = el => ({kind: 'image', url: el.currentSrc || el.src,
     text: el.alt || 'Image', ...(el.naturalWidth > 0 && el.naturalHeight > 0 ? {width: el.naturalWidth, height: el.naturalHeight} : {})});
@@ -723,7 +814,7 @@
   }
 
   // A part, such as a comment, is read as it is: no title, no X post rules, and nothing cut after a body.
-  function article(given = null, {part = false, figures = null} = {}) {
+  function article(given = null, {part = false, figures = null, final = false} = {}) {
     const xArticle = isX && !part ? document.querySelector('[data-testid="twitterArticleReadView"]') : null;
     // Anonymous status pages render the Article inline, marked by data-article-part instead of test IDs.
     const xBody = isX && !part ? document.querySelector('[data-testid="twitterArticleRichTextView"], [data-article-part="body"]') : null;
@@ -753,6 +844,11 @@
     // the element around a post found by its text, which can hold more than the post.
     const byText = !isX && !part && !several && root !== blogPost(), widened = byText && root !== core;
     const cards = several || widened ? [...root.querySelectorAll('article')].filter(card).concat(otherStories(root)) : [];
+    // A post the page declares leaves out the boxes a plugin adds to it, too. A class such as "related-articles" can be the
+    // author's own.
+    // The site's own text goes only from the final save, since which post readablePost() picks must not depend on it.
+    const site = new Set(isX || !final ? [] : siteLines(root).concat(signupBoxes(root), several || byText ? [] : [...root.querySelectorAll(plugins)].filter(widget)));
+    let cut = -1;
     if (widened) cards.push(...[...root.querySelectorAll(widgets)].filter(widget));
     // Starlight docs put their notes, tips, and cautions in an <aside> inside the page body. Tom's Hardware hides most of an
     // article's text from screen readers while it shows on the page.
@@ -852,6 +948,16 @@
         return;
       }
       if (node.nodeType !== Node.ELEMENT_NODE || node.matches(excluded) && !questions.includes(node) || cards.includes(node) && !(widened && core.contains(node)) || !visible(node)) return;
+      if (site.has(node) || final && !isX && clipped(node)) {
+        if (site.has(node) && !/^inline/.test(getComputedStyle(node).display)) flush();
+        cut = site.has(node) && !pending.length ? blocks.length - 1 : blocks.length;
+        // A note can be all that keeps its link's words apart from the next link's.
+        const after = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), link = node.closest('a');
+        after.currentNode = node.lastChild || node;
+        if (link && !site.has(node) && after.nextNode() && /^[\p{L}\p{N}]/u.test(after.currentNode.data)
+          && ![null, link].includes(after.currentNode.parentElement.closest('a'))) append(' ', marks, context);
+        return;
+      }
       if (xArticle && (node.matches('[data-testid="twitter-article-title"]')
           || node.getAttribute('role') === 'group' && !xBody?.contains(node))) return;
       if (isX && !part && node !== root && !node.contains(xBody) && node.matches('article, [data-testid="tweet"], [data-testid="quoteTweet"]')) { flush(); blocks.push(quotePlaceholder(node)); return; }
@@ -914,11 +1020,11 @@
     walk(root); flush();
     // A blog post often ends with the author asking you to subscribe, as a paragraph whose link starts with the invitation,
     // as in "Subscribe to my newsletter". "Subscriber growth" and code such as PushManager.subscribe() don't count.
-    while (!isX && !part && blocks[blocks.length-1]?.kind === 'text'
+    // Nor does a paragraph that only reads so because the site's text around it, or a note in it, went.
+    while (!isX && !part && cut < blocks.length - 1 && blocks[blocks.length-1]?.kind === 'text'
         && blocks[blocks.length-1].runs?.some(r => r.url && !r.code && /^subscrib(e|ing)\b/i.test(r.text.trim()))) blocks.pop();
     return {title, blocks};
   }
-
   const articleView = '[data-testid="twitterArticleReadView"], [data-testid="twitterArticleRichTextView"], [data-article-part="body"]';
   // Text capture keeps, without titles, page clutter, or images, so loading and saving judge the same thing. Off X the
   // notes Xave adds for embeds don't count either, so a post of unloaded embeds waits for its text. A table counts only
@@ -934,7 +1040,7 @@
     // A blog post counts once it holds the text capture() needs, so auto-save waits for text that loads after the page.
     const site = sitePage();
     const post = !isX && site === undefined && (blogPost() || readablePost());
-    const found = site?.blocks ? site : post ? article(post) : null;
+    const found = site?.blocks ? site : post ? article(post, {final: true}) : null;
     const blogText = found ? readable(found) : 0;
     // A post taller than the screen can hide the start of the next one, which X loads only once it scrolls into view.
     const below = !!last && last.isConnected && last.getBoundingClientRect().bottom > window.innerHeight;
@@ -976,7 +1082,7 @@
     }
     if (isX && !document.querySelector(articleView)) return JSON.stringify({error:'Open a post or an X Article, then try again.'});
     const figures = [];
-    const result = article(post || null, {figures});
+    const result = article(post || null, {figures, final: true});
     if (readable(result) < 100 && !isX && paid(post))
       return JSON.stringify({error:'Subscribers only. Sign in on the page, then tap Capture.'});
     if (readable(result) < 100)

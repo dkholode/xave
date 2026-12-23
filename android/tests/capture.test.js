@@ -90,6 +90,96 @@ test('A blog post whose text loads after the page does not count as loaded until
   assert(f.summary().article === true, 'Missed the post body once its text arrived');
   f.close();
 });
+// What a page clips to nothing, as sites do with text only a screen reader gets.
+const clippedStyle = 'position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)';
+const queuesPost = body => fixture(`<meta property="og:type" content="article"><article><h1>Queues</h1>${body}</article>`, 'https://example.org/blog/queues');
+const saved = f => { const doc = f.capture(); f.close(); assert(!doc.error, 'Refused the post: ' + doc.error); return doc.blocks.map(b => b.text); };
+const has = (texts, ...wanted) => wanted.forEach(text => assert(texts.includes(text), `Lost "${text}": ` + JSON.stringify(texts)));
+const lacks = (texts, ...unwanted) => unwanted.forEach(text => assert(!texts.some(t => t.includes(text)), `Saved "${text}"`));
+test('Text only a screen reader gets is left out and does not split its paragraph', () => {
+  const texts = saved(queuesPost(`<p>${paragraph}</p><p><a href="/guide">Guide<span style="${clippedStyle}">(opens in a new tab)</span></a><a href="/lab">Lab</a></p><p>Read <a href="https://example.com/paper">the paper<span style="${clippedStyle}">(opens a new tab)</span></a> for detail.</p><p>Two <a href="https://example.com/p">paper<span style="${clippedStyle}">(opens a new tab)</span></a>s.</p><span style="${clippedStyle}">Press enter or click to view image in full size</span><p><span style="${clippedStyle}">▢</span> Two mangoes</p>`));
+  has(texts, 'Guide Lab', 'Read the paper for detail.', 'Two papers.');
+  lacks(texts, 'opens a new tab', 'Press enter', '▢');
+  assert(texts.some(t => t.includes('Two mangoes')), 'Lost the line beside a clipped checkbox');
+});
+test('A signup box inside a post is left out, but not a section that ends in a signup form', () => {
+  const texts = saved(queuesPost(`<p>${paragraph}</p><div><div><h2>Get Ada's stories in your&nbsp;inbox</h2></div><p>Join Medium for free to get updates from this writer.</p><input placeholder="Enter your email"><button>Subscribe</button><label><input type="checkbox"><p>Remember me for faster sign in</p></label></div><section><h2>Get started</h2><p>Install the queue first.</p><form><input type="email"><button>Subscribe</button></form></section>`));
+  lacks(texts, 'stories in', 'Join Medium', 'Remember me');
+  has(texts, 'Get started', 'Install the queue first.');
+});
+test('A declared post leaves out the related stories and share buttons a plugin adds', () => {
+  const texts = saved(queuesPost(`<p>${paragraph.repeat(3)}</p><div class="sharedaddy"><p>Send to a friend</p><a href="/share">Mail</a></div><div class="jp-relatedposts"><h3>Related</h3><ul><li><a href="/one">Another story</a> <span>By Ada Li</span></li><li><a href="/two">A third story</a></li><li><a href="/three">A fourth story</a></li></ul></div>`));
+  lacks(texts, 'Send to a friend', 'Another story');
+});
+test('Sections of the author\'s named like related stories or comments are kept', () => {
+  const links = '<li><a href="/a">Tracking herons</a></li><li><a href="/b">Finding nests</a></li><li><a href="/c">Reading tides</a></li>';
+  const texts = saved(queuesPost(`<p>${paragraph.repeat(4)}</p><section class="related-articles"><h2>My other walks</h2><ul>${links}</ul></section><section id="comments"><h2>Style the box</h2><p>It grows with its text</p><form><textarea></textarea></form></section>`));
+  has(texts, 'My other walks', 'Tracking herons', 'It grows with its text');
+});
+// A link with the address Medium gives its own tags.
+const mediumTag = name => `<a href="/tag/${name}?source=post_page---footer_tags--1">${name}</a>`;
+test('Tags, reading times and comment counts of other sites are kept', () => {
+  const texts = saved(queuesPost(`<p>${paragraph}</p><ul class="post-tags"><li><a rel="tag" href="/tag/python">Python</a></li></ul><div class="reading-time">8 min read</div><p><a href="#comments">3 comments</a></p>`));
+  has(texts, 'Python', '8 min read', '3 comments');
+});
+test('A Medium tag is kept beside the author\'s words, and so is what stands beside one', () => {
+  const row = (name, style) => `<div style="${style}"><span>I like</span><div>${mediumTag(name)}</div></div>`;
+  const texts = saved(queuesPost(`<p>${paragraph}</p><p>I file these under ${mediumTag('birds')} now.</p>${row('grid', 'display:grid;grid-template-columns:1fr 1fr')}${row('flex', 'display:flex')}<div style="display:flex"><span>I like</span><div style="display:contents">${mediumTag('wrapped')}</div></div>`
+    + `<div>See <span style="display:inline-block">${mediumTag('bugs')}</span> first, <span style="display:contents">${mediumTag('jobs')}</span> later.</div><h2>${mediumTag('hills')}</h2><ol><li>${mediumTag('larks')}</li></ol><p><code>...</code> ${mediumTag('yaml')}</p><p>${mediumTag('rated')} ★★★☆☆</p>`
+    + `<ul><li><a href="/guide">Field guide</a></li><li>${mediumTag('ducks')}</li></ul><p>${mediumTag('played')}<iframe src="https://www.youtube.com/embed/abc" width="300" height="200"></iframe></p><div><a href="/tag/x?source=post_page---header_tags--1"><h3>Coves</h3></a></div><div role="heading">${mediumTag('dunes')}</div><p data-selectable-paragraph>${mediumTag('Social')}</p><p><a href="https://medium.com/tag/coast?source=post_page---header_tags--1">Coast</a></p>`));
+  has(texts, 'I file these under birds now.', 'grid', 'flex', 'wrapped', 'hills', 'larks', '...', 'rated ★★★☆☆', 'ducks', 'Coves', 'dunes', 'Social', 'Coast');
+  assert(texts.some(t => t.includes('bugs')) && texts.some(t => t.includes('jobs')), 'Lost a tag inside a sentence');
+  assert(texts.some(t => t.includes('not saved offline')), 'Lost a player beside a tag');
+  lacks(texts, 'yaml');
+});
+testAsync('A drawing in the same box as Medium\'s signup form is saved', async () => {
+  const f = queuesPost(`<p>${paragraph}</p><div><svg width="300" height="100"><rect width="300" height="100"/></svg><h2>Get Ada's stories in your inbox</h2><p>Join Medium for free to get updates from this writer.</p><input placeholder="Enter your email"></div>`);
+  const doc = await drawnCapture(f);
+  assert(doc.blocks.some(b => b.kind === 'image'), 'Lost the drawing');
+  f.close();
+});
+test('A line of the author\'s that reads like a site label is kept', () => {
+  const texts = saved(queuesPost(`<p>${paragraph}</p><p>Share</p><p>5 min read</p><p>Advertisement</p><div data-testid="storyReadTime">Read time is a guess</div><div class="adunit"><p>Built as one unit</p></div><div style="display:flex">About <span data-testid="storyReadTime">4 min read</span></div><p data-testid="storyReadTime"><code>9 min read</code></p>`));
+  has(texts, 'Share', '5 min read', 'Advertisement', 'Read time is a guess', 'Built as one unit', '4 min read', '9 min read');
+});
+testAsync('A rating drawn beside a Medium tag is saved', async () => {
+  const rated = queuesPost(`<p>${paragraph}</p><p><svg width="160" height="20"><rect width="160" height="20"/></svg>${mediumTag('rated')}</p>`);
+  const doc = await drawnCapture(rated);
+  assert(doc.blocks.some(b => b.kind === 'image'), 'Lost the rating: ' + JSON.stringify(doc.blocks).slice(0, 300));
+  rated.close();
+});
+test('Clipped text that says what a graphic shows is kept', () => {
+  const hidden = text => `<span style="${clippedStyle}">${text}</span>`;
+  const texts = saved(queuesPost(`<p>${paragraph}</p><p>Mine: <i aria-hidden="true">★★</i>${hidden('2 out of 5 stars (opens in a new tab)')}</p><p>Gate: <i aria-hidden="true">●</i>${hidden('Open')}</p><p><a href="https://example.com/t">Map <svg width="16" height="16"></svg>${hidden('東京都 (opens in a new tab)')}</a></p><ol><li><svg width="16" height="16"></svg>${hidden('New tab')}</li></ol><p><a href="https://example.com/n"><span aria-hidden="true">Plus</span>${hidden('New window')}</a></p><p><a href="https://example.com/m"><span aria-hidden="true">+</span>${hidden('In a new tab')}${hidden('(opens in new window)')}</a></p><p><a href="/new">${hidden('New browser tab')} <kbd>Ctrl+T</kbd></a></p><ul><li>${hidden('☐')} Read</li><li>${hidden('☑')} Submit</li></ul><p>Step one</p><div>▢</div>`));
+  has(texts, '2 out of 5 stars (opens in a new tab)', '東京都 (opens in a new tab)', 'Open', 'New tab', 'New window', '▢');
+  for (const text of ['In a new tab', 'New browser tab', '☐']) assert(texts.some(t => t.includes(text)), 'Lost ' + text);
+});
+test('A closing sentence with a "subscribe" link is kept when the tags after it, or a note in it, go', () => {
+  const texts = saved(queuesPost(`<p>${paragraph}</p><p>Call <a href="/api/subscribe">subscribe</a> before the worker starts.</p><div>${mediumTag('API')}</div>`));
+  has(texts, 'Call subscribe before the worker starts.');
+  lacks(texts, 'API');
+  const closing = saved(queuesPost(`<p>${paragraph}</p><p>First <a href="/cal">subscribe to the calendar</a>.</p><div>${mediumTag('API')}</div><p><a href="/news">Subscribe to my newsletter</a></p>`));
+  has(closing, 'First subscribe to the calendar.');
+  lacks(closing, 'newsletter');
+  has(saved(queuesPost(`<p>${paragraph}</p><p>You must <a href="https://example.com/cal">subscribe to the calendar<span style="${clippedStyle}">(opens in a new tab)</span></a> first.</p>`)), 'You must subscribe to the calendar first.');
+  has(saved(queuesPost(`<p>${paragraph}</p><p>Please <a href="/cal">subscribe to the calendar</a> first.</p><a href="https://example.com/share"><svg width="16" height="16"></svg><span style="${clippedStyle}">(opens in a new window)</span></a>`)), 'Please subscribe to the calendar first.');
+  lacks(saved(queuesPost(`<div>${mediumTag('API')}</div><p>${paragraph}</p><p><a href="/subscribe">Subscribe to my newsletter</a></p>`)), 'Subscribe');
+});
+test('The site\'s text does not decide which sections make up the post', () => {
+  const hidden = `<p aria-hidden="true">${paragraph.slice(0, 160)}</p>`.repeat(5);
+  has(saved(fixture(`<meta property="og:type" content="article"><main><h1>Queues</h1><section><p>An introduction that says a few words about queues and the workers that empty them.</p><div>${mediumTag('Message queues')}</div><div>${mediumTag('Background workers')}</div>${hidden}</section><section><p>The second part holds the rest.</p><p>${paragraph.repeat(3)}</p><p>${paragraph}</p></section></main>`, 'https://example.org/blog/queues')), 'The second part holds the rest.');
+});
+test('Only Medium\'s own signup box goes, not a tutorial\'s or the text around one', () => {
+  const form = '<input placeholder="Your email"><button>Subscribe</button>', medium = '<h2>Get Ada\'s stories in your inbox</h2><p>Join Medium for free to get updates from this writer.</p>';
+  const texts = saved(queuesPost(`<p>${paragraph}</p><section><h2>Join our newsletter</h2><p>Paste the token.</p>${form}</section><section><p>Get it here.</p>${medium}${form}</section><section>${medium}${form}<h5>Correction</h5></section><section>${medium.replace('Get Ada\'s stories in', 'Write to')}${form}</section><figure>${medium.replace('Ada', 'Mira')}${form}</figure>`));
+  has(texts, 'Join our newsletter', 'Paste the token.', 'Get it here.', 'Correction', 'Write to your inbox', 'Get Mira\'s stories in your inbox');
+});
+test('Medium\'s tags and reading time, and an ad\'s label, are left out', () => {
+  const texts = saved(queuesPost(`<div><a href="/tag/python?source=post_page---header_tags--1">Python</a></div><div style="display:flex"><div>Ada Li</div><div data-testid="storyReadTime">7 min read</div></div><p>${paragraph}</p><section>It failed.<div class="adUnit"><span>Advertisement</span></div>Then it worked.<div class="sharedaddy" style="display:contents"><div>Post it</div></div>Now it runs.</section><p>${paragraph}</p><div style="display:flex;flex-direction:column"><div>Filed in May.</div><div>${mediumTag('Lists')}, ${mediumTag('Maps')}</div></div>`));
+  has(texts, 'Filed in May.', 'Ada Li', 'It failed.', 'Then it worked.', 'Now it runs.');
+  assert(!texts.includes(','), 'Left the comma between two tags');
+  lacks(texts, 'Python', '7 min read', 'Advertisement', 'Lists', 'Maps');
+});
 test('Substack widget rules do not remove text from other blogs', () => {
   const f = fixture(`${feed}<article><h1>Course notes</h1><p>${paragraph}</p><p class="button-wrapper">Download the course notes.</p></article>`);
   assert(JSON.stringify(f.capture().blocks).includes('Download the course notes.'), 'Dropped a paragraph with a Substack class name');

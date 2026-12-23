@@ -147,7 +147,7 @@ Open **⋮ > Settings** from the library or reader to change text size, theme, p
 - When a page lists other posts or comments beside its post, Xave saves the post alone. It skips such a page where it can't tell which one that is, such as a live blog or a forum thread, and one that is only part of a post split over several pages. On such a page it also leaves out the lists of the site's other stories inside the post, such as "More from" or "Related".
 - GitHub issues, pull requests and discussions, Hacker News and Reddit save loaded comments. Site layout changes can prevent capture.
 - To save a YouTube transcript, open the video link directly in Xave. In the desktop layout, expand the description, choose **Show transcript**, then tap **Capture**. **Xave later** cannot open the transcript for you. Only videos with an available transcript work. The video stays online.
-- Xave leaves out subscribe boxes and a closing subscribe link. When the site marks its post body, it also leaves out whatever follows it, such as related posts.
+- Xave leaves out Substack's and Medium's signup boxes, most closing subscribe links, Medium's topics and reading time, and the "Advertisement" label over an ad. It also leaves out the share buttons and related posts that common WordPress plugins add. When the site marks its post body, it also leaves out whatever follows it, such as related posts. Some site text can remain, such as a "Read next" list, a line that says only "Share", or another site's tags.
 - Other text a site adds after every post may be saved with it.
 
 ### Images and media
