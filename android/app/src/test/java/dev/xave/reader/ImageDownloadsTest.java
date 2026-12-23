@@ -41,6 +41,15 @@ public final class ImageDownloadsTest {
         assertArrayEquals(new byte[]{(byte)0x89, 'P', 'N', 'G'}, Files.readAllBytes(new File(images, "0.png").toPath()));
     }
 
+    @Test public void aPostsOwnPicturesAreNamedBeforeAQuotesPictures() throws Exception {
+        JSONObject doc = new JSONObject().put("blocks", new JSONArray()
+            .put(new JSONObject().put("kind", "image").put("url", "data:image/png;base64,iVBORw==").put("ofQuote", true))
+            .put(new JSONObject().put("kind", "image").put("url", "data:image/gif;base64,R0lGOA==")));
+        ImageDownloads.save(doc, Collections.emptyMap(), "test", Collections.emptyMap(), new File(folder.getRoot(), "images"), (done, count) -> { });
+        assertEquals("1.png", doc.getJSONArray("blocks").getJSONObject(0).getString("file"));
+        assertEquals("0.gif", doc.getJSONArray("blocks").getJSONObject(1).getString("file"));
+    }
+
     @Test public void insecureImageUrlIsNotFetchedAndStaysAPlaceholder() throws Exception {
         JSONObject doc = capture("http://example.org/a.png");
         File images = new File(folder.getRoot(), "images");

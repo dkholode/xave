@@ -230,6 +230,13 @@ public final class DocumentFilesTest {
         assertEquals("2.mp4", blocks.getJSONObject(4).getString("clip"));
     }
 
+    @Test public void anUpdateKeepsTheSmallPictureWhenTheLargeOneDoesNotDownload() throws Exception {
+        Files.write(new File(root, "0.jpg").toPath(), new byte[]{1});
+        JSONObject old = new JSONObject().put("blocks", new JSONArray().put(image("https://pbs.twimg.com/media/CHART?format=jpg&name=small", "0.jpg")));
+        JSONObject fresh = new JSONObject().put("blocks", new JSONArray().put(image("https://pbs.twimg.com/media/CHART?format=jpg&name=large", null)));
+        assertEquals(java.util.Collections.singleton("0.jpg"), DocumentFiles.keepImages(old, fresh, root, 100, false));
+    }
+
     @Test public void anUpdateIsRefusedWhenTheSavedImagesItKeepsDoNotFit() throws Exception {
         for (String name : new String[]{"0.png", "1.png"}) Files.write(new File(root, name).toPath(), new byte[6]);
         JSONObject old = new JSONObject().put("blocks", new JSONArray().put(image("https://example.org/a.png", "0.png"))

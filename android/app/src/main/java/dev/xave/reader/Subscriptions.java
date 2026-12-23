@@ -111,9 +111,9 @@ final class Subscriptions {
 
     static int firstChange(JSONObject before, JSONObject after) {
         String old = Passages.text(before), fresh = Passages.text(after);
-        if (fresh.isEmpty() || old.equals(fresh) || old.startsWith(fresh)
+        if (fresh.isEmpty() || after.optBoolean("cut") || old.equals(fresh) || old.startsWith(fresh)
                 || ReaderDocument.postCount(after) < ReaderDocument.postCount(before)
-                || ReaderDocument.imageCount(after) < ReaderDocument.imageCount(before)
+                || ReaderDocument.imageCount(after, before) < ReaderDocument.imageCount(before)
                 || fresh.length() < old.length() * 0.8) return -1;
         int at = 0;
         while (at < old.length() && at < fresh.length() && old.charAt(at) == fresh.charAt(at)) at++;

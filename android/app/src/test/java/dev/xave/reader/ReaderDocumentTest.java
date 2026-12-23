@@ -38,7 +38,7 @@ public final class ReaderDocumentTest {
         String html = ReaderDocument.html(doc, name -> null);
         int open = html.indexOf("<blockquote>"), close = html.indexOf("</blockquote>");
         assertEquals("Drew two boxes for one quote", open, html.lastIndexOf("<blockquote>"));
-        assertTrue(html.indexOf("Own chart") < open);
+        assertTrue(html.contains("Own chart") && html.indexOf("Own chart") < open);
         assertTrue(open < html.indexOf("Quoted words") && html.indexOf("Quoted words") < html.indexOf("Quoted chart"));
         assertTrue(html.indexOf("Quoted chart") < close && close < html.indexOf("After the quote"));
     }

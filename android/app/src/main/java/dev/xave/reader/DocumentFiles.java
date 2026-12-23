@@ -100,7 +100,7 @@ final class DocumentFiles {
             for (int i = 0; i < before.length(); i++) {
                 JSONObject block = before.optJSONObject(i);
                 if (block == null || !"image".equals(block.optString("kind"))) continue;
-                String name = block.optString(field[1]), link = block.optString(field[0]);
+                String name = block.optString(field[1]), link = ReaderDocument.imageKey(block.optString(field[0]));
                 if ((ReaderDocument.imageFile(name) || ReaderDocument.clipFile(name)) && new File(images, name).isFile())
                     stored.computeIfAbsent(link, key -> new ArrayDeque<>()).add(name);
                 else if (link.isEmpty()) unsaved--;
@@ -108,7 +108,7 @@ final class DocumentFiles {
             for (int i = 0; i < after.length(); i++) {
                 JSONObject block = after.optJSONObject(i);
                 if (block == null || !"image".equals(block.optString("kind"))) continue;
-                String link = block.optString(field[0]);
+                String link = ReaderDocument.imageKey(block.optString(field[0]));
                 if (link.isEmpty() && !block.has(field[1])) { unsaved++; continue; }
                 Deque<String> names = stored.get(link);
                 String name = names == null ? null : names.poll();

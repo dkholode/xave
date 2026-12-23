@@ -13,6 +13,7 @@ import java.time.format.DateTimeParseException;
 import java.time.format.FormatStyle;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -410,6 +411,27 @@ final class ReaderDocument {
             if (block != null && "image".equals(block.optString("kind"))) ++count;
         }
         return count;
+    }
+
+    /** Images in fresh to hold against those in saved. A quote's picture that saved lacks can't stand in for one of its own. */
+    static int imageCount(JSONObject fresh, JSONObject saved) {
+        Set<String> had = new HashSet<>();
+        JSONArray before = saved.optJSONArray("blocks"), after = fresh.optJSONArray("blocks");
+        for (int i = 0; before != null && i < before.length(); ++i) {
+            JSONObject block = before.optJSONObject(i);
+            if (block != null) had.add(imageKey(block.optString("url")));
+        }
+        int count = imageCount(fresh);
+        for (int i = 0; after != null && i < after.length(); ++i) {
+            JSONObject block = after.optJSONObject(i);
+            if (block != null && "image".equals(block.optString("kind")) && block.optBoolean("ofQuote") && !had.contains(imageKey(block.optString("url")))) --count;
+        }
+        return count;
+    }
+
+    /** An image's address without the size X names in it, since a capture can ask for another size than an older one did. */
+    static String imageKey(String url) {
+        return url.startsWith("https://pbs.twimg.com/media/") ? url.replaceAll("([?&]name=)[^&#]*", "$1") : url;
     }
 
     /** Image blocks without a stored file, which means their download failed. */

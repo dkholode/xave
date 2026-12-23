@@ -21,6 +21,23 @@ public final class SubscriptionsTest {
         assertEquals(-1, Subscriptions.firstChange(two, two));
     }
 
+    @Test public void anUpdateIsRefusedWhileAPostInItIsCutOff() throws Exception {
+        JSONObject whole = new JSONObject("{blocks:[{kind:'text',text:'A long post that ends here.'}]}");
+        JSONObject cut = new JSONObject("{cut:true,blocks:[{kind:'text',text:'A long post that ends'},{kind:'text',text:'[Post cut off — see original]'}]}");
+        assertEquals(-1, Subscriptions.firstChange(whole, cut));
+    }
+
+    @Test public void aQuotesPictureDoesNotStandInForAPictureThePostLost() throws Exception {
+        String chart = "{kind:'image',url:'https://pbs.twimg.com/media/CHART?name=small'}";
+        String quoted = "{kind:'image',ofQuote:true,url:'https://pbs.twimg.com/media/QUOTED?name=large'}";
+        JSONObject saved = new JSONObject("{blocks:[{kind:'text',text:'First.'}," + chart + "]}");
+        assertEquals(-1, Subscriptions.firstChange(saved, new JSONObject("{blocks:[{kind:'text',text:'First, edited.'}," + quoted + "]}")));
+        assertEquals(0, Subscriptions.firstChange(saved, new JSONObject("{blocks:[{kind:'text',text:'First, edited.'}," + chart + "," + quoted + "]}")));
+        // Older copies saved a quote's picture as the post's own.
+        JSONObject older = new JSONObject("{blocks:[{kind:'text',text:'First.'}," + quoted.replace("ofQuote:true,", "").replace("large", "small") + "]}");
+        assertEquals(0, Subscriptions.firstChange(older, new JSONObject("{blocks:[{kind:'text',text:'First, edited.'}," + quoted + "]}")));
+    }
+
     @Test public void picksStoryLinksFromRssAndAtomAndRejectsOtherSchemes() throws Exception {
         String rss = "<rss><channel><link>https://example.org</link><item><link>/one</link></item>"
             + "<item><link>http://example.org/insecure</link></item><item><link>/two</link></item></channel></rss>";

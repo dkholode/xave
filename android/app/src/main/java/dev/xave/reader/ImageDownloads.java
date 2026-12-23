@@ -58,6 +58,8 @@ final class ImageDownloads {
             JSONObject block = blocks.optJSONObject(i);
             if (block != null && "image".equals(block.optString("kind"))) pictures.add(i);
         }
+        // A quote's pictures come last, so the post's own keep the names their highlights know them by.
+        pictures.sort(java.util.Comparator.comparing(i -> blocks.optJSONObject(i).optBoolean("ofQuote")));
         int count = Math.min(MAX_IMAGES, pictures.size());
         Predicate<String> saved = stored::containsKey;
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIME_LIMIT_SECONDS);
@@ -176,7 +178,7 @@ final class ImageDownloads {
             JSONObject block = blocks.optJSONObject(i);
             if (block == null || !"image".equals(block.optString("kind"))) continue;
             pictures++;
-            if (!stored(block, "file", saved) && web(block.optString("url"))) missing.add(block.optString("url"));
+            if (!stored(block, "file", saved) && web(block.optString("url"))) missing.add(ReaderDocument.imageKey(block.optString("url")));
             if (block.has("video") && !stored(block, "clip", saved) && web(block.optString("video"))) missing.add(block.optString("video"));
         }
         return missing;

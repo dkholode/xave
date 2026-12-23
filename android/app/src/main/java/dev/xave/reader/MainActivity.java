@@ -1339,13 +1339,13 @@ public class MainActivity extends Activity {
                     if (saved == null || !Objects.equals(ReaderDocument.postKey(saved.optString("source")), ReaderDocument.postKey(source))) {
                         save(doc, cookies, userAgent, null, token);
                     } else if (ReaderDocument.postCount(doc) >= ReaderDocument.postCount(saved)
-                            && ReaderDocument.imageCount(doc) >= ReaderDocument.imageCount(saved)) {
+                            && ReaderDocument.imageCount(doc, saved) >= ReaderDocument.imageCount(saved)) {
                         save(doc, cookies, userAgent, replaces, token);
                     } else if (token != generation) {
                         save(doc, cookies, userAgent, null, token);
                     } else {
                         show(new AlertDialog.Builder(this)
-                            .setTitle("Replace saved copy?").setMessage("Your saved copy has " + size(saved) + ". This capture has " + size(doc) + ".")
+                            .setTitle("Replace saved copy?").setMessage("Your saved copy has " + size(saved, saved) + ". This capture has " + size(doc, saved) + ".")
                             .setNegativeButton("Keep both", (d,w) -> save(doc, cookies, userAgent, null, token))
                             .setPositiveButton("Replace", (d,w) -> save(doc, cookies, userAgent, replaces, token))
                             .setOnCancelListener(d -> busy = false));
@@ -1355,8 +1355,8 @@ public class MainActivity extends Activity {
         });
     }
 
-    private static String size(JSONObject doc) {
-        int posts = ReaderDocument.postCount(doc), images = ReaderDocument.imageCount(doc);
+    private static String size(JSONObject doc, JSONObject saved) {
+        int posts = ReaderDocument.postCount(doc), images = ReaderDocument.imageCount(doc, saved);
         String pictures = images + (images == 1 ? " image" : " images");
         return posts == 0 ? pictures : posts + (posts == 1 ? " post" : " posts") + " and " + pictures;
     }
