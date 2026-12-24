@@ -96,7 +96,7 @@ async function capture(tab, script) {
   })()`));
 }
 
-const serialize = `(async () => {
+const serialize = `(() => {
   const roots = [], visit = root => root.querySelectorAll('*').forEach(el => { if (el.shadowRoot) { roots.push(el.shadowRoot); visit(el.shadowRoot); } });
   visit(document);
   const rules = sheet => { try { return [...sheet.cssRules].map(rule => rule.cssText).join('\\n'); } catch (_) { return ''; } };
@@ -106,15 +106,14 @@ const serialize = `(async () => {
     if (adopted) (root.head || root).append(Object.assign(document.createElement('style'), {textContent: adopted}));
   }
   document.querySelectorAll('meta[http-equiv="refresh" i]').forEach(meta => meta.remove());
-  const sources = new Set([document, ...roots].flatMap(root => [...root.querySelectorAll('img')]).filter(img => img.naturalWidth).map(img => img.currentSrc));
   const images = {};
-  await Promise.all([...sources].filter(url => url.startsWith('http')).map(url => new Promise(resolve => {
-    const image = new Image();
-    image.onload = () => { images[url] = [image.naturalWidth, image.naturalHeight]; resolve(); };
-    image.onerror = resolve;
-    setTimeout(resolve, 5000);
-    image.src = url;
-  })));
+  [document, ...roots].flatMap(root => [...root.querySelectorAll('img')]).filter(img => img.naturalWidth && img.currentSrc.startsWith('http')).forEach(img => {
+    const url = img.currentSrc;
+    images[url] = [img.naturalWidth, img.naturalHeight];
+    img.closest('picture')?.querySelectorAll('source').forEach(source => source.remove());
+    img.removeAttribute('srcset');
+    img.src = url;
+  });
   const entry = performance.getEntriesByType('navigation')[0];
   return {url: location.href, status: entry?.name.split('#')[0] === location.href.split('#')[0] && entry.responseStatus || 200, images,
     html: (document.doctype ? '<!doctype html>' : '') + '<html' + [...document.documentElement.attributes].map(a => ' ' + a.name + '="' + a.value.replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '"').join('')
@@ -166,8 +165,7 @@ async function loadSaved(tab, page) {
 const savedPath = url => path.join(cache, crypto.createHash('sha256').update(url).digest('hex') + '.json.gz');
 const readSaved = url => JSON.parse(zlib.gunzipSync(fs.readFileSync(savedPath(url))));
 const writeSaved = (url, page) => fs.writeFileSync(savedPath(url), zlib.gzipSync(JSON.stringify(page)));
-const comparable = doc => JSON.stringify(doc, (key, value) => ['width', 'height'].includes(key) ? undefined
-  : typeof value === 'string' && value.startsWith('data:') ? 'data:' : value);
+const comparable = doc => JSON.stringify(doc, (key, value) => typeof value === 'string' && value.startsWith('data:') ? 'data:' : value);
 const results = new Map(), failures = new Map();
 const started = Date.now();
 
@@ -177,11 +175,9 @@ if (unsaved.length || liveOnly.length) {
   const chrome = await openChrome([]);
   await eachPage([...unsaved, ...liveOnly], 10, url => chrome.withTab(async tab => {
     const styles = await loadLive(tab, url);
-    if (unsaved.includes(url)) {
-      const page = await tab.evaluate(serialize);
-      writeSaved(url, {...page, styles: await styles(), live: comparable(await capture(tab, scripts[0]))});
-    }
-    results.set(url, [await capture(tab, scripts[0]), await capture(tab, scripts[1])]);
+    const docs = [await capture(tab, scripts[0]), await capture(tab, scripts[1])];
+    results.set(url, docs);
+    if (unsaved.includes(url)) writeSaved(url, {...await tab.evaluate(serialize), styles: await styles(), live: docs.map(comparable)});
   }).catch(error => failures.set(url, error.message)));
   await chrome.close();
 }
@@ -196,8 +192,9 @@ if (replayable.length) {
         await loadSaved(tab, page);
         return [await capture(tab, scripts[0]), await capture(tab, scripts[1])];
       });
-      if (page.exact === undefined) writeSaved(url, {...page, live: undefined, exact: comparable(docs[0]) === page.live});
-      if (page.exact || comparable(docs[0]) === page.live) results.set(url, docs);
+      const exact = page.exact ?? docs.every((doc, i) => comparable(doc) === page.live[i]);
+      if (page.exact === undefined) writeSaved(url, {...page, live: undefined, exact});
+      if (exact) results.set(url, docs);
       else if (!results.has(url)) failures.set(url, 'Its saved copy reads differently. Run again to compare it live');
     } catch (error) {
       if (!results.has(url)) failures.set(url, error.message);
