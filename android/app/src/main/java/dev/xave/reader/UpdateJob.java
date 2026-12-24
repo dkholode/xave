@@ -28,6 +28,7 @@ public final class UpdateJob extends JobService {
     private static final long PERIOD = 4 * 60 * 60 * 1000L;
     private static final String CHECKED = "checked-at";
     private static final String SEEN = "seen-posts:";
+    private static final String VALIDATOR = "validator:";
     private static final ExecutorService worker = Executors.newSingleThreadExecutor();
     private volatile boolean stopped;
 
@@ -56,7 +57,7 @@ public final class UpdateJob extends JobService {
         boolean enable = !toggle || !urls(activity, kind).contains(link);
         change(activity, kind, link, enable);
         if (!enable) {
-            if ("feeds".equals(kind)) prefs(activity).edit().remove(SEEN + link).apply();
+            if ("feeds".equals(kind)) prefs(activity).edit().remove(SEEN + link).remove(VALIDATOR + link).apply();
             else checked(activity, link);
         }
         schedule(activity);
@@ -144,9 +145,10 @@ public final class UpdateJob extends JobService {
         for (String url : urls(context, "pages")) change(context, "pending", url, true);
         for (String feed : feeds) {
             try {
-                List<String> posts = fetch(feed);
-                if (posts.isEmpty()) throw new java.io.IOException();
-                if (!queueNew(context, feed, posts)) failed++;
+                List<String> posts = new ArrayList<>();
+                boolean checked = !prefs(context).getString(SEEN + feed, "").isEmpty();
+                String validator = fetch(feed, checked ? prefs(context).getString(VALIDATOR + feed, null) : null, posts);
+                if (!posts.isEmpty() && !queueNew(context, feed, posts, validator)) failed++;
             } catch (Exception e) { failed++; }
         }
         // With every feed failing there was likely no connection, so the next opening tries again.
@@ -158,7 +160,7 @@ public final class UpdateJob extends JobService {
      * Queues the feed's new posts and remembers them, unless the feed was unfollowed while it was fetched. Returns
      * whether every new post queued and was remembered.
      */
-    private static synchronized boolean queueNew(Context context, String feed, List<String> posts) {
+    private static synchronized boolean queueNew(Context context, String feed, List<String> posts, String validator) {
         if (!urls(context, "feeds").contains(feed)) return true;
         String stored = prefs(context).getString(SEEN + feed, "");
         List<String> seen = stored.isEmpty() ? Collections.emptyList() : Arrays.asList(stored.split("\n"));
@@ -168,17 +170,35 @@ public final class UpdateJob extends JobService {
             try { queue.add(post); } catch (Exception e) { unqueued.add(post); }
         }
         String remembered = String.join("\n", Subscriptions.remember(seen, posts, unqueued));
-        return prefs(context).edit().putString(SEEN + feed, remembered).commit() && unqueued.isEmpty();
+        return prefs(context).edit().putString(SEEN + feed, remembered)
+            .putString(VALIDATOR + feed, Subscriptions.validator(validator, unqueued)).commit() && unqueued.isEmpty();
     }
 
-    private static List<String> fetch(String address) throws Exception {
+    /**
+     * Adds the feed's posts to the list, none if it hasn't changed since the validator from last time, and returns the
+     * validator for next time: the request header to send, as name:value, or null.
+     */
+    static String fetch(String address, String validator, List<String> posts) throws Exception {
         HttpURLConnection connection = (HttpURLConnection)new URL(address).openConnection();
         connection.setConnectTimeout(10000);
         connection.setReadTimeout(15000);
         connection.setRequestProperty("Accept", "application/atom+xml, application/rss+xml, application/xml, text/xml");
-        try (InputStream in = connection.getInputStream()) {
-            return Subscriptions.entries(ImageDownloads.readLimited(in, 2 * 1024 * 1024, Long.MAX_VALUE),
-                connection.getURL().toString());
+        if (validator != null) {
+            String[] header = validator.split(":", 2);
+            connection.setRequestProperty(header[0], header[1]);
+        }
+        try {
+            int status = connection.getResponseCode();
+            if (status == 304) return validator;
+            try (InputStream in = connection.getInputStream()) {
+                posts.addAll(Subscriptions.entries(ImageDownloads.readLimited(in, 2 * 1024 * 1024, Long.MAX_VALUE),
+                    connection.getURL().toString()));
+            }
+            if (posts.isEmpty()) throw new java.io.IOException();
+            String etag = connection.getHeaderField("ETag"), modified = connection.getHeaderField("Last-Modified");
+            String next = etag != null ? "If-None-Match:" + etag : "If-Modified-Since:" + modified;
+            // Android refuses to send any other characters, which would fail every later check.
+            return status == 200 && (etag != null || modified != null) && next.matches("[ -~]+") ? next : null;
         } finally { connection.disconnect(); }
     }
 }
