@@ -62,7 +62,7 @@ async function openChrome(flags) {
       };
       try {
         await tab.send('Emulation.setDeviceMetricsOverride', {width: 412, height: 824, deviceScaleFactor: 1, mobile: true});
-        return await work(tab);
+        return await Promise.race([work(tab), sleep(60000).then(() => { throw new Error('Took over a minute'); })]);
       } finally {
         listeners.delete(sessionId);
         await send('Target.closeTarget', {targetId}).catch(() => {});
@@ -166,7 +166,8 @@ async function loadSaved(tab, page) {
 const savedPath = url => path.join(cache, crypto.createHash('sha256').update(url).digest('hex') + '.json.gz');
 const readSaved = url => JSON.parse(zlib.gunzipSync(fs.readFileSync(savedPath(url))));
 const writeSaved = (url, page) => fs.writeFileSync(savedPath(url), zlib.gzipSync(JSON.stringify(page)));
-const comparable = doc => JSON.stringify(doc, (key, value) => typeof value === 'string' && value.startsWith('data:') ? 'data:' : value);
+const comparable = doc => JSON.stringify(doc, (key, value) => ['width', 'height'].includes(key) ? undefined
+  : typeof value === 'string' && value.startsWith('data:') ? 'data:' : value);
 const results = new Map(), failures = new Map();
 const started = Date.now();
 
