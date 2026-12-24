@@ -1972,17 +1972,22 @@ public class MainActivity extends Activity {
         captures.execute(() -> {
             // The background job may have been rendering this PDF when the library took over its queue.
             File file = findSaved(key);
+            String unsavable = null;
             if (file == null) {
-                try { file = LocalImport.remotePdf(this, url); } catch (Exception ignored) { }
+                try { file = LocalImport.remotePdf(this, url); }
+                catch (LocalImport.Unsavable e) { unsavable = e.getMessage(); }
+                catch (Exception ignored) { }
             }
             saving.remove(key);
             File saved = file;
+            String reason = unsavable;
             runOnUiThread(() -> {
                 if (saved != null && bookmark.optBoolean("shared")) unqueue(Collections.singletonList(url));
                 if (run != importRun || isDestroyed() || !"import".equals(mode)) return;
                 importWriting--;
                 if (saved == null) {
-                    addFailure(bookmark, "Couldn't save the PDF. Check the connection and PDF limits.");
+                    if (reason == null) try { bookmark.put("retry", true); } catch (Exception ignored) { }
+                    addFailure(bookmark, reason != null ? reason : "Couldn't save the PDF this time. Check the connection and available storage.");
                 } else {
                     importStored.add(key);
                     importKnown.add(key);
@@ -2125,7 +2130,7 @@ public class MainActivity extends Activity {
             } else if (loose && status >= 400) {
                 // Before the timeout below, since a t.co link that errors never opens a page of its own.
                 String reason = (linked ? "Linked page" : "Page") + " returned error " + status + ".";
-                if (busySite(status)) skipUnloaded(reason); else skipBookmark(reason);
+                if (CaptureJob.busySite(status)) skipUnloaded(reason); else skipBookmark(reason);
             } else if (loose && !opened) {
                 skipUnloaded((linked ? "Linked page" : "Page") + " timed out. Check your connection.");
             } else if (linked) {
@@ -2137,7 +2142,7 @@ public class MainActivity extends Activity {
             } else {
                 // X shows its own error page, without test IDs, when its data doesn't load, so a lost connection can look like a missing post.
                 if (!opened) { skipUnloaded("X opened a different page instead of this post."); return; }
-                if (busySite(status)) { skipUnloaded("X returned error " + status + "."); return; }
+                if (CaptureJob.busySite(status)) { skipUnloaded("X returned error " + status + "."); return; }
                 skipBookmark(found.optBoolean("article") ? "The Article's text didn't load."
                     : !found.optBoolean("linked") ? "X didn't show this post. It may be deleted or private."
                     : "Xave couldn't read this post.");
@@ -2210,9 +2215,6 @@ public class MainActivity extends Activity {
         importAt++;
         importNext();
     }
-
-    /** A site that's busy or down for now, which a shared link tries again the next time you open Xave. */
-    private static boolean busySite(int status) { return status == 408 || status == 429 || status >= 500; }
 
     /** Skips a page that didn't load, which a shared link tries again the next time you open Xave. */
     private void skipUnloaded(String reason) {
