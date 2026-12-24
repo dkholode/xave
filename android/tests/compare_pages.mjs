@@ -204,6 +204,7 @@ if (replayable.length) {
 }
 
 const live = [...results.keys()].filter(url => readSaved(url).exact === false).length;
+const unread = [...results.values()].filter(docs => docs.every(doc => doc.error)).length;
 let changed = 0;
 for (const url of urls.filter(url => results.has(url))) {
   const [before, after] = results.get(url);
@@ -211,11 +212,13 @@ for (const url of urls.filter(url => results.has(url))) {
   changed++;
   console.log('\n' + url);
   if (before.error !== after.error) console.log(`  result: ${before.error || 'saved'} -> ${after.error || 'saved'}`);
-  const lines = doc => (doc.blocks || []).map(block => `${block.kind}: ${(block.text || '').slice(0, 100)}`);
+  const lines = doc => (doc.blocks || []).map(block => `${block.kind}: ${block.text || ''}`);
   const [was, is] = [lines(before), lines(after)];
-  was.filter(line => !is.includes(line)).forEach(line => console.log('  - ' + line));
-  is.filter(line => !was.includes(line)).forEach(line => console.log('  + ' + line));
+  const lost = was.filter(line => !is.includes(line)), gained = is.filter(line => !was.includes(line));
+  lost.forEach(line => console.log('  - ' + line.slice(0, 200)));
+  gained.forEach(line => console.log('  + ' + line.slice(0, 200)));
+  if (before.error === after.error && !lost.length && !gained.length) console.log('  same text, but its links, pictures, formatting or details changed');
 }
 failures.forEach((reason, url) => console.log(`\nNot compared: ${url} (${reason})`));
-console.log(`\n${results.size} of ${urls.length} pages compared in ${((Date.now() - started) / 1000).toFixed(1)} s, ${changed} changed, ${live} compared live because their saved copy reads differently`);
+console.log(`\n${results.size} of ${urls.length} pages compared in ${((Date.now() - started) / 1000).toFixed(1)} s, ${changed} changed, ${unread} saved by neither version, ${live} compared live because their saved copy reads differently`);
 process.exit(failures.size ? 1 : 0);
