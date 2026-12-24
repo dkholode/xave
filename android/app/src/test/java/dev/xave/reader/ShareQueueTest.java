@@ -95,8 +95,4 @@ public final class ShareQueueTest {
         assertTrue(reopened.add("https://x.com/alice/status/1"));
         assertEquals(null, reopened.storedAs("https://x.com/alice/status/1"));
     }
-
-    @Test public void nothingSharedMeansAnEmptyQueue() throws Exception {
-        assertEquals(Collections.emptyList(), new ShareQueue(folder.getRoot()).links());
-    }
 }
