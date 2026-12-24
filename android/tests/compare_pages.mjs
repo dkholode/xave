@@ -17,12 +17,14 @@ fs.mkdirSync(cache, {recursive: true});
 const chromePath = process.env.CHROME
   || ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome'].find(file => fs.existsSync(file));
 const userAgent = 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/140.0.0.0 Mobile Safari/537.36';
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit(1));
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 async function openChrome(flags) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'xave-compare-'));
   const child = spawn(chromePath, ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + profile, '--no-first-run',
     '--mute-audio', '--user-agent=' + userAgent, ...flags, 'about:blank'], {stdio: 'ignore'});
+  process.on('exit', () => child.kill());
   const portFile = path.join(profile, 'DevToolsActivePort');
   let address = [];
   for (let i = 0; i < 100 && address.length < 2; i++) {
@@ -158,7 +160,7 @@ async function loadSaved(tab, page) {
   await tab.send('Page.enable');
   await tab.send('Fetch.enable', {patterns: [{urlPattern: '*'}]});
   await tab.send('Page.navigate', {url: page.url});
-  await Promise.race([loaded, sleep(10000)]);
+  await Promise.race([loaded, sleep(20000).then(() => { throw new Error('The saved copy did not load'); })]);
 }
 
 const savedPath = url => path.join(cache, crypto.createHash('sha256').update(url).digest('hex') + '.json.gz');
@@ -195,14 +197,15 @@ if (replayable.length) {
       });
       if (page.exact === undefined) writeSaved(url, {...page, live: undefined, exact: comparable(docs[0]) === page.live});
       if (page.exact || comparable(docs[0]) === page.live) results.set(url, docs);
+      else if (!results.has(url)) failures.set(url, 'Its saved copy reads differently. Run again to compare it live');
     } catch (error) {
-      if (page.exact === undefined) writeSaved(url, {...page, live: undefined, exact: false});
-      else failures.set(url, error.message);
+      if (!results.has(url)) failures.set(url, error.message);
     }
   });
   await chrome.close();
 }
 
+const live = [...results.keys()].filter(url => readSaved(url).exact === false).length;
 let changed = 0;
 for (const url of urls.filter(url => results.has(url))) {
   const [before, after] = results.get(url);
@@ -216,6 +219,5 @@ for (const url of urls.filter(url => results.has(url))) {
   is.filter(line => !was.includes(line)).forEach(line => console.log('  + ' + line));
 }
 failures.forEach((reason, url) => console.log(`\nNot compared: ${url} (${reason})`));
-const live = urls.filter(url => results.has(url) && fs.existsSync(savedPath(url)) && readSaved(url).exact === false).length;
 console.log(`\n${results.size} of ${urls.length} pages compared in ${((Date.now() - started) / 1000).toFixed(1)} s, ${changed} changed, ${live} compared live because their saved copy reads differently`);
 process.exit(failures.size ? 1 : 0);
