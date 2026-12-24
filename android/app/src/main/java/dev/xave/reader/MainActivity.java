@@ -128,6 +128,7 @@ public class MainActivity extends Activity {
     private static final Object deleting = DocumentFiles.changing;
     private boolean pageFailed;
     private boolean foreground;
+    private boolean pollHeld;
     // Orphaned images come only from a process that died mid-capture, so one check per process is enough.
     private static boolean orphansChecked;
     private volatile int generation;
@@ -1276,6 +1277,7 @@ public class MainActivity extends Activity {
     /** Shows how much of the page the collector has found, so you know when to stop scrolling. */
     private void pollStatus() {
         ui.removeCallbacks(poll);
+        if (!foreground && autoSave == null && !"import".equals(mode)) { pollHeld = true; return; }
         if ("bookmarks".equals(mode) && browser != null) { if (choices.getVisibility() != View.VISIBLE) pollBookmarks(); return; }
         if ("import".equals(mode) && browser != null) { pollImport(); return; }
         if (!"online".equals(mode) || browser == null) return;
@@ -4181,6 +4183,10 @@ public class MainActivity extends Activity {
         super.onResume();
         foreground = true;
         if (browser != null) { browser.onResume(); syncTimers(); }
+        if (pollHeld) {
+            pollHeld = false;
+            if (autoSave == null) pollStatus();
+        }
         if (checkShared && "library".equals(mode)) { checkShared = false; saveShared(); }
         offerToSend();
     }
