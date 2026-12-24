@@ -79,15 +79,18 @@ public final class UpdateJob extends JobService {
     static void catchUp(Context context) {
         Context app = context.getApplicationContext();
         worker.execute(() -> {
-            if (!due(prefs(app).getLong(CHECKED, 0), System.currentTimeMillis())) return;
+            if (!due(prefs(app).getLong(CHECKED, 0), System.currentTimeMillis(), false)) return;
             if (urls(app, "feeds").isEmpty() && urls(app, "pages").isEmpty()) return;
             update(app);
             new android.os.Handler(app.getMainLooper()).post(() -> CaptureJob.schedule(app));
         });
     }
 
-    /** A last check in the future means the clock was set back since. */
-    static boolean due(long last, long now) { return last > now || now - last >= PERIOD; }
+    /**
+     * A last check in the future means the clock was set back since. The job needs only half a period: the time is saved
+     * when a check ends, so a job on schedule finds it just under a period old.
+     */
+    static boolean due(long last, long now, boolean job) { return last > now || now - last >= (job ? PERIOD / 2 : PERIOD); }
 
     static void manage(Activity activity) {
         List<String> feeds = new ArrayList<>(urls(activity, "feeds"));
@@ -128,7 +131,7 @@ public final class UpdateJob extends JobService {
     @Override public boolean onStartJob(JobParameters params) {
         stopped = false;
         worker.execute(() -> {
-            update(this);
+            if (due(prefs(this).getLong(CHECKED, 0), System.currentTimeMillis(), true)) update(this);
             new android.os.Handler(getMainLooper()).post(() -> {
                 if (!stopped) { CaptureJob.schedule(this); jobFinished(params, false); }
             });

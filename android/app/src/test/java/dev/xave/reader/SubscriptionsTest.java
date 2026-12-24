@@ -142,11 +142,19 @@ public final class SubscriptionsTest {
         }
     }
 
-    @Test public void whatYouFollowIsDueFourHoursAfterTheLastCheck() {
-        long hour = 60 * 60 * 1000L, now = 1_800_000_000_000L;
-        assertTrue(UpdateJob.due(0, now));
-        assertTrue(UpdateJob.due(now - 4 * hour, now));
-        assertFalse(UpdateJob.due(now - 3 * hour, now));
-        assertTrue("The clock was set back", UpdateJob.due(now + hour, now));
+    @Test public void openingTheAppChecksFourHoursAfterTheLastCheck() {
+        long minute = 60 * 1000L, now = 1_800_000_000_000L;
+        assertTrue(UpdateJob.due(0, now, false));
+        assertTrue(UpdateJob.due(now - 240 * minute, now, false));
+        assertFalse(UpdateJob.due(now - 239 * minute, now, false));
+        assertTrue("The clock was set back", UpdateJob.due(now + 60 * minute, now, false));
+    }
+
+    @Test public void theJobChecksUnlessTheLastCheckIsUnderTwoHoursOld() {
+        long minute = 60 * 1000L, now = 1_800_000_000_000L;
+        assertTrue(UpdateJob.due(now - 239 * minute, now, true));
+        assertTrue(UpdateJob.due(now - 120 * minute, now, true));
+        assertFalse(UpdateJob.due(now - 119 * minute, now, true));
+        assertTrue("The clock was set back", UpdateJob.due(now + 60 * minute, now, true));
     }
 }
