@@ -49,7 +49,7 @@ final class AutoSave {
             : thread ? found.optBoolean("below") || found.optBoolean("loading") ? null : "thread " + found.optInt("posts")
             : found.optBoolean("linked") ? "post" : null;
         if (thread && found.optBoolean("below")) progress = now;
-        if (!found.optBoolean("early")) {
+        if (!found.optBoolean("hold")) {
             if (current == null || !current.equals(shape)) { steady = 0; counted = now; }
             else if (now >= counted + 900) { steady++; counted = now; }
             shape = current;

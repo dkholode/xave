@@ -1158,8 +1158,8 @@
     // A post taller than the screen can hide the start of the next one, which X loads only once it scrolls into view.
     const below = !!last && last.isConnected && last.getBoundingClientRect().bottom > window.innerHeight;
     const onward = below && !filling;
-    const early = !onward && steps.some((at, i) => Date.now() - at < 1000 * (steps.length - i));
-    canStep = !early;
+    const hold = !onward && steps.some((at, i) => Date.now() - at < 1000 * (steps.length - i));
+    canStep = !hold;
     const loading = !!last && [...document.querySelectorAll('[role="progressbar"]')].some(bar => visible(bar) && !bar.closest('article')
       && last.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING);
     // A site's check can look like a post, so nothing saves or stops for a paywall until the page it loads arrives.
@@ -1169,7 +1169,7 @@
       // Even a 404 can carry the site's feed and article markup. Only wait for a post on a successful page.
       refused: !isX && document.readyState === 'complete' && !waiting
         && (response >= 400 || site === undefined && !post && ((!hasFeed() && !declaresArticle()) || severalPosts())),
-      paywall: !!post && !waiting && response < 400 && paid(post), httpStatus: response, below, loading, early, soon: onward || early};
+      paywall: !!post && !waiting && response < 400 && paid(post), httpStatus: response, below, loading, hold, soon: onward || hold};
   }
 
   function step() {

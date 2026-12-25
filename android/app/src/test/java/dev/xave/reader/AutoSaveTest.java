@@ -71,8 +71,8 @@ public final class AutoSaveTest {
 
     @Test public void aThreadsStillSecondsStartOnceItsLastScreensHadTheirTime() throws Exception {
         AutoSave auto = new AutoSave(0);
-        assertEquals(AutoSave.Step.SCROLL, auto.next(post(4, true).put("early", true), 1000));
-        assertEquals(AutoSave.Step.SCROLL, auto.next(post(4, true).put("early", true), 2000));
+        assertEquals(AutoSave.Step.SCROLL, auto.next(post(4, true).put("hold", true), 1000));
+        assertEquals(AutoSave.Step.SCROLL, auto.next(post(4, true).put("hold", true), 2000));
         for (int second = 3; second <= 5; second++) assertEquals(AutoSave.Step.SCROLL, auto.next(post(4, true), second * 1000));
         assertEquals(AutoSave.Step.SAVE, auto.next(post(4, true), 6000));
     }

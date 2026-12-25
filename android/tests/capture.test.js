@@ -1325,9 +1325,9 @@ testAsync('A thread waits on a screen still loading for as long as a second a sc
   next();
   assert(win.scrollY === screen, 'Did not scroll past a loaded screen: ' + win.scrollY);
   await wait(300);
-  assert(next().early === true && win.scrollY === screen, 'Scrolled past a post still loading: ' + win.scrollY);
+  assert(next().hold === true && win.scrollY === screen, 'Scrolled past a post still loading: ' + win.scrollY);
   await wait(900);
-  assert(next().early === false && win.scrollY === 2 * screen, 'Held a post that never loads: ' + win.scrollY);
+  assert(next().hold === false && win.scrollY === 2 * screen, 'Held a post that never loads: ' + win.scrollY);
   f.doc.querySelectorAll('[data-testid="tweetText"]')[1].textContent = 'Second';
   next();
   assert(win.scrollY >= 3 * screen, 'Held a thread once its posts loaded: ' + win.scrollY); f.close();
