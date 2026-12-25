@@ -2660,8 +2660,8 @@ public class MainActivity extends Activity {
                 if (view == browser && !earlierLoad(url)) documentShown = documentLoads;
             }
             @Override public void onPageFinished(WebView view, String url) {
-                // WebView also calls this for a load that a newer one cancelled, after the newer one began.
-                if (view != browser || earlierLoad(url)) return;
+                // WebView also calls this for a load that a newer one cancelled, and can then name the earlier address for the newer.
+                if (view != browser || earlierLoad(url) && documentShown != documentLoads) return;
                 int load = documentLoads;
                 int restoreY = readerRestoreY;
                 readerRestoreY = -1;
