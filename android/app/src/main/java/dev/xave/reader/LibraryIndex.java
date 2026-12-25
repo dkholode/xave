@@ -6,11 +6,12 @@ import java.nio.file.Files;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import org.json.JSONObject;
 
-/** Saved items' rows and text, kept in memory so typing another letter of a search needn't read the library again. */
+/** Saved items' rows, link keys and text, kept in memory so a search or link lookup needn't read the library again. */
 final class LibraryIndex {
     // Rows and text past this are read from storage for each search, as all of it once was.
     private static final long MAX_TEXT = 8_000_000;
@@ -27,12 +28,24 @@ final class LibraryIndex {
 
     private static final class Row {
         final JSONObject summary;
-        // Title and author in lower case, on a line each, so a match never runs from one into the other.
-        final String line;
+        // Built when first asked for, since link lookups don't need the line, and searches don't need the keys.
+        private String line;
+        private Set<String> keys, shortKeys;
 
-        Row(JSONObject summary) {
-            this.summary = summary;
-            line = (summary.optString("title") + "\n" + ReaderDocument.searchableDetail(summary)).toLowerCase(Locale.ROOT);
+        Row(JSONObject summary) { this.summary = summary; }
+
+        /** Title and author in lower case, on a line each, so a match never runs from one into the other. */
+        synchronized String line() {
+            if (line == null) line = (summary.optString("title") + "\n" + ReaderDocument.searchableDetail(summary)).toLowerCase(Locale.ROOT);
+            return line;
+        }
+
+        synchronized Set<String> keys(boolean shortLink) {
+            if (keys == null) {
+                keys = ReaderDocument.keys(summary, false);
+                shortKeys = summary.has("linkedFrom") ? ReaderDocument.keys(summary, true) : keys;
+            }
+            return shortLink ? shortKeys : keys;
         }
     }
 
@@ -49,7 +62,14 @@ final class LibraryIndex {
     /** Whether the item's title, first post, or author holds query. */
     boolean titled(File article, String query) {
         Row row = row(article);
-        return row != null && row.line.contains(query.toLowerCase(Locale.ROOT));
+        return row != null && row.line().contains(query.toLowerCase(Locale.ROOT));
+    }
+
+    /** ReaderDocument.keys for a saved item, not to be changed. It rebuilds a summary that DocumentFiles.summary would. */
+    Set<String> keys(File article, boolean shortLink) throws Exception {
+        Row row = row(article);
+        if (row == null || !ReaderDocument.currentSummary(row.summary)) row = new Row(DocumentFiles.summary(article));
+        return row.keys(shortLink);
     }
 
     private Row row(File article) {

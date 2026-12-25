@@ -1154,7 +1154,7 @@ public class MainActivity extends Activity {
     private File findSaved(String key, boolean includeShortLink) {
         for (File file : newestFirst(library())) {
             try {
-                if (ReaderDocument.keys(DocumentFiles.summary(file), includeShortLink).contains(key)) return file;
+                if (index.keys(file, includeShortLink).contains(key)) return file;
             } catch (Exception ignored) { }
         }
         return null;
@@ -1172,7 +1172,7 @@ public class MainActivity extends Activity {
     private Set<String> storedKeys() {
         Set<String> keys = new HashSet<>();
         for (File file : newestFirst(library())) {
-            try { keys.addAll(ReaderDocument.keys(DocumentFiles.summary(file), true)); } catch (Exception ignored) { }
+            try { keys.addAll(index.keys(file, true)); } catch (Exception ignored) { }
         }
         return keys;
     }
