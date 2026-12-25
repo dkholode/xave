@@ -3,7 +3,14 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore: &docs
+      - '**.md'
+      - 'LICENSE'
+      - 'screenshots/**'
+      - '.github/logo.svg'
+      - '.github/ISSUE_TEMPLATE/**'
   pull_request:
+    paths-ignore: *docs
   workflow_call:
 
 env:
