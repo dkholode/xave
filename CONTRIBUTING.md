@@ -26,7 +26,7 @@ details.
 4. Run both test suites (see [android/README.md](android/README.md#tests)) and
    test on a device or emulator when you change the UI.
 5. Open a pull request describing what changed and how you tested it. CI builds
-   the APK and runs the tests.
+   the APK and runs the tests, unless only docs or screenshots changed.
 
 The app has no third-party libraries; only the tests use JUnit and org.json.
 Please discuss adding one in an issue first.
