@@ -91,7 +91,7 @@ final class ReaderDocument {
 
     /**
      * A stored image as the page shows it. lift above 1 brightens it on screen, never in print. still, when set, is the
-     * first frame of an animated image, shown in its place so an e-ink screen stays still until the reader taps it.
+     * address of an animated image's first frame, shown in its place so an e-ink screen stays still until the reader taps it.
      */
     static final class Picture {
         final String src, still;
