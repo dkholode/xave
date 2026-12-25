@@ -521,6 +521,43 @@ test('Loading status says when the last loaded post runs past the screen', () =>
   frame.style.height = '1000px';
   assert(f.summary().below === false, 'Counted a post that fits as running past the screen'); f.close();
 });
+test('A thread scrolls one screen for each time its posts are read', () => {
+  const f = fixture(post('alice', root, '<div style="height:2000px">A long post</div>'), `https://x.com/alice/status/${root}`);
+  const win = f.doc.defaultView, app = win.__xaveCollector;
+  win.frameElement.style.height = '300px';
+  const screen = win.innerHeight;
+  f.summary(); app.step(); app.step();
+  assert(win.scrollY === screen, 'Scrolled past posts not read yet: ' + win.scrollY);
+  f.summary(); app.step();
+  assert(win.scrollY === 2 * screen, 'Did not scroll on: ' + win.scrollY); f.close();
+});
+testAsync('Loading status lets a thread scroll on only once all it shows has loaded', async () => {
+  const thread = shown => {
+    const f = fixture(post('alice', root, 'First') + post('alice', reply, `Second</div>${shown}<div style="height:600px">`), `https://x.com/alice/status/${root}`);
+    f.doc.defaultView.frameElement.style.height = '300px';
+    return f;
+  };
+  const whole = thread('');
+  assert(whole.summary().ahead === true, 'Held a loaded thread back');
+  whole.doc.defaultView.frameElement.style.height = '1000px';
+  assert(whole.summary().ahead === false, 'Scrolled on with nothing loaded below'); whole.close();
+  const cut = thread('<button data-testid="tweet-text-show-more-link">Show more</button>');
+  assert(cut.summary().ahead === false, 'Scrolled past a post still cut');
+  const words = cut.doc.querySelectorAll('[data-testid="tweetText"]')[1];
+  words.textContent = 'Second and the rest'; cut.doc.querySelector('button').remove();
+  assert(cut.summary().ahead === true, 'Held back after the rest of the post came'); cut.close();
+  const pictured = thread('<div data-testid="tweetPhoto"></div>'), photo = pictured.doc.querySelector('[data-testid="tweetPhoto"]');
+  assert(pictured.summary().ahead === false, 'Scrolled past a photo not on the page yet');
+  const img = pictured.doc.createElement('img');
+  const loaded = new Promise(resolve => { img.onload = resolve; });
+  img.src = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"/>'; photo.append(img);
+  assert(pictured.summary().ahead === false, 'Scrolled past a photo still loading');
+  await loaded;
+  assert(pictured.summary().ahead === true, 'Held back after the photo loaded'); pictured.close();
+  const empty = fixture(post('alice', root, 'First') + post('alice', reply, '') + post('alice', '20000000000000000003', '<div style="height:600px">Third</div>'), `https://x.com/alice/status/${root}`);
+  empty.doc.defaultView.frameElement.style.height = '300px';
+  assert(empty.summary().ahead === false, 'Scrolled past a post with nothing in it yet'); empty.close();
+});
 test('Loading status says when the linked post has loaded and how much Article text there is', () => {
   const f = fixture(post('alice', reply, 'A later post'), `https://x.com/alice/status/${root}`);
   assert(f.summary().linked === false, 'Counted another post as the linked one');
@@ -1266,6 +1303,12 @@ testAsync('A long post X cuts is opened and saved whole', async () => {
   const f = fixture(signedIn(root, 'It rose from 7.5% to', showMore), threadUrl);
   const texts = (await settled(f)).blocks.map(b => b.text);
   assert(texts[0] === 'It rose from 7.5% to 30%.' && !texts.some(t => t.includes('cut off')), 'Saved a cut post: ' + JSON.stringify(texts));
+});
+testAsync('A long post X draws cut again is opened again', async () => {
+  // Loading the page and starting the capture press it once each, and here X drops both.
+  const f = fixture(signedIn(root, 'It rose from 7.5% to', `<button data-testid="tweet-text-show-more-link" onclick="this.value++; if (this.value > 2) document.querySelector('[data-testid=tweetText]').textContent = 'It rose from 7.5% to 30%.'">Show more</button>`), threadUrl);
+  const doc = await settled(f);
+  assert(doc.blocks[0].text === 'It rose from 7.5% to 30%.' && !doc.cut, 'Left the post cut: ' + JSON.stringify(doc));
 });
 testAsync('A post that stays cut says so and leaves out the button on it', async () => {
   const f = fixture(`<article><div dir="auto" class="whitespace-pre-wrap"><span>It rose from 7.5% to</span><button>Show more</button></div><a href="/alice/status/${root}"><time datetime="2026-12-04">Today</time></a></article>`, threadUrl);

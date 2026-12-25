@@ -6,17 +6,23 @@ import org.json.JSONObject;
 final class AutoSave {
     enum Step { WAIT, SAVE, SCROLL, PAYWALL }
 
-    // Polls run once a second, so two unchanged polls in a row mean the page has been still for about two seconds.
+    // Polls run once a second, except while a thread scrolls through posts already loaded, which never counts as still. So
+    // two unchanged polls in a row mean the page has been still for about two seconds.
     private static final int STEADY_POLLS = 2;
     // X loads a thread's next posts only after a scroll reaches them, so a thread gets longer to show more.
     private static final int THREAD_STEADY_POLLS = 3;
     private static final long TIMEOUT_MS = 20000;
     private static final long THREAD_TIMEOUT_MS = 60000;
+    // For a page that never runs out of posts.
+    private static final long THREAD_LIMIT_MS = 180000;
 
     private final long start;
+    // When a thread last had more to scroll through, so its deadline counts only the time it brings nothing new.
+    private long progress;
     private final boolean importing;
     private String shape;
     private int steady;
+    private long counted;
     private boolean thread;
 
     AutoSave(long now) { this(now, false); }
@@ -26,7 +32,7 @@ final class AutoSave {
      * there to check, and a long first post can hide the rest of its thread below the screen.
      */
     AutoSave(long now, boolean importing) {
-        start = now;
+        start = progress = now;
         this.importing = importing;
     }
 
@@ -44,10 +50,14 @@ final class AutoSave {
         String current = found.optBoolean("refused") ? "refused" : article ? "article " + found.optInt("articleLength")
             : thread ? found.optBoolean("below") ? null : "thread " + found.optInt("posts")
             : found.optBoolean("linked") ? "post" : null;
-        steady = current != null && current.equals(shape) ? steady + 1 : 0;
+        if (thread && found.optBoolean("below")) progress = now;
+        // A page that hangs answers several polls at once, so only answers about a second apart count toward still.
+        if (current == null || !current.equals(shape)) { steady = 0; counted = now; }
+        else if (now >= counted + 900) { steady++; counted = now; }
         shape = current;
         // Past the deadline, capture anyway: it saves a page that never settled, or its error says what is missing.
-        if (thread) return steady >= THREAD_STEADY_POLLS || now >= start + THREAD_TIMEOUT_MS ? Step.SAVE : Step.SCROLL;
+        if (thread) return steady >= THREAD_STEADY_POLLS || now >= progress + THREAD_TIMEOUT_MS || now >= start + THREAD_LIMIT_MS
+            ? Step.SAVE : Step.SCROLL;
         return steady >= STEADY_POLLS || now >= start + TIMEOUT_MS ? Step.SAVE : Step.WAIT;
     }
 }

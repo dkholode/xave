@@ -515,8 +515,12 @@
   }
   const status = isX && location.pathname.match(/^\/(?:([^/]+)|i\/web)\/status(?:es)?\/(\d+)/);
   const posts = new Map();
-  const clicked = new Set();
+  const clicked = new Map();
   let last = null;
+  // Whether a post scrolled to still waits for its text, picture or video, which X can drop unfinished as the page scrolls on.
+  let filling = false;
+  // Whether the page has scrolled since summary() last read its posts.
+  let stepped = false;
   let author = status && status[1] && !['i', 'web'].includes(status[1]) ? status[1].toLowerCase() : '';
   const clean = s => (s || '').replace(/\u00a0/g, ' ').trim();
   // display:contents wrappers have no boxes of their own but still show their children.
@@ -807,9 +811,13 @@
     const found = [...document.querySelectorAll('article')].map(identify).filter(Boolean);
     // Right after navigating to another post, X still shows the previous one, so wait until this post is on the page.
     if (!posts.has(status[2]) && !found.some(post => post.match[2] === status[2])) return;
+    filling = false;
     found.forEach(({card, own, time, timestamp, match}) => {
       if (match[2] === status[2]) author = match[1].toLowerCase();
       if (!author || match[1].toLowerCase() !== author) return;
+      const reached = card.getBoundingClientRect().top < window.innerHeight;
+      filling ||= reached && ([...card.querySelectorAll('img')].some(img => !img.complete)
+        || !!card.querySelector('[role="progressbar"], :is([data-testid="tweetPhoto"], [data-testid="videoPlayer"]):not(:has(img, video))'));
       const text = own('[data-testid="tweetText"], [dir="auto"].whitespace-pre-wrap')[0];
       const blocks = [];
       let body = null;
@@ -840,7 +848,7 @@
       const quote = card.querySelector(quoteBox + ', article');
       if (quote) blocks.push(...quoteBlocks(quote, original));
       // A post can show its button before its words, or lose it as they load.
-      if (!blocks.length && !more && !posts.get(match[2])?.cut) return;
+      if (!blocks.length && !more && !posts.get(match[2])?.cut) { filling ||= reached; return; }
       blocks.push({kind: 'link', text: time?.dateTime || clean(timestamp.innerText) || 'Original post', url: original});
       // X re-renders a post scrolled out of view collapsed behind "Show more", so the longer text already captured
       // takes the place of the newer render's.
@@ -854,11 +862,12 @@
       // A button without any text means the words are still to come, even once the click takes the button away.
       const cut = cutAt !== null ? body.text.length <= cutAt : !body && (!!before?.cut || !!more);
       posts.set(match[2], {id: match[2], blocks, body, original, cutAt, cut});
+      filling ||= reached && cut;
       last = card;
-      // X can draw the button anew while it loads the text, so a post's button is clicked once per capture, not each one drawn,
-      // and once more if the first click came before any text.
+      // X can draw the button anew while it loads the text, so a post's button isn't clicked each time it's drawn, but
+      // once more if the first click came before any text, and again after a while, as X can redraw the post cut before its text comes.
       const press = match[2] + (body ? '' : ' without text');
-      if (cut && more && !clicked.has(press)) { clicked.add(press); more.click(); }
+      if (cut && more && !(Date.now() - clicked.get(press) < 1500)) { clicked.set(press, Date.now()); more.click(); }
     });
   }
 
@@ -1133,8 +1142,9 @@
   // Polled by the app so the capture screen can say how much of the thread has loaded, and so it can
   // save without a tap once the linked post or the Article's text stops changing.
   function summary() {
-    if (pageKey(location.href) !== key) return {article: false, status: false, posts: 0, linked: false, articleLength: 0, below: false};
+    if (pageKey(location.href) !== key) return {article: false, status: false, posts: 0, linked: false, articleLength: 0, below: false, ahead: false};
     scan();
+    stepped = false;
     const view = isX && document.querySelector(articleView);
     // A blog post counts once it holds the text capture() needs, so auto-save waits for text that loads after the page.
     const site = sitePage();
@@ -1150,7 +1160,17 @@
       // Even a 404 can carry the site's feed and article markup. Only wait for a post on a successful page.
       refused: !isX && document.readyState === 'complete' && !waiting
         && (response >= 400 || site === undefined && !post && ((!hasFeed() && !declaresArticle()) || severalPosts())),
-      paywall: !!post && !waiting && response < 400 && paid(post), httpStatus: response, below};
+      paywall: !!post && !waiting && response < 400 && paid(post), httpStatus: response, below,
+      // The next screen is already drawn and this one has all it shows, so the app can scroll on without waiting for X.
+      ahead: below && !filling};
+  }
+
+  // Scrolls a thread one screen on, once for each summary(). A page that hangs answers several polls at once, and a
+  // scroll for each would pass posts before they are read.
+  function step() {
+    if (stepped) return;
+    stepped = true;
+    window.scrollBy(0, window.innerHeight);
   }
 
   // Figures still drawing hold a capture this long at most, then it saves without them. The app asks again while they
@@ -1212,5 +1232,5 @@
   const timer = setInterval(scan, 800);
   window.addEventListener('pagehide', () => clearInterval(timer), {once:true});
   const listed = () => { scan(); return JSON.stringify([...bookmarks.values()]); };
-  window.__xaveCollector = {capture, summary, bookmarks: listed, source, key, stop: () => clearInterval(timer)};
+  window.__xaveCollector = {capture, summary, step, bookmarks: listed, source, key, stop: () => clearInterval(timer)};
 })();
