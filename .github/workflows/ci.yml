@@ -32,6 +32,9 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          # Cleanup starts a second Gradle that takes 10s to delete a few small files.
+          cache-cleanup: never
 
       - name: Build and unit tests
         run: ./gradlew assembleDebug testDebugUnitTest
@@ -53,6 +56,8 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          cache-cleanup: never
 
       - name: Lint
         run: ./gradlew lintDebug
