@@ -10,6 +10,7 @@ import static org.junit.Assert.assertTrue;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.TimeZone;
 import org.json.JSONArray;
@@ -705,6 +706,17 @@ public final class ReaderDocumentTest {
     @Test public void searchFindsAMatchAfterALetterThatGrowsWhenLowercased() throws Exception {
         JSONObject doc = new JSONObject().put("title", "Travel").put("blocks", new JSONArray().put(text("Old İstanbul cats")));
         assertEquals("Old İstanbul cats", ReaderDocument.findText(doc, "CATS"));
+    }
+
+    @Test public void aSearchIgnoresTheCaseOfEveryAlphabet() {
+        List<String> texts = Arrays.asList("Un CAF\u00C9 noir", "Heat to 300 \u212Aelvin", "The Congre\u017Fs of 1789", "\u041A\u043E\u0442 sleeps", "A Bananana Boat");
+        assertEquals("Un CAF\u00C9 noir", ReaderDocument.findText(texts, "caf\u00E9"));
+        assertEquals("Un CAF\u00C9 noir", ReaderDocument.findText(texts, "NOIR"));
+        assertEquals("Heat to 300 \u212Aelvin", ReaderDocument.findText(texts, "300 kelvin"));
+        assertEquals("The Congre\u017Fs of 1789", ReaderDocument.findText(texts, "CONGRESS"));
+        assertEquals("\u041A\u043E\u0442 sleeps", ReaderDocument.findText(texts, "\u043A\u043E\u0442"));
+        assertEquals("A Bananana Boat", ReaderDocument.findText(texts, "anana boat"));
+        assertNull(ReaderDocument.findText(texts, "cafe"));
     }
 
     @Test public void aMatchInALongParagraphShowsOnlyTheWordsAroundIt() throws Exception {

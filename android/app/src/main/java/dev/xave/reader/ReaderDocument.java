@@ -323,12 +323,18 @@ final class ReaderDocument {
     static String findText(List<String> texts, String query) {
         String q = query.trim();
         if (q.isEmpty()) return null;
-        Pattern words = Pattern.compile(Pattern.quote(q), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+        String ascii = q.chars().allMatch(c -> c < 0x80) ? q.toLowerCase(Locale.ROOT) : null;
+        Pattern words = null;
         for (String text : texts) {
-            Matcher found = words.matcher(text);
-            if (!found.find()) continue;
+            int at = ascii == null ? UNSURE : indexOf(text, ascii), after = at + q.length();
+            if (at == UNSURE) {
+                if (words == null) words = Pattern.compile(Pattern.quote(q), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+                Matcher found = words.matcher(text);
+                at = found.find() ? found.start() : -1;
+                after = at < 0 ? -1 : found.end();
+            }
+            if (at < 0) continue;
             if (text.length() <= 120) return text;
-            int at = found.start(), after = found.end();
             int start = Math.max(0, at - 40), end = Math.min(text.length(), after + 70);
             int space = text.indexOf(' ', start);
             if (start > 0 && space >= 0 && space < at) start = space + 1;
@@ -338,6 +344,32 @@ final class ReaderDocument {
         }
         return null;
     }
+
+    private static final int UNSURE = -2;
+    // The only characters that ignoring case can match to ASCII ones, such as ß to ss, the Kelvin sign to k, and ﬁ to fi.
+    private static final String LIKE_ASCII = "\u00DF\u0130\u0131\u0149\u017F\u01F0\u1E96\u1E97\u1E98\u1E99\u1E9A\u1E9E\u212A"
+        + "\uFB00\uFB01\uFB02\uFB03\uFB04\uFB05\uFB06";
+
+    /**
+     * Where text first holds query, lower-case ASCII, in either case, or -1. UNSURE when a character before that could
+     * match ASCII, since what it matches is up to the regex. A regex alone takes ten times as long over a whole library.
+     */
+    private static int indexOf(String text, String query) {
+        char first = query.charAt(0);
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c >= 0x80) {
+                if (LIKE_ASCII.indexOf(c) >= 0) return UNSURE;
+            } else if (lower(c) == first && i + query.length() <= text.length()) {
+                int n = 1;
+                while (n < query.length() && lower(text.charAt(i + n)) == query.charAt(n)) n++;
+                if (n == query.length()) return i;
+            }
+        }
+        return -1;
+    }
+
+    private static char lower(char c) { return c >= 'A' && c <= 'Z' ? (char) (c + 32) : c; }
 
     static String plainText(JSONObject block) {
         JSONArray runs = block.optJSONArray("runs");

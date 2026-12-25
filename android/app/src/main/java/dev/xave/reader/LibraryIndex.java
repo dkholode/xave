@@ -12,13 +12,19 @@ import org.json.JSONObject;
 
 /** Saved items' rows and text, kept in memory so typing another letter of a search needn't read the library again. */
 final class LibraryIndex {
-    // Rows and text past this are read from storage for each search, as all of it once was.
-    private static final long MAX_TEXT = 8_000_000;
+    // About how many bytes of memory rows and text may take. Those past it are read from storage for each search.
+    private final long room;
+
+    /** Takes up to an eighth of the memory Android gives Xave, such as 32 MB of 256. */
+    LibraryIndex() { this(Runtime.getRuntime().maxMemory() / 8); }
+
+    LibraryIndex(long room) { this.room = room; }
 
     /** A file's contents, with the date and length it had before it was read, so one replaced meanwhile is read again. */
     private static final class Kept<T> {
         final long modified, length;
         T value;
+        long size;
 
         Kept(File file) { modified = file.lastModified(); length = file.length(); }
 
@@ -59,11 +65,8 @@ final class LibraryIndex {
         try {
             Kept<Row> fresh = new Kept<>(file);
             fresh.value = new Row(new JSONObject(read(file)));
-            if (kept != null && rows.remove(article.getName(), kept)) held.addAndGet(-kept.length);
-            if (held.get() + fresh.length <= MAX_TEXT) {
-                Kept<Row> old = rows.put(article.getName(), fresh);
-                held.addAndGet(fresh.length - (old == null ? 0 : old.length));
-            }
+            // In memory a row takes about 1000 bytes more than its file.
+            keep(rows, article.getName(), kept, fresh, fresh.length + 1000);
             return fresh.value;
         } catch (Exception e) { return null; }
     }
@@ -74,28 +77,35 @@ final class LibraryIndex {
         if (kept != null && kept.current(article)) return ReaderDocument.findText(kept.value, query);
         Kept<List<String>> fresh = new Kept<>(article);
         fresh.value = ReaderDocument.searchable(new JSONObject(read(article)));
-        if (kept != null && texts.remove(article.getName(), kept)) held.addAndGet(-size(kept.value));
-        if (held.get() + size(fresh.value) <= MAX_TEXT) {
-            Kept<List<String>> old = texts.put(article.getName(), fresh);
-            held.addAndGet(size(fresh.value) - (old == null ? 0 : size(old.value)));
-        }
+        keep(texts, article.getName(), kept, fresh, size(fresh.value));
         return ReaderDocument.findText(fresh.value, query);
     }
 
+    /** Puts fresh, which takes size bytes, in the place of stale, if there is room. */
+    private <T> void keep(Map<String, Kept<T>> all, String name, Kept<T> stale, Kept<T> fresh, long size) {
+        fresh.size = size;
+        if (stale != null && all.remove(name, stale)) held.addAndGet(-stale.size);
+        if (held.get() + size > room) return;
+        Kept<T> old = all.put(name, fresh);
+        held.addAndGet(size - (old == null ? 0 : old.size));
+    }
+
     void clear() {
-        for (String name : rows.keySet()) {
-            Kept<Row> gone = rows.remove(name);
-            if (gone != null) held.addAndGet(-gone.length);
-        }
-        for (String name : texts.keySet()) {
-            Kept<List<String>> gone = texts.remove(name);
-            if (gone != null) held.addAndGet(-size(gone.value));
+        clear(rows);
+        clear(texts);
+    }
+
+    private <T> void clear(Map<String, Kept<T>> all) {
+        for (String name : all.keySet()) {
+            Kept<T> gone = all.remove(name);
+            if (gone != null) held.addAndGet(-gone.size);
         }
     }
 
+    /** Android keeps a string in one byte a character when all are ASCII and else in two, plus about 32 for the string itself. */
     private static long size(List<String> text) {
         long size = 0;
-        for (String part : text) size += part.length();
+        for (String part : text) size += 32 + (part.chars().allMatch(c -> c < 0x80) ? part.length() : 2L * part.length());
         return size;
     }
 
