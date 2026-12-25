@@ -16,6 +16,7 @@ import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.ConnectivityManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -1535,8 +1536,10 @@ public class MainActivity extends Activity {
             try { queue.remove(done); } catch (Exception ignored) { }
             runOnUiThread(() -> {
                 if (items.isEmpty() || isFinishing()) return;
-                // You left the library while the queue was read, so it starts the next time you're back there.
-                if (token != generation || !"library".equals(mode) || busy || selecting || trashed != null && !trashed.isEmpty()) { checkShared = true; return; }
+                // You left the library while the queue was read, or no network means no link would load, so it starts the
+                // next time the library shows.
+                if (token != generation || !"library".equals(mode) || busy || selecting || trashed != null && !trashed.isEmpty()
+                    || getSystemService(ConnectivityManager.class).getActiveNetwork() == null) { checkShared = true; return; }
                 importKnown = known;
                 importStored = stored;
                 runImport(items, null, null, null);
