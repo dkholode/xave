@@ -1330,7 +1330,6 @@ testAsync('A thread waits on a screen still loading for as long as a second a sc
   assert(next().early === false && win.scrollY === 2 * screen, 'Held a post that never loads: ' + win.scrollY);
   f.doc.querySelectorAll('[data-testid="tweetText"]')[1].textContent = 'Second';
   next();
-  // The browser can move the page along with the text just added.
   assert(win.scrollY >= 3 * screen, 'Held a thread once its posts loaded: ' + win.scrollY); f.close();
 });
 testAsync('A long post X cuts is opened and saved whole', async () => {
@@ -1339,7 +1338,6 @@ testAsync('A long post X cuts is opened and saved whole', async () => {
   assert(texts[0] === 'It rose from 7.5% to 30%.' && !texts.some(t => t.includes('cut off')), 'Saved a cut post: ' + JSON.stringify(texts));
 });
 testAsync('A long post X draws cut again is opened again', async () => {
-  // Loading the page and starting the capture press it once each, and here X drops both.
   const f = fixture(signedIn(root, 'It rose from 7.5% to', `<button data-testid="tweet-text-show-more-link" onclick="this.value++; if (this.value > 2) document.querySelector('[data-testid=tweetText]').textContent = 'It rose from 7.5% to 30%.'">Show more</button>`), threadUrl);
   const doc = await settled(f);
   assert(doc.blocks[0].text === 'It rose from 7.5% to 30%.' && !doc.cut, 'Left the post cut: ' + JSON.stringify(doc));

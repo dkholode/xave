@@ -51,10 +51,6 @@ final class CapturePage {
         });
     }
 
-    /**
-     * Scrolls a thread one screen on, unless capture.js holds it for posts still loading. While found says it can scroll
-     * again soon, poll runs after a moment, not a second, so only the page's own loading takes time.
-     */
     static void scroll(WebView view, JSONObject found, Handler ui, Runnable poll) {
         view.evaluateJavascript("window.__xaveCollector?.step()", null);
         if (!found.optBoolean("soon")) return;

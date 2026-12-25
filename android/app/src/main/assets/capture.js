@@ -517,9 +517,7 @@
   const posts = new Map();
   const clicked = new Map();
   let last = null;
-  // Whether a post scrolled to still waits for its text, picture or video, which X can drop unfinished as the page scrolls on.
   let filling = false;
-  // When the last steps down the thread were, and whether the next can go. Each summary() allows one at most.
   const steps = [];
   let canStep = false;
   let author = status && status[1] && !['i', 'web'].includes(status[1]) ? status[1].toLowerCase() : '';
@@ -870,7 +868,6 @@
       const press = match[2] + (body ? '' : ' without text');
       if (cut && more && !(Date.now() - clicked.get(press) < 1500)) { clicked.set(press, Date.now()); more.click(); }
     });
-    // A gap between posts can hold one X hasn't drawn yet. X's own header fills the top of the first screen only.
     const boxes = found.map(post => post.card.getBoundingClientRect()).sort((a, b) => a.top - b.top);
     let end = Math.min(boxes[0]?.top ?? 0, steps.length ? 0 : Infinity);
     boxes.forEach(({top, bottom}) => {
@@ -1160,13 +1157,9 @@
     const blogText = found ? readable(found) : 0;
     // A post taller than the screen can hide the start of the next one, which X loads only once it scrolls into view.
     const below = !!last && last.isConnected && last.getBoundingClientRect().bottom > window.innerHeight;
-    // More of the thread is already drawn below the screen, and the posts scrolled to have all they show.
     const onward = below && !filling;
-    // Otherwise the last screens get at least a second each, counted together, since a post starts loading while it's
-    // drawn below the screen. Until then the thread doesn't scroll, or count as still.
     const early = !onward && steps.some((at, i) => Date.now() - at < 1000 * (steps.length - i));
     canStep = !early;
-    // X's own sign that more of the thread is on its way.
     const loading = !!last && [...document.querySelectorAll('[role="progressbar"]')].some(bar => visible(bar) && !bar.closest('article')
       && last.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING);
     // A site's check can look like a post, so nothing saves or stops for a paywall until the page it loads arrives.
@@ -1179,8 +1172,6 @@
       paywall: !!post && !waiting && response < 400 && paid(post), httpStatus: response, below, loading, early, soon: onward || early};
   }
 
-  // Scrolls a thread one screen on once summary() has found it can. A page that hangs answers several polls at once, and
-  // a scroll for each would pass posts before they are read.
   function step() {
     if (!canStep) return;
     canStep = false;

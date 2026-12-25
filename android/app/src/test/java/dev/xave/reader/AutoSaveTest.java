@@ -50,7 +50,6 @@ public final class AutoSaveTest {
 
     @Test public void aThreadOnAPageThatHungIsNotStillUntilSecondsPass() throws Exception {
         AutoSave auto = new AutoSave(0);
-        // Four polls that waited on the page, answered together.
         for (int now = 5000; now <= 5030; now += 10) assertEquals(AutoSave.Step.SCROLL, auto.next(post(4, true), now));
         assertEquals(AutoSave.Step.SCROLL, auto.next(post(4, true), 6000));
         assertEquals(AutoSave.Step.SCROLL, auto.next(post(4, true), 7000));
@@ -82,7 +81,6 @@ public final class AutoSaveTest {
         AutoSave auto = new AutoSave(0);
         for (int second = 1; second <= 100; second++)
             assertEquals(AutoSave.Step.SCROLL, auto.next(post(second + 1, true).put("below", true), second * 1000));
-        // From its last post past the screen it has a minute, as a thread that never had one does.
         for (int second = 101; second < 160; second++)
             assertEquals(AutoSave.Step.SCROLL, auto.next(post(second + 1, true), second * 1000));
         assertEquals(AutoSave.Step.SAVE, auto.next(post(161, true), 160000));

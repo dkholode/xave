@@ -13,11 +13,9 @@ final class AutoSave {
     private static final int THREAD_STEADY_POLLS = 3;
     private static final long TIMEOUT_MS = 20000;
     private static final long THREAD_TIMEOUT_MS = 60000;
-    // For a page that never runs out of posts.
     private static final long THREAD_LIMIT_MS = 180000;
 
     private final long start;
-    // When a thread last had more to scroll through, so its deadline counts only the time it brings nothing new.
     private long progress;
     private final boolean importing;
     private String shape;
@@ -51,8 +49,6 @@ final class AutoSave {
             : thread ? found.optBoolean("below") || found.optBoolean("loading") ? null : "thread " + found.optInt("posts")
             : found.optBoolean("linked") ? "post" : null;
         if (thread && found.optBoolean("below")) progress = now;
-        // A page that hangs answers several polls at once, so only answers about a second apart count toward still. Nor does
-        // one that comes early, before the last screens have had the time their posts may need to load.
         if (!found.optBoolean("early")) {
             if (current == null || !current.equals(shape)) { steady = 0; counted = now; }
             else if (now >= counted + 900) { steady++; counted = now; }
