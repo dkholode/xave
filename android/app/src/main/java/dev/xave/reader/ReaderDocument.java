@@ -527,7 +527,6 @@ final class ReaderDocument {
         return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;");
     }
 
-    /** Browsers leave characters in an address that URI refuses, such as | in a query, so those are escaped. */
     static URI uri(String url) {
         try {
             return new URI(url);
@@ -686,7 +685,6 @@ final class ReaderDocument {
             && link.chars().filter(c -> c == close).count() > link.chars().filter(c -> c == open).count();
     }
 
-    /** Gives a new copy of an article the links that led to the old one, so opening them still finds it. */
     static void keepLinks(JSONObject old, JSONObject copy) throws JSONException {
         if (old.has("linkedFrom")) copy.put("linkedFrom", old.getString("linkedFrom"));
         if (old.has("fromPosts")) copy.put("fromPosts", old.optJSONArray("fromPosts"));
