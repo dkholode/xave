@@ -52,4 +52,20 @@ python3 tests/build_test_page.py
 Open `app/build/capture-tests.html` in a browser to see the results. CI runs the
 same page in headless Chrome.
 
+To see what a change to `capture.js` does to real pages, compare it with the
+version on `main`. This needs Node 22 or later and Chrome:
+
+```bash
+git show origin/main:android/app/src/main/assets/capture.js > /tmp/main.js
+node tests/compare_pages.mjs /tmp/main.js app/src/main/assets/capture.js urls.txt
+```
+
+`urls.txt` holds one address per line. The first run loads each page from the web
+and saves a copy in `~/.cache/xave-pages`. Later runs read the copies without
+using the network. A page whose copy captures differently from the live page is
+loaded live every time. Delete the folder to save the pages again.
+
+It lists each page whose capture changed, with the text blocks lost and gained.
+It ignores sign-ins, so it can't check pages that need one.
+
 For release builds, see [RELEASING.md](../RELEASING.md).
