@@ -32,11 +32,13 @@ import org.json.JSONObject;
 final class DocumentFiles {
     static final Object changing = new Object();
 
-    static void writeAtomic(File file, String content) throws Exception {
+    static void writeAtomic(File file, String content) throws Exception { writeBytes(file, content.getBytes(StandardCharsets.UTF_8)); }
+
+    static void writeBytes(File file, byte[] content) throws Exception {
         File temporary = File.createTempFile(file.getName() + ".", ".tmp", file.getParentFile());
         try {
             try (FileOutputStream stream = new FileOutputStream(temporary)) {
-                stream.write(content.getBytes(StandardCharsets.UTF_8));
+                stream.write(content);
                 stream.getFD().sync();
             }
             try {
@@ -406,10 +408,14 @@ final class DocumentFiles {
         if (folders != null) for (File folder : folders) removeUnusedImages(root, folder.getName() + ".json");
     }
 
+    /** Whether the article called name is in the library or in the trash, where Undo can still bring it back. */
+    static boolean exists(File root, String name) {
+        return new File(new File(root, "library"), name).exists() || new File(new File(root, "trash"), name).exists();
+    }
+
     private static void removeUnusedImages(File root, String name) throws Exception {
-        File article = new File(new File(root, "library"), name);
-        if (article.exists() || new File(new File(root, "trash"), name).exists()) return;
-        File images = images(article);
+        if (exists(root, name)) return;
+        File images = images(new File(new File(root, "library"), name));
         File[] files = images.listFiles();
         if (files != null) for (File image : files) Files.deleteIfExists(image.toPath());
         Files.deleteIfExists(images.toPath());

@@ -66,7 +66,6 @@ import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Base64;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
@@ -298,6 +297,7 @@ public class MainActivity extends Activity {
                             edit.remove("position:" + name).remove("updated:" + name);
                         }
                         DocumentFiles.removeOrphanImages(getFilesDir());
+                        stills().removeOrphans(getFilesDir());
                     }
                     edit.apply();
                 } catch (Exception ignored) { }
@@ -618,6 +618,7 @@ public class MainActivity extends Activity {
                         edit.remove("position:" + file.getName()).remove("updated:" + file.getName());
                     } catch (Exception ignored) { }
                 }
+                stills().removeOrphans(getFilesDir());
             }
             edit.apply();
         });
@@ -1079,13 +1080,13 @@ public class MainActivity extends Activity {
 
     private void load(File file, String find, Runnable navigate) {
         int token = generation;
-        boolean light = !dark;
+        boolean light = !dark, resumes = find != null || pendingHighlight != null || resumes(file);
         io.execute(() -> {
             try {
                 // Checked before reading, so a save that finishes its images in between still counts as downloading.
                 boolean pending = savingImages.contains(file.getName());
                 JSONObject doc = readSavedDocument(file);
-                Map<String, ReaderDocument.Picture> pictures = pictures(doc, file, light);
+                Map<String, ReaderDocument.Picture> pictures = pictures(doc, file, light, resumes);
                 Marked marked = marked(notes(), doc, file.getName());
                 runOnUiThread(() -> {
                     if (token != generation || isFinishing()) return;
@@ -1474,7 +1475,7 @@ public class MainActivity extends Activity {
                         ui.post(() -> Toast.makeText(app, "Couldn't finish replacing the old copy.", Toast.LENGTH_LONG).show());
                     }
                 }
-                Map<String, ReaderDocument.Picture> pictures = opened.get() ? null : pictures(saved, file, light);
+                Map<String, ReaderDocument.Picture> pictures = opened.get() ? null : pictures(saved, file, light, resumes(file));
                 savingImages.remove(file.getName());
                 runOnUiThread(() -> {
                     MainActivity now = onScreen.get();
@@ -2204,7 +2205,7 @@ public class MainActivity extends Activity {
             JSONObject doc;
             try { doc = readSavedDocument(target); } catch (Exception e) { doc = null; }
             JSONObject saved = doc;
-            Map<String, ReaderDocument.Picture> pictures = doc == null ? null : pictures(doc, target, light);
+            Map<String, ReaderDocument.Picture> pictures = doc == null ? null : pictures(doc, target, light, resumes(target));
             runOnUiThread(() -> {
                 if (token != generation || isFinishing()) return;
                 if (saved == null) { showLibrary(); return; }
@@ -2392,14 +2393,16 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Each stored image's pixel size, the first frame of an animated one, and, when light is set, the factor that
-     * whitens its off-white paper, plus the address of each stored GIF clip. It decodes image files the first time, so it
-     * runs off the UI thread.
+     * Each stored image's pixel size, the address of an animated one's first frame, and, when light is set, the factor
+     * that whitens its off-white paper, plus the address of each stored GIF clip. It decodes image files the first time,
+     * so it runs off the UI thread. resumes draws the first frames now instead of when the page asks for them: the page
+     * goes to its place once it has every image, and would show its top until then.
      */
-    private Map<String, ReaderDocument.Picture> pictures(JSONObject doc, File file, boolean light) {
+    private Map<String, ReaderDocument.Picture> pictures(JSONObject doc, File file, boolean light, boolean resumes) {
         Map<String, ReaderDocument.Picture> pictures = new HashMap<>();
         File images = DocumentFiles.images(file);
         ImageSizes sizes = new ImageSizes(new File(new File(getCacheDir(), "sizes"), file.getName()));
+        Stills stills = stills();
         JSONArray blocks = doc.optJSONArray("blocks");
         for (int i = 0; blocks != null && i < blocks.length(); ++i) {
             JSONObject block = blocks.optJSONObject(i);
@@ -2413,9 +2416,10 @@ public class MainActivity extends Activity {
             if (size == null) sizes.put(image, size = measure(image.getPath(), light));
             // BitmapFactory reads no SVG, and AVIF only on newer Android, so those keep the size the page gave them.
             boolean measured = size.width > 0 && size.height > 0;
-            String still = name.endsWith(".gif") || name.endsWith(".webp") ? stillFrame(image.getPath(), size.width) : null;
+            boolean animated = (name.endsWith(".gif") || name.endsWith(".webp")) && (stills.has(image) || animated(image));
+            if (animated && resumes) try { stills.open(image).close(); } catch (IOException ignored) { }
             pictures.put(name, new ReaderDocument.Picture("images/" + name, measured ? size.width : block.optInt("width"),
-                measured ? size.height : block.optInt("height"), Math.max(1, size.lift), still));
+                measured ? size.height : block.optInt("height"), Math.max(1, size.lift), animated ? "images/" + name + "?still" : null));
         }
         sizes.save();
         return pictures;
@@ -2447,22 +2451,28 @@ public class MainActivity extends Activity {
         return new ImageSizes.Size(size.outWidth, size.outHeight, lift);
     }
 
-    /** An animated image's first frame as a PNG address, at most about 1200 pixels wide, or null for a still image. */
-    private static String stillFrame(String path, int width) {
+    private Stills stills() { return new Stills(new File(getCacheDir(), "stills"), MainActivity::firstFrame); }
+
+    private static boolean animated(File image) {
+        try (InputStream in = new BufferedInputStream(new FileInputStream(image))) { return ReaderDocument.animated(in); }
+        catch (IOException e) { return false; }
+    }
+
+    /** An animated image's first frame as a PNG, at most about 1200 pixels wide, or null when it can't be decoded. */
+    private static byte[] firstFrame(File image) {
         Bitmap frame = null;
         // Without a frame the image shows as saved, moving, so a decode failure costs stillness, not the image.
         try {
-            try (InputStream in = new BufferedInputStream(new FileInputStream(path))) {
-                if (!ReaderDocument.animated(in)) return null;
-            }
             BitmapFactory.Options sample = new BitmapFactory.Options();
-            sample.inSampleSize = Integer.highestOneBit(Math.max(1, width / 1200));
-            frame = BitmapFactory.decodeFile(path, sample);
+            sample.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(image.getPath(), sample);
+            sample.inJustDecodeBounds = false;
+            sample.inSampleSize = Integer.highestOneBit(Math.max(1, sample.outWidth / 1200));
+            frame = BitmapFactory.decodeFile(image.getPath(), sample);
             if (frame == null) return null;
             ByteArrayOutputStream png = new ByteArrayOutputStream();
-            frame.compress(Bitmap.CompressFormat.PNG, 100, png);
-            return "data:image/png;base64," + Base64.getEncoder().encodeToString(png.toByteArray());
-        } catch (Exception | OutOfMemoryError e) {
+            return frame.compress(Bitmap.CompressFormat.PNG, 100, png) ? png.toByteArray() : null;
+        } catch (OutOfMemoryError e) {
             return null;
         } finally {
             if (frame != null) frame.recycle();
@@ -2626,6 +2636,7 @@ public class MainActivity extends Activity {
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 String name = storedFile(request.getUrl());
                 if (name == null) return null;
+                if ("still".equals(request.getUrl().getQuery())) return new WebResourceResponse("image/png", null, stills().later(new File(images, name)));
                 try { return new WebResourceResponse(ReaderDocument.fileType(name), null, new FileInputStream(new File(images, name))); }
                 catch (Exception e) { return null; }
             }
@@ -2678,6 +2689,8 @@ public class MainActivity extends Activity {
         });
         browser.setOnScrollChangeListener((view,x,y,oldX,oldY) -> {
             if (y != oldY) saved.setText("");
+            // First frames being drawn can hold back onPageFinished. With no place to go back to, where you scroll counts now.
+            if (!positioned && !foundOpen && readerRestoreY < 0 && pendingFind == null && !resumes(file)) positioned = true;
             if (foundOpen && foundFrom >= 0 && Math.abs(y - foundFrom) > dp(8)) { foundOpen = false; positioned = true; }
             updateReadingProgress();
         });
@@ -2750,6 +2763,9 @@ public class MainActivity extends Activity {
         paper.show();
     }
 
+    /** Whether file has a reading position below its top, which the reader goes to once its page has loaded. */
+    private boolean resumes(File file) { return getPreferences(0).getFloat("position:" + file.getName(), 0) > 0; }
+
     private void restoreScroll(File file) {
         if (!reading(file) || browser == null) return;
         float position = getPreferences(0).getFloat("position:" + file.getName(), 0);
@@ -2805,7 +2821,7 @@ public class MainActivity extends Activity {
         io.execute(() -> {
             JSONObject doc;
             try { doc = finished != null ? finished : readSavedDocument(file); } catch (Exception e) { return; }
-            Map<String, ReaderDocument.Picture> pictures = pictures(doc, file, light);
+            Map<String, ReaderDocument.Picture> pictures = pictures(doc, file, light, true);
             runOnUiThread(() -> {
                 if (!documentSaving || !reading(file)) return;
                 documentSaving = false;
@@ -2996,7 +3012,7 @@ public class MainActivity extends Activity {
         // Measuring the images decodes them, so it runs on io, as opening a save does. That also queues it behind a reader
         // still opening this save, as after a theme change, so the check below runs once that reader shows.
         io.execute(() -> {
-            Map<String, ReaderDocument.Picture> pictures = pictures(doc, file, light);
+            Map<String, ReaderDocument.Picture> pictures = pictures(doc, file, light, true);
             runOnUiThread(() -> {
                 // The saved copy can also have gained images from its first save, which runs before this on captures.
                 if (isDestroyed() || !"reader".equals(mode) || !file.equals(currentFile)
@@ -3987,7 +4003,7 @@ public class MainActivity extends Activity {
                     File saved = new File(library(), filename);
                     JSONObject doc = new JSONObject(new String(Files.readAllBytes(saved.toPath()), StandardCharsets.UTF_8));
                     File images = DocumentFiles.images(saved);
-                    Map<String, ReaderDocument.Picture> sizes = pictures(doc, saved, false);
+                    Map<String, ReaderDocument.Picture> sizes = pictures(doc, saved, false, false);
                     // Random, so nothing in the article reads as one of its images.
                     String token = UUID.randomUUID() + "/";
                     String html = ReaderDocument.html(doc, name -> {
@@ -4072,7 +4088,7 @@ public class MainActivity extends Activity {
                 JSONObject doc;
                 try { doc = readSavedDocument(saved); } catch (java.nio.file.NoSuchFileException gone) { continue; }
                 File images = DocumentFiles.images(saved);
-                Map<String, ReaderDocument.Picture> sizes = pictures(doc, saved, false);
+                Map<String, ReaderDocument.Picture> sizes = pictures(doc, saved, false, false);
                 Map<String, File> used = new LinkedHashMap<>();
                 String chapter = ReaderDocument.xhtml(doc, file -> {
                     ReaderDocument.Picture size = sizes.get(file);
