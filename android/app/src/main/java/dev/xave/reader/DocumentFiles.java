@@ -408,13 +408,12 @@ final class DocumentFiles {
         if (folders != null) for (File folder : folders) removeUnusedImages(root, folder.getName() + ".json");
     }
 
-    /** Whether the article called name is in the library or in the trash, where Undo can still bring it back. */
-    static boolean exists(File root, String name) {
+    static boolean inLibraryOrTrash(File root, String name) {
         return new File(new File(root, "library"), name).exists() || new File(new File(root, "trash"), name).exists();
     }
 
     private static void removeUnusedImages(File root, String name) throws Exception {
-        if (exists(root, name)) return;
+        if (inLibraryOrTrash(root, name)) return;
         File images = images(new File(new File(root, "library"), name));
         File[] files = images.listFiles();
         if (files != null) for (File image : files) Files.deleteIfExists(image.toPath());

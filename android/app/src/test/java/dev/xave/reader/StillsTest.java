@@ -46,17 +46,16 @@ public final class StillsTest {
 
     private Stills drawing(int... png) { return new Stills(kept, file -> bytes(png)); }
 
-    /** For a still that has to be there already. */
-    private Stills unable() { return new Stills(kept, file -> null); }
+    private Stills unableToDraw() { return new Stills(kept, file -> null); }
 
     @Test public void aStillIsKeptForTheNextOpeningUntilItsImageChanges() throws Exception {
         assertFalse(drawing(1).has(image));
         assertArrayEquals(bytes(1, 2, 3, 4), read(drawing(1, 2, 3, 4).open(image)));
-        assertTrue(unable().has(image));
-        assertArrayEquals(bytes(1, 2, 3, 4), read(unable().open(image)));
+        assertTrue(unableToDraw().has(image));
+        assertArrayEquals(bytes(1, 2, 3, 4), read(unableToDraw().open(image)));
 
         image("article", "0.gif", 7, 8, 9);
-        assertFalse("The replaced image's still was used", unable().has(image));
+        assertFalse("The replaced image's still was used", unableToDraw().has(image));
         assertArrayEquals(bytes(5), read(drawing(5).open(image)));
         assertEquals("The replaced image's still was left behind", 1, new File(kept, "article").list().length);
     }
@@ -66,27 +65,26 @@ public final class StillsTest {
         read(drawing(1).open(image));
         read(drawing(2).open(second));
         read(drawing(3).open(other));
-        assertArrayEquals(bytes(1), read(unable().open(image)));
-        assertArrayEquals(bytes(2), read(unable().open(second)));
-        assertArrayEquals(bytes(3), read(unable().open(other)));
+        assertArrayEquals(bytes(1), read(unableToDraw().open(image)));
+        assertArrayEquals(bytes(2), read(unableToDraw().open(second)));
+        assertArrayEquals(bytes(3), read(unableToDraw().open(other)));
     }
 
     @Test public void anImageThatCannotBeDrawnShowsItselfAndIsTriedAgain() throws Exception {
-        assertArrayEquals(bytes(7, 8), read(unable().open(image)));
-        assertFalse(unable().has(image));
+        assertArrayEquals(bytes(7, 8), read(unableToDraw().open(image)));
+        assertFalse(unableToDraw().has(image));
         assertArrayEquals(bytes(1), read(drawing(1).open(image)));
     }
 
     @Test public void aStillShowsWhenThereIsNowhereToKeepIt() throws Exception {
         kept.getParentFile().mkdirs();
-        // A file where the folder should be, so nothing can be written under it.
-        assertTrue(kept.createNewFile());
+        assertTrue("A file should block the folder", kept.createNewFile());
         assertArrayEquals(bytes(1, 2), read(drawing(1, 2).open(image)));
     }
 
     @Test public void aStillForThePageIsDrawnOnlyOnceItIsRead() throws Exception {
         AtomicInteger drawn = new AtomicInteger();
-        InputStream still = new Stills(kept, file -> { drawn.incrementAndGet(); return bytes(1, 200, 3, 4); }).later(image);
+        InputStream still = new Stills(kept, file -> { drawn.incrementAndGet(); return bytes(1, 200, 3, 4); }).openWhenRead(image);
         assertEquals("Handing over a still waited for its drawing", 0, drawn.get());
         assertArrayEquals(bytes(1, 200, 3, 4), read(still));
         assertEquals(1, drawn.get());
@@ -98,7 +96,7 @@ public final class StillsTest {
         assertTrue(new File(folder.getRoot(), "library/live.json").createNewFile());
         assertTrue(new File(folder.getRoot(), "trash/trashed.json").createNewFile());
 
-        unable().removeOrphans(folder.getRoot());
+        unableToDraw().removeOrphans(folder.getRoot());
         String[] left = kept.list();
         java.util.Arrays.sort(left);
         assertArrayEquals(new String[]{"live", "trashed"}, left);

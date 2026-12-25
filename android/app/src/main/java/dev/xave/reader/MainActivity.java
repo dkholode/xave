@@ -2638,7 +2638,7 @@ public class MainActivity extends Activity {
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 String name = storedFile(request.getUrl());
                 if (name == null) return null;
-                if ("still".equals(request.getUrl().getQuery())) return new WebResourceResponse("image/png", null, stills().later(new File(images, name)));
+                if ("still".equals(request.getUrl().getQuery())) return new WebResourceResponse("image/png", null, stills().openWhenRead(new File(images, name)));
                 try { return new WebResourceResponse(ReaderDocument.fileType(name), null, new FileInputStream(new File(images, name))); }
                 catch (Exception e) { return null; }
             }
@@ -2769,7 +2769,6 @@ public class MainActivity extends Activity {
         paper.show();
     }
 
-    /** Whether file has a reading position below its top, which the reader goes to once its page has loaded. */
     private boolean resumes(File file) { return getPreferences(0).getFloat("position:" + file.getName(), 0) > 0; }
 
     private void restoreScroll(File file) {

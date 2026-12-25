@@ -8,18 +8,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.function.Function;
 
-/**
- * The first frames of animated images, each drawn once and kept in folder, so opening an article again needn't draw them.
- * A still's name holds its image's size and date, so it lasts only while the image keeps both. Drawing takes no lock: the
- * page reads all its images on a few threads, so stills waiting for each other there would hold up the rest. Two threads
- * drawing the same still only repeat the work.
- */
+// No lock: WebView reads a page's images on a few shared threads, so one waiting here would hold up the others.
 final class Stills {
     private final File folder;
-    private final Function<File, byte[]> draw;
+    private final Function<File, byte[]> drawPng;
 
-    /** draw returns an image's first frame as a PNG, or null when it can't. */
-    Stills(File folder, Function<File, byte[]> draw) { this.folder = folder; this.draw = draw; }
+    Stills(File folder, Function<File, byte[]> drawPng) { this.folder = folder; this.drawPng = drawPng; }
 
     private File file(File image) {
         return new File(new File(folder, image.getParentFile().getName()), image.getName() + "." + image.length() + "." + image.lastModified());
@@ -27,23 +21,19 @@ final class Stills {
 
     boolean has(File image) { return file(image).isFile(); }
 
-    /** The image's first frame, drawn now if it isn't kept, or the image itself, moving, when it can't be drawn. */
     InputStream open(File image) throws IOException {
         File still = file(image);
         try { return new FileInputStream(still); } catch (FileNotFoundException none) { }
-        byte[] png = draw.apply(image);
+        byte[] png = drawPng.apply(image);
         if (png == null) return new FileInputStream(image);
         still.getParentFile().mkdirs();
-        // One of the image it replaced, or one Xave stopped while writing.
-        File[] old = still.getParentFile().listFiles((dir, name) -> name.startsWith(image.getName() + "."));
-        if (old != null) for (File file : old) file.delete();
-        // Without it the next opening only draws the frame again.
+        File[] replacedOrUnfinished = still.getParentFile().listFiles((dir, name) -> name.startsWith(image.getName() + "."));
+        if (replacedOrUnfinished != null) for (File file : replacedOrUnfinished) file.delete();
         try { DocumentFiles.writeBytes(still, png); } catch (Exception ignored) { }
         return new ByteArrayInputStream(png);
     }
 
-    /** open, but not until the first read, so handing the page a still never waits for one to be drawn. */
-    InputStream later(File image) {
+    InputStream openWhenRead(File image) {
         return new InputStream() {
             private InputStream still;
 
@@ -54,11 +44,10 @@ final class Stills {
         };
     }
 
-    /** Deletes the stills of articles that are in neither the library nor the trash under root. */
     void removeOrphans(File root) {
         File[] articles = folder.listFiles();
         if (articles != null) for (File article : articles) {
-            if (DocumentFiles.exists(root, article.getName() + ".json")) continue;
+            if (DocumentFiles.inLibraryOrTrash(root, article.getName() + ".json")) continue;
             File[] files = article.listFiles();
             if (files != null) for (File file : files) file.delete();
             article.delete();
