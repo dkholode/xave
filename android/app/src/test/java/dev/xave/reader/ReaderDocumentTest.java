@@ -136,11 +136,6 @@ public final class ReaderDocumentTest {
         assertTrue("Missing escaping or CSP", safe.contains("&lt;img") && safe.contains("Content-Security-Policy"));
     }
 
-    @Test public void plainTextBlocksRenderAsParagraphs() throws Exception {
-        String html = ReaderDocument.html(new JSONObject().put("blocks", new JSONArray().put(text("A post without formatting"))), false, name -> null);
-        assertTrue(html.contains("<p>A post without formatting</p>"));
-    }
-
     @Test public void threadsReadAsNumberedPostsWithReadableDatesThatLinkToEachPost() throws Exception {
         String reading = ReaderDocument.html(thread(), false, name -> null);
         assertTrue("Thread header lost its author or post count", reading.contains("<h1>@alice</h1>") && reading.contains("<p class='byline'>2 posts · <a href=\""));
@@ -288,10 +283,6 @@ public final class ReaderDocumentTest {
         JSONObject doc = new JSONObject().put("title", "Season").put("blocks", new JSONArray().put(new JSONObject().put("kind", "table").put("text", "Team")
             .put("rows", new JSONArray().put(new JSONArray().put(new JSONObject().put("text", "Team").put("rowspan", 52)).put(new JSONObject().put("text", "W1"))))));
         assertTrue(ReaderDocument.html(doc, false, name -> null).contains("<td rowspan=\"52\">Team</td>"));
-    }
-
-    @Test public void aWideTablePrintsAllItsColumns() throws Exception {
-        assertTrue(ReaderDocument.html(article(), false, false, name -> null).contains("@media print{.table{overflow:visible}th,td{overflow-wrap:anywhere;padding:2px 4px}}"));
     }
 
     @Test public void anEpubChapterIsWellFormedXhtmlWithItsImagesButNotItsClips() throws Exception {

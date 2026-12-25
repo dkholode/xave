@@ -55,6 +55,11 @@ final class Subscriptions {
         return new ArrayList<>(kept);
     }
 
+    /** The validator to store: none when a post failed to queue, so the next check reads the feed and tries it again. */
+    static String validator(String validator, Collection<String> unqueued) {
+        return unqueued.isEmpty() ? validator : null;
+    }
+
     /** A remembered post key as postKey() makes it now, since an older version kept parameters this one drops. */
     private static String current(String key) {
         String now = key.matches("(status|article):.*") ? null : ReaderDocument.postKey("https://" + key);
