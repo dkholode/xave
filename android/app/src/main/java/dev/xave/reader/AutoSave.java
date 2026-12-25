@@ -10,8 +10,7 @@ final class AutoSave {
     private static final int STEADY_POLLS = 2;
     // X loads a thread's next posts only after a scroll reaches them, so a thread gets longer to show more.
     private static final int THREAD_STEADY_POLLS = 3;
-    // Before its load event a page can still change without a sign of it, so it must stay still longer.
-    private static final int UNLOADED_STEADY_POLLS = 4;
+    private static final int BEFORE_LOAD_STEADY_POLLS = 4;
     private static final long TIMEOUT_MS = 20000;
     private static final long THREAD_TIMEOUT_MS = 60000;
 
@@ -47,18 +46,16 @@ final class AutoSave {
         String current = found.optBoolean("refused") ? "refused" : article ? "article " + found.optInt("articleLength")
             : thread ? found.optBoolean("below") ? null : "thread " + found.optInt("posts")
             : found.optBoolean("linked") ? "post" : null;
-        // Imports always polled before the load event, and keep one rule throughout.
         boolean complete = importing || found.optBoolean("loaded", true);
-        if (complete && !loaded) unsettled();
+        if (complete && !loaded) restartCount();
         loaded = complete;
         steady = current != null && current.equals(shape) ? steady + 1 : 0;
         shape = current;
-        if (!loaded) return steady >= UNLOADED_STEADY_POLLS ? Step.SAVE : Step.WAIT;
+        if (!loaded) return steady >= BEFORE_LOAD_STEADY_POLLS ? Step.SAVE : Step.WAIT;
         // Past the deadline, capture anyway: it saves a page that never settled, or its error says what is missing.
         if (thread) return steady >= THREAD_STEADY_POLLS || now >= start + THREAD_TIMEOUT_MS ? Step.SAVE : Step.SCROLL;
         return steady >= STEADY_POLLS || now >= start + TIMEOUT_MS ? Step.SAVE : Step.WAIT;
     }
 
-    /** The page may still change, so how long it has been still counts from the next poll. */
-    void unsettled() { shape = null; }
+    void restartCount() { shape = null; }
 }

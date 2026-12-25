@@ -1226,11 +1226,10 @@ public class MainActivity extends Activity {
                 if (view != browser) return;
                 pageFailed = false;
                 pageFinished = false;
-                if (autoSave != null) autoSave.unsettled();
+                if (autoSave != null) autoSave.restartCount();
                 if ("online".equals(mode)) status.setText("Loading…");
             }
-            // A slow image or ad can hold up onPageFinished long after the post is there. A page can also finish before it
-            // shows, and then polls already run.
+            // Android can report a page finished before it reports it visible.
             @Override public void onPageCommitVisible(WebView view, String shown) { if (!pageFinished) ready(view, view.getUrl()); }
             @Override public void onPageFinished(WebView view, String loaded) {
                 if (view == browser) pageFinished = true;
@@ -1300,9 +1299,9 @@ public class MainActivity extends Activity {
             if (page != browser || busy || pageFailed) return;
             try {
                 JSONObject found = new JSONObject(result);
-                // A page that has loaded without finishing here is leaving for another, as a link's redirect page does.
+                // Android never reports a loaded page finished while its script is already opening another page.
                 if (found.optBoolean("early") || found.optBoolean("loaded") && !finished) {
-                    if (autoSave != null) autoSave.unsettled();
+                    if (autoSave != null) autoSave.restartCount();
                     return;
                 }
                 int posts = found.getInt("posts");

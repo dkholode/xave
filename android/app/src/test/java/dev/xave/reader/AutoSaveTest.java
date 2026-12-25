@@ -118,7 +118,7 @@ public final class AutoSaveTest {
         AutoSave auto = new AutoSave(0);
         assertEquals(AutoSave.Step.WAIT, auto.next(article(400), 1000));
         assertEquals(AutoSave.Step.WAIT, auto.next(article(400), 2000));
-        auto.unsettled();
+        auto.restartCount();
         assertEquals(AutoSave.Step.WAIT, auto.next(article(400), 4000));
         assertEquals(AutoSave.Step.WAIT, auto.next(article(400), 5000));
         assertEquals(AutoSave.Step.SAVE, auto.next(article(400), 6000));
