@@ -12,6 +12,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import org.junit.After;
@@ -89,6 +90,25 @@ public final class UpdateJobTest {
         body = "<rss><channel></channel></rss>";
         try { validator(null); } catch (IOException expected) { return; }
         fail("Read a feed without posts");
+    }
+
+    /** A feed of two posts, the first of them with this much text. */
+    private static String longFeed(int length) {
+        char[] text = new char[length];
+        Arrays.fill(text, 'x');
+        return "<rss><channel><item><link>https://example.org/b</link><description>" + new String(text)
+            + "</description></item><item><link>https://example.org/a</link></item></channel></rss>";
+    }
+
+    @Test public void aFeedOverTwoMegabytesGivesItsPosts() throws Exception {
+        body = longFeed(2 * 1024 * 1024);
+        assertEquals(Arrays.asList("https://example.org/b", "https://example.org/a"), posts(null));
+    }
+
+    @Test public void aFeedOverEightMegabytesFails() throws Exception {
+        body = longFeed(8 * 1024 * 1024);
+        try { posts(null); } catch (Exception expected) { return; }
+        fail("Read a feed over 8 MB");
     }
 
     @Test public void aPostThatFailedToQueueKeepsNoValidator() {
