@@ -303,6 +303,14 @@ test('A Blogger post opened over the list of other posts is the one that saves',
   assert(doc.blocks?.length === 1 && doc.blocks[0].text.startsWith('Roses again.'), 'Wrong text: ' + JSON.stringify(doc));
   f.close();
 });
+test('A Blogger post is not titled after another post its theme lists above it', () => {
+  const f = fixture(`${feed}<meta content="blogger" name="generator"><title>A blog: Moving house</title><h1><a href="/">A blog</a></h1>
+    <h2 class="post-title"><a href="/2012/10/old-flat.html">The old flat</a></h2>
+    <div class="post"><h3 class="post-title"><a href="/2012/11/moving-house.html">Moving house</a></h3><div class="post-body">Boxes. ${paragraph}</div></div>`, 'https://ada.blogspot.com/2012/11/moving-house.html?m=1');
+  const title = f.capture().title;
+  assert(title === 'Moving house', 'Wrong title: ' + title);
+  f.close();
+});
 test('A Blogger list that shows a single post is not that post', () => {
   for (const path of ['', '2012/11/', 'search/label/moving']) {
     const f = blogger(`We packed the boxes on Friday.<br><br>${paragraph}`, 'https://ada.blogspot.com/' + path);
