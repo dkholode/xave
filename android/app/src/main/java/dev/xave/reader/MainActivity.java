@@ -130,9 +130,6 @@ public class MainActivity extends Activity {
     private boolean pageFailed;
     private boolean foreground;
     private boolean pollHeld;
-    // Set while no poll of the page now loading has counted. AutoSave counts polls as seconds, so a page that shows and then
-    // finishes loading must not be polled twice at once.
-    private boolean pollDue;
     private boolean pageFinished;
     // Orphaned images come only from a process that died mid-capture, so one check per process is enough.
     private static boolean orphansChecked;
@@ -1228,12 +1225,13 @@ public class MainActivity extends Activity {
             @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 if (view != browser) return;
                 pageFailed = false;
-                pollDue = true;
                 pageFinished = false;
+                if (autoSave != null) autoSave.unsettled();
                 if ("online".equals(mode)) status.setText("Loading…");
             }
-            // A slow image or ad can hold up onPageFinished long after the post is there. A page can also finish before it shows.
-            @Override public void onPageCommitVisible(WebView view, String shown) { ready(view, view.getUrl()); }
+            // A slow image or ad can hold up onPageFinished long after the post is there. A page can also finish before it
+            // shows, and then polls already run.
+            @Override public void onPageCommitVisible(WebView view, String shown) { if (!pageFinished) ready(view, view.getUrl()); }
             @Override public void onPageFinished(WebView view, String loaded) {
                 if (view == browser) pageFinished = true;
                 ready(view, loaded);
@@ -1266,7 +1264,7 @@ public class MainActivity extends Activity {
                 }
                 view.evaluateJavascript(collector, null);
                 CookieManager.getInstance().flush();
-                if (pollDue) pollStatus();
+                pollStatus();
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError e) {
                 if (!request.isForMainFrame()) return;
@@ -1296,15 +1294,17 @@ public class MainActivity extends Activity {
         if ("import".equals(mode) && browser != null) { pollImport(); return; }
         if (!"online".equals(mode) || browser == null) return;
         WebView page = browser;
-        pollDue = false;
+        boolean finished = pageFinished;
         // Injected on every poll so the count follows you to another post; on the same post the collector keeps its posts.
         if (!busy && !pageFailed) page.evaluateJavascript(collector + "\nwindow.__xaveCollector.summary()", result -> {
             if (page != browser || busy || pageFailed) return;
             try {
                 JSONObject found = new JSONObject(result);
                 // A page that has loaded without finishing here is leaving for another, as a link's redirect page does.
-                if (found.optBoolean("early") || found.optBoolean("loaded") && !pageFinished) { pollDue = true; return; }
-                if (found.optBoolean("unsized")) pollDue = true;
+                if (found.optBoolean("early") || found.optBoolean("loaded") && !finished) {
+                    if (autoSave != null) autoSave.unsettled();
+                    return;
+                }
                 int posts = found.getInt("posts");
                 status.setText(found.getBoolean("article") ? "Article loaded"
                     : posts > 0 ? posts + (posts == 1 ? " post loaded" : " posts loaded")

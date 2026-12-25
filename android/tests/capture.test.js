@@ -2163,23 +2163,55 @@ testAsync('Capturing again draws a chart as the page shows it then', async () =>
   f.close();
 });
 // A page whose load event hasn't fired; answered lists the scripts and styles that have arrived.
-const unfinished = (html, answered = [], state = 'interactive') => {
+const unfinished = (html, answered = [], {state = 'interactive', parsed = true} = {}) => {
   const f = fixture(html);
   Object.defineProperty(f.doc, 'readyState', {value: state, configurable: true});
-  f.doc.defaultView.performance.getEntriesByType = type => type === 'resource' ? answered.map(name => ({name})) : [];
+  f.doc.defaultView.performance.getEntriesByType = type => type === 'resource' ? answered.map(name => ({name}))
+    : [{name: 'https://example.org/post', responseStatus: 200, domContentLoadedEventStart: parsed ? 9 : 0, domContentLoadedEventEnd: parsed ? 10 : 0}];
   return f;
 };
+const loadsLater = `${feed}<article><h1>Post</h1><p>${paragraph}</p></article>`;
 test('Before the load event a post counts once its text, scripts and styles are in', () => {
-  const post = `${feed}<article><h1>Post</h1><p>${paragraph}</p></article>`, cdn = 'https://cdn.example.org/';
-  const files = `<script async type="text/plain" src="${cdn}meter.js"></script><link rel="stylesheet" media="print" href="${cdn}late.css">`;
-  const early = (html, answered, state) => { const f = unfinished(html, answered, state); f.doc.querySelector('script[src]')?.removeAttribute('type'); const {early} = f.summary(); f.close(); return early; };
-  assert(early(post) === false, 'Waited for the load event of a page whose post is there');
-  assert(early(post, [], 'loading') === true, 'Counted a post whose HTML is still arriving');
+  const cdn = 'https://cdn.example.org/';
+  const early = (html, answered, options) => { const f = unfinished(html, answered, options); f.doc.querySelector('script[src]')?.removeAttribute('type'); const {early} = f.summary(); f.close(); return early; };
+  assert(early(loadsLater) === false, 'Waited for the load event of a page whose post is there');
   assert(early(`${feed}<main>Loading</main>`) === true, 'Counted a page before its post');
-  assert(early(files + post, [cdn + 'late.css']) === true, 'Counted a post with a script on its way');
-  assert(early(files + post, [cdn + 'meter.js']) === true, 'Counted a post with a stylesheet on its way');
-  assert(early(files + post, [cdn + 'meter.js', cdn + 'late.css']) === false, 'Waited though its scripts and styles are in');
-  assert(early(files + post, [], 'complete') === false, 'Waited past the load event');
+  assert(early(loadsLater, [], {parsed: false}) === true, 'Counted a post while a module or its imports are on their way');
+  const files = {'a script': `<script async type="text/plain" src="${cdn}a"></script>`, 'a stylesheet': `<link rel="stylesheet" media="print" href="${cdn}a">`,
+    'a stylesheet with more names': `<link rel="stylesheet preload" as="style" media="print" href="${cdn}a">`, 'a preloaded stylesheet': `<link rel="preload" as="style" href="${cdn}a">`,
+    'a preloaded module': `<link rel="modulepreload" href="${cdn}a">`};
+  for (const [name, tag] of Object.entries(files)) {
+    assert(early(tag + loadsLater) === true, 'Counted a post with ' + name + ' on its way');
+    assert(early(tag + loadsLater, [cdn + 'a']) === false, 'Waited though ' + name + ' is in');
+    assert(early(tag + loadsLater, [], {state: 'complete'}) === false, 'Waited past the load event for ' + name);
+  }
+});
+test('Before the load event a post does not count while an async module can still import more', () => {
+  const f = unfinished(loadsLater);
+  f.doc.body.append(Object.assign(f.doc.createElement('script'), {type: 'module', textContent: ''}));
+  assert(f.summary().early === true, 'Counted it');
+  f.close();
+});
+test('Before the load event a post does not count on a page that handles that event', () => {
+  for (const [target, name] of [['defaultView', 'onload'], [null, 'onreadystatechange']]) {
+    const f = unfinished(loadsLater);
+    (target ? f.doc[target] : f.doc)[name] = () => {};
+    assert(f.summary().early === true, 'Counted a page with ' + name);
+    f.close();
+  }
+});
+test('X and pages of comments count only after the load event', () => {
+  const comment = `<table class="fatitem"><tr><td><span class="titleline"><a href="https://example.org/a">Story</a></span><a class="hnuser">ann</a></td></tr></table>
+    <table><tr class="athing comtr"><td class="ind" indent="0"></td><td><a class="hnuser">bob</a><div class="commtext">${paragraph}</div></td></tr></table>`;
+  for (const [html, url] of [['<article data-testid="twitterArticleReadView"><div data-testid="twitterArticleRichTextView">' + paragraph + '</div></article>', 'https://x.com/ann/status/1'], [comment, 'https://news.ycombinator.com/item?id=1']]) {
+    const f = fixture(html, url);
+    f.doc.defaultView.performance.getEntriesByType = type => type === 'navigation' ? [{name: url, domContentLoadedEventEnd: 10}] : [];
+    Object.defineProperty(f.doc, 'readyState', {value: 'interactive', configurable: true});
+    assert(f.summary().article === true && f.summary().early === true, 'Counted it: ' + url);
+    Object.defineProperty(f.doc, 'readyState', {value: 'complete'});
+    assert(f.summary().early === false, 'Waited past the load event: ' + url);
+    f.close();
+  }
 });
 test('Before the load event a page with any sign of a paywall does not count, so its gate can still show or go', () => {
   const text = `<h1>Post</h1><p>${paragraph}</p>`;
@@ -2192,19 +2224,30 @@ test('Before the load event a page with any sign of a paywall does not count, so
     f.close();
   }
 });
-test('An image on its way holds a save only while its size decides whether to keep it', () => {
-  const page = img => {
-    const f = unfinished(`${feed}<article><h1>Post</h1><p>${paragraph}</p>${img}</article>`);
-    f.doc.querySelectorAll('img').forEach(el => { Object.defineProperty(el, 'complete', {value: false}); Object.defineProperty(el, 'naturalWidth', {value: 0}); el.src = 'https://example.org/a.png'; });
-    const result = {unsized: f.summary().unsized, images: f.capture().blocks.filter(b => b.kind === 'image')};
-    f.close();
-    return result;
-  };
-  const bare = page('<img style="width:0">'), sized = page('<img width="800" height="450">'), tracker = page('<img width="1" height="1">'), lazy = page('<img loading="lazy" style="width:0">');
-  assert(bare.unsized === true && bare.images.length === 1, 'Lost an image of unknown size: ' + JSON.stringify(bare));
-  assert(sized.unsized === false && sized.images[0]?.width === 800 && sized.images[0].height === 450, 'Wrong image of declared size: ' + JSON.stringify(sized));
-  assert(tracker.unsized === false && !tracker.images.length, 'Waited for a tracker or kept it: ' + JSON.stringify(tracker));
-  assert(lazy.unsized === false && !lazy.images.length, 'Waited for a lazy image: ' + JSON.stringify(lazy));
+// natural is the width of the picture that has loaded, or 0 while none has.
+const withImage = (img, {complete, natural}) => {
+  const f = unfinished(`${feed}<article><h1>Post</h1><p>${paragraph}</p>${img}</article>`), el = f.doc.querySelector('img');
+  for (const [name, value] of [['complete', complete], ['naturalWidth', natural], ['naturalHeight', natural]]) Object.defineProperty(el, name, {value});
+  const {early} = f.summary(), images = f.capture().blocks.filter(b => b.kind === 'image');
+  f.close();
+  return {early, images};
+};
+test('Before the load event a post waits for an image that can still turn out to be a picture', () => {
+  const pixel = 'data:image/gif;base64,R0lGODlhAQABAAAAACw=', coming = {complete: false, natural: 0}, there = natural => ({complete: true, natural});
+  for (const [name, img, state] of [['of unknown size', '<img src="a.png" style="width:0">', coming], ['with a border', '<img src="a.png" style="width:0;padding:5px">', coming],
+    ['loading lazily', '<img src="a.png" loading="lazy" style="width:0">', coming], ['replacing a pixel', '<img src="a.png" style="min-width:1px">', coming],
+    ['hidden until it loads', '<img src="a.png" style="display:none">', coming], ['a script will swap in', `<img src="${pixel}" data-src="a.png">`, there(1)],
+    ['a script will swap in for a drawing', `<img src="data:image/svg+xml,%3Csvg/%3E" data-lazy-src="a.png" style="width:300px">`, there(1024)],
+    ['blurred in its place', '<img src="a.png" style="width:300px">', there(40)], ['without an address', '<img class="lazy">', there(0)]])
+    assert(withImage(img, state).early === true, 'Counted a post with an image ' + name);
+  for (const [name, img, state] of [['tracker pixel', '<img src="a.png" width="1" height="1">', coming], ['hidden tracker', '<img src="a.png" width="0" height="0">', coming],
+    ['styled tracker', '<img src="a.png" style="width:1px;height:1px">', coming], ['picture that loaded', '<img src="a.png" data-src="a.png" style="width:300px">', there(800)], ['small icon', '<img src="a.png" style="width:40px">', there(40)]])
+    assert(withImage(img, state).early === false, 'Waited for a ' + name);
+});
+test('An image still loading in its declared space does not hold the post, and is saved with that size', () => {
+  const {early, images} = withImage('<img src="a.png" width="800" height="450">', {complete: false, natural: 0});
+  assert(early === false, 'Waited for it');
+  assert(images.length === 1 && images[0].width === 800 && images[0].height === 450, 'Wrong image: ' + JSON.stringify(images));
 });
 Promise.all(running).then(() => {
   document.getElementById('results').textContent = results.join('\n');

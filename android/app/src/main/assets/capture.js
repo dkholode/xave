@@ -1050,11 +1050,8 @@
       if (tag === 'H1' && widened && !core.contains(node) && clean(node.innerText) && title.includes(clean(node.innerText))) return;
       if (tag === 'IMG') {
         if (emoji(node)) { append(node.alt, marks, context); return; }
-        // naturalWidth stays 0 until a lazy image loads, so an unloaded one is judged by its layout width instead. One on its
-        // way with less width can still prove large, unless it is a tracker's single pixel, and is kept while it has no width.
-        const width = node.getBoundingClientRect().width, unknown = width < 120 && width !== 1 && arriving(node);
-        if (unknown) unsized = true;
-        flush(); if (node.naturalWidth >= 120 || node.naturalWidth === 0 && width >= 120 || unknown && !width) blocks.push(image(node)); return;
+        // naturalWidth stays 0 until a lazy image loads, so an unloaded one is judged by its layout width instead.
+        flush(); if (node.naturalWidth >= 120 || node.naturalWidth === 0 && node.getBoundingClientRect().width >= 120) blocks.push(image(node)); return;
       }
       if (tag === 'VIDEO') { flush(); blocks.push(media(node, here)); return; }
       if (tag === 'IFRAME' || tag === 'AUDIO') {
@@ -1139,16 +1136,27 @@
   // A quote counts as much as the page shows of it.
   const readable = result => result.blocks.filter(b => isX ? b.kind !== 'image' : !b.aside && (b.kind === 'code' || b.kind === 'table' || b.runs))
     .reduce((sum, b) => sum + Math.max(quoteSizes.get(b) || 0, (b.kind === 'table' ? b.rows.flat().map(cell => cell.text).join('') : b.text || '').length), 0);
-  // Whether the article read last holds an image on its way whose size isn't known.
-  let unsized = false;
-  // An image or ad can hold up a page's load event long after its post is there. Until then the post counts only once the
-  // page's HTML, scripts and styles are in, since they can still add to it, hide some of it or put a gate over it, and only
-  // on a page without a sign of a gate, which could still come or go. A script that failed or never runs may stay
-  // unanswered, which only means waiting for the load event.
-  const settling = () => {
-    if (document.readyState === 'loading' || document.querySelector(paywall + ', ' + meteredGate) || declaredPaid()) return true;
+  // An image whose real picture may still be on its way: one downloading in too little space to tell its size, a small
+  // stand-in stretched to the picture's space, or one that names its picture in a data attribute for a script to swap in.
+  const tracker = img => /^\s*[01](px)?\s*$/.test(img.getAttribute('width') || '') || img.style.width === '1px';
+  const unready = img => {
+    if (tracker(img)) return false;
+    const natural = img.naturalWidth, width = img.getBoundingClientRect().width;
+    return !img.complete && width < 120 || !img.matches('[src], [srcset]') || natural > 0 && natural < 120 && width >= 120
+      || (natural < 120 || /^data:/.test(img.currentSrc || img.src)) && [...img.attributes].some(({name}) => /^data-.*(src|original)/.test(name));
+  };
+  // An image or ad can hold up a page's load event long after its post is there. Until then a post counts only once nothing
+  // the page shows it is waiting for could add to it, hide some of it or put a gate over it. What stays unanswered, such as
+  // a script that never runs, only means waiting for the load event.
+  const settling = post => {
+    // Deferred scripts and modules, with all they import, run before this event, but not an async module's imports.
+    if (!window.performance.getEntriesByType('navigation')[0]?.domContentLoadedEventEnd) return true;
+    if ([...document.querySelectorAll('script[type="module"]')].some(script => script.async)) return true;
+    if (typeof window.onload === 'function' || typeof document.onreadystatechange === 'function') return true;
+    if (document.querySelector(paywall + ', ' + meteredGate) || declaredPaid()) return true;
     const answered = new Set(window.performance.getEntriesByType('resource').map(entry => entry.name));
-    return [...document.querySelectorAll('script[src]:not([nomodule]), link[rel="stylesheet"][href]')]
+    return [...post.querySelectorAll('img')].some(unready) || [...document.querySelectorAll('script[src]:not([nomodule]), '
+      + 'link[href]:is([rel~="stylesheet"], [rel~="modulepreload"], [rel~="preload"]:not([as="image"], [as="font"]))')]
       .some(el => (!el.src || /^$|javascript|^module$/.test(el.type)) && !answered.has(el.src || el.href));
   };
   // Polled by the app so the capture screen can say how much of the thread has loaded, and so it can
@@ -1158,20 +1166,19 @@
     scan();
     const view = isX && document.querySelector(articleView);
     // A blog post counts once it holds the text capture() needs, so auto-save waits for text that loads after the page.
-    unsized = false;
     const site = sitePage();
     const post = !isX && site === undefined && (blogPost() || readablePost());
-    if (post) unsized = false;
     const found = site?.blocks ? site : post ? article(post, {final: true}) : null;
     const blogText = found ? readable(found) : 0;
     // A post taller than the screen can hide the start of the next one, which X loads only once it scrolls into view.
     const below = !!last && last.isConnected && last.getBoundingClientRect().bottom > window.innerHeight;
     // A site's check can look like a post, so nothing saves or stops for a paywall until the page it loads arrives.
     const waiting = checking(), response = httpStatus();
-    const shown = (!!view || blogText >= 100) && !waiting && response < 400, linked = !!status && posts.has(status[2]) && !bare(posts.get(status[2]));
+    const shown = (!!view || blogText >= 100) && !waiting && response < 400;
     const loaded = document.readyState === 'complete';
-    return {article: shown, status: !!status, posts: posts.size, linked,
-      loaded, early: !loaded && (!shown && !linked || settling()), unsized: !loaded && unsized,
+    return {article: shown, status: !!status, posts: posts.size, linked: !!status && posts.has(status[2]) && !bare(posts.get(status[2])),
+      // X, and sites that hold a post with its comments, bring in the rest themselves, so those always wait for the load event.
+      loaded, early: !loaded && (!post || !shown || settling(post)),
       articleLength: view ? view.innerText.length : blogText,
       // Even a 404 can carry the site's feed and article markup. Only wait for a post on a successful page.
       refused: !isX && loaded && !waiting
