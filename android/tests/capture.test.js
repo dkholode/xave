@@ -283,6 +283,24 @@ test('A tip in a list step without paragraphs stays', () => {
   const steps = f.capture().blocks.slice(1).map(b => [b.marker || '', b.text, !!b.aside].join('|')).join(); f.close();
   assert(steps === '1.|Install the tool.|false,|Use the beta.|true,2.|Run it.|false', 'Wrong steps: ' + steps);
 });
+const blogger = (body, url) => fixture(`${feed}<meta content="blogger" name="generator"><title>A blog: Moving house</title><h1><a href="/">A blog</a></h1>
+  <div class="post hentry"><h3 class="post-title">Moving house</h3><div class="post-body entry-content">${body}</div></div>
+  <div class="comments" id="comments"><ol>${`<li>Reader. ${paragraph}</li>`.repeat(12)}</ol></div>`, url);
+test('A Blogger post without paragraphs saves its text and not the longer comments under it', () => {
+  const f = blogger(`We packed the boxes on Friday.<br><br>${paragraph}<br><br>The new flat has a garden.`, 'https://ada.blogspot.com/2012/11/moving-house.html');
+  assert(f.summary().article, 'The page does not save by itself');
+  const doc = f.capture(), text = doc.blocks.map(b => b.text).join('\n');
+  assert(doc.title.includes('Moving house'), 'Wrong title: ' + doc.title);
+  assert(text.startsWith('We packed the boxes on Friday.') && text.endsWith('The new flat has a garden.'), 'Wrong text: ' + text);
+  f.close();
+});
+test('A Blogger list that shows a single post is not that post', () => {
+  for (const path of ['', '2012/11/', 'search/label/moving']) {
+    const f = blogger(`We packed the boxes on Friday.<br><br>${paragraph}`, 'https://ada.blogspot.com/' + path);
+    assert(!(f.capture().blocks || []).some(b => b.text.includes('We packed the boxes')), 'Saved a list as a post: /' + path);
+    f.close();
+  }
+});
 test('A site box in a table cell does not break the table up', () => {
   const f = fixture(`${feed}<article><h1>Post</h1><p>${paragraph}</p><table><tr><td>Plan<aside class="related"><h4>Read next</h4></aside></td><td>Price</td></tr><tr><td>Pro</td><td>$20</td></tr></table></article>`, 'https://example.org/blog/prices');
   const table = f.capture().blocks.find(b => b.kind === 'table'); f.close();
