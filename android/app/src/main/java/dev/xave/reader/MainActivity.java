@@ -428,6 +428,7 @@ public class MainActivity extends Activity {
 
     private void importLocal(java.util.concurrent.Callable<File> action, String failure) {
         int token = generation;
+        checkShared = false;
         Toast.makeText(this, "Saving offline…", Toast.LENGTH_SHORT).show();
         captures.execute(() -> {
             try {
@@ -638,8 +639,9 @@ public class MainActivity extends Activity {
             else if (which == 3) UpdateJob.manage(this);
             else if (which == 4) popup(v, new String[]{"Import X bookmarks", "Import PDF"}, item -> {
                 if (item == 0) showBookmarks();
-                else startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                    .addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf"), 72);
+                else try { startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf"), 72); }
+                catch (android.content.ActivityNotFoundException e) { error("This device has no file picker."); }
             });
             else if (which == 5) popup(v, new String[]{"Send library", "Back up library", "Restore from backup"}, item -> {
                 if (item == 0) sendLibrary();
@@ -1135,8 +1137,13 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (token != generation || isFinishing()) return;
                 if (saved == null) {
-                    if (LocalImport.isPdf(target)) importLocal(() -> LocalImport.remotePdf(this, target), PDF_FAILED);
-                    else openOnline(target);
+                    if (LocalImport.isPdf(target)) {
+                        busy = false;
+                        saving.add(key);
+                        importLocal(() -> {
+                            try { return LocalImport.remotePdf(this, target); } finally { saving.remove(key); }
+                        }, PDF_FAILED);
+                    } else openOnline(target);
                     return;
                 }
                 load(saved, null);
@@ -1603,13 +1610,19 @@ public class MainActivity extends Activity {
                 }
                 return false;
             }
+            @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                if (view != browser) return;
+                pageFailed = false;
+                if ("bookmarks".equals(mode)) status.setText("Loading bookmarks…");
+            }
             @Override public void onPageFinished(WebView view, String url) {
-                if (!"bookmarks".equals(mode) || view != browser) return;
+                if (!"bookmarks".equals(mode) || view != browser || pageFailed) return;
                 CookieManager.getInstance().flush();
                 pollStatus();
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError e) {
-                if (request.isForMainFrame() && view == browser) status.setText("Couldn't load page");
+                if (!request.isForMainFrame() || view != browser) return;
+                pageFailed = true; status.setText("Couldn't load page");
             }
             @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
                 return renderGone(view);
@@ -1626,7 +1639,7 @@ public class MainActivity extends Activity {
     private void pollBookmarks() {
         WebView page = browser;
         page.evaluateJavascript(collector + "\nwindow.__xaveCollector.bookmarks()", result -> {
-            if (page != browser || choices.getVisibility() == View.VISIBLE) return;
+            if (page != browser || pageFailed || choices.getVisibility() == View.VISIBLE) return;
             try {
                 JSONArray found = new JSONArray((String) new JSONTokener(result).nextValue());
                 for (int i = 0; i < found.length(); i++) {
