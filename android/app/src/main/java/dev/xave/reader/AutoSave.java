@@ -46,15 +46,18 @@ final class AutoSave {
         if (found.optBoolean("paywall")) return Step.PAYWALL;
         // A page that capture would refuse is captured once it stays that way as long as a post must stay loaded, so its
         // error shows without waiting for the deadline. A thread isn't still while its last loaded post runs past the
-        // screen, since the next post loads only once reached.
+        // screen, since the next post loads only once reached, or while X shows that more is loading.
         String current = found.optBoolean("refused") ? "refused" : article ? "article " + found.optInt("articleLength")
-            : thread ? found.optBoolean("below") ? null : "thread " + found.optInt("posts")
+            : thread ? found.optBoolean("below") || found.optBoolean("loading") ? null : "thread " + found.optInt("posts")
             : found.optBoolean("linked") ? "post" : null;
         if (thread && found.optBoolean("below")) progress = now;
-        // A page that hangs answers several polls at once, so only answers about a second apart count toward still.
-        if (current == null || !current.equals(shape)) { steady = 0; counted = now; }
-        else if (now >= counted + 900) { steady++; counted = now; }
-        shape = current;
+        // A page that hangs answers several polls at once, so only answers about a second apart count toward still. Nor does
+        // one that comes early, before the last screens have had the time their posts may need to load.
+        if (!found.optBoolean("early")) {
+            if (current == null || !current.equals(shape)) { steady = 0; counted = now; }
+            else if (now >= counted + 900) { steady++; counted = now; }
+            shape = current;
+        }
         // Past the deadline, capture anyway: it saves a page that never settled, or its error says what is missing.
         if (thread) return steady >= THREAD_STEADY_POLLS || now >= progress + THREAD_TIMEOUT_MS || now >= start + THREAD_LIMIT_MS
             ? Step.SAVE : Step.SCROLL;

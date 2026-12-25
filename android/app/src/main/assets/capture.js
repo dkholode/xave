@@ -519,8 +519,9 @@
   let last = null;
   // Whether a post scrolled to still waits for its text, picture or video, which X can drop unfinished as the page scrolls on.
   let filling = false;
-  // Whether the page has scrolled since summary() last read its posts.
-  let stepped = false;
+  // When the last steps down the thread were, and whether the next can go. Each summary() allows one at most.
+  const steps = [];
+  let canStep = false;
   let author = status && status[1] && !['i', 'web'].includes(status[1]) ? status[1].toLowerCase() : '';
   const clean = s => (s || '').replace(/\u00a0/g, ' ').trim();
   // display:contents wrappers have no boxes of their own but still show their children.
@@ -816,8 +817,8 @@
       if (match[2] === status[2]) author = match[1].toLowerCase();
       if (!author || match[1].toLowerCase() !== author) return;
       const reached = card.getBoundingClientRect().top < window.innerHeight;
-      filling ||= reached && ([...card.querySelectorAll('img')].some(img => !img.complete)
-        || !!card.querySelector('[role="progressbar"], :is([data-testid="tweetPhoto"], [data-testid="videoPlayer"]):not(:has(img, video))'));
+      filling ||= reached && ([...card.querySelectorAll('img')].some(img => !img.complete || !img.currentSrc)
+        || !!card.querySelector('[role="progressbar"], [data-testid="tweetPhoto"]:not(:has(img, video)), [data-testid="videoPlayer"]:not(:has(video))'));
       const text = own('[data-testid="tweetText"], [dir="auto"].whitespace-pre-wrap')[0];
       const blocks = [];
       let body = null;
@@ -868,6 +869,13 @@
       // once more if the first click came before any text, and again after a while, as X can redraw the post cut before its text comes.
       const press = match[2] + (body ? '' : ' without text');
       if (cut && more && !(Date.now() - clicked.get(press) < 1500)) { clicked.set(press, Date.now()); more.click(); }
+    });
+    // A gap between posts can hold one X hasn't drawn yet. X's own header fills the top of the first screen only.
+    const boxes = found.map(post => post.card.getBoundingClientRect()).sort((a, b) => a.top - b.top);
+    let end = Math.min(boxes[0]?.top ?? 0, steps.length ? 0 : Infinity);
+    boxes.forEach(({top, bottom}) => {
+      filling ||= end < window.innerHeight && top - end > 60;
+      end = Math.max(end, bottom);
     });
   }
 
@@ -1142,9 +1150,8 @@
   // Polled by the app so the capture screen can say how much of the thread has loaded, and so it can
   // save without a tap once the linked post or the Article's text stops changing.
   function summary() {
-    if (pageKey(location.href) !== key) return {article: false, status: false, posts: 0, linked: false, articleLength: 0, below: false, ahead: false};
+    if (pageKey(location.href) !== key) return {article: false, status: false, posts: 0, linked: false, articleLength: 0, below: false};
     scan();
-    stepped = false;
     const view = isX && document.querySelector(articleView);
     // A blog post counts once it holds the text capture() needs, so auto-save waits for text that loads after the page.
     const site = sitePage();
@@ -1153,6 +1160,15 @@
     const blogText = found ? readable(found) : 0;
     // A post taller than the screen can hide the start of the next one, which X loads only once it scrolls into view.
     const below = !!last && last.isConnected && last.getBoundingClientRect().bottom > window.innerHeight;
+    // More of the thread is already drawn below the screen, and the posts scrolled to have all they show.
+    const onward = below && !filling;
+    // Otherwise the last screens get at least a second each, counted together, since a post starts loading while it's
+    // drawn below the screen. Until then the thread doesn't scroll, or count as still.
+    const early = !onward && steps.some((at, i) => Date.now() - at < 1000 * (steps.length - i));
+    canStep = !early;
+    // X's own sign that more of the thread is on its way.
+    const loading = !!last && [...document.querySelectorAll('[role="progressbar"]')].some(bar => visible(bar) && !bar.closest('article')
+      && last.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING);
     // A site's check can look like a post, so nothing saves or stops for a paywall until the page it loads arrives.
     const waiting = checking(), response = httpStatus();
     return {article: (!!view || blogText >= 100) && !waiting && response < 400, status: !!status, posts: posts.size, linked: !!status && posts.has(status[2]) && !bare(posts.get(status[2])),
@@ -1160,16 +1176,16 @@
       // Even a 404 can carry the site's feed and article markup. Only wait for a post on a successful page.
       refused: !isX && document.readyState === 'complete' && !waiting
         && (response >= 400 || site === undefined && !post && ((!hasFeed() && !declaresArticle()) || severalPosts())),
-      paywall: !!post && !waiting && response < 400 && paid(post), httpStatus: response, below,
-      // The next screen is already drawn and this one has all it shows, so the app can scroll on without waiting for X.
-      ahead: below && !filling};
+      paywall: !!post && !waiting && response < 400 && paid(post), httpStatus: response, below, loading, early, soon: onward || early};
   }
 
-  // Scrolls a thread one screen on, once for each summary(). A page that hangs answers several polls at once, and a
-  // scroll for each would pass posts before they are read.
+  // Scrolls a thread one screen on once summary() has found it can. A page that hangs answers several polls at once, and
+  // a scroll for each would pass posts before they are read.
   function step() {
-    if (stepped) return;
-    stepped = true;
+    if (!canStep) return;
+    canStep = false;
+    steps.push(Date.now());
+    if (steps.length > 3) steps.shift();
     window.scrollBy(0, window.innerHeight);
   }
 

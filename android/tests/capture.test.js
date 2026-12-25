@@ -531,6 +531,15 @@ test('A thread scrolls one screen for each time its posts are read', () => {
   f.summary(); app.step();
   assert(win.scrollY === 2 * screen, 'Did not scroll on: ' + win.scrollY); f.close();
 });
+test('Loading status says when X shows more of a thread on its way', () => {
+  const bar = '<div role="progressbar">Loading</div>';
+  const under = html => { const f = fixture(html, `https://x.com/alice/status/${root}`), {loading} = f.summary(); f.close(); return loading; };
+  assert(under(post('alice', root, 'First') + bar) === true, 'Missed the sign after the last post');
+  assert(under(post('alice', root, 'First')) === false, 'Saw a sign on a page without one');
+  assert(under(post('alice', root, 'First') + bar.replace('<div', '<div hidden')) === false, 'Counted a hidden sign');
+  assert(under(bar + post('alice', root, 'First')) === false, 'Counted a bar above the thread');
+  assert(under(post('alice', root, 'First' + bar)) === false, "Counted a post's own bar");
+});
 testAsync('Loading status lets a thread scroll on only once all it shows has loaded', async () => {
   const thread = shown => {
     const f = fixture(post('alice', root, 'First') + post('alice', reply, `Second</div>${shown}<div style="height:600px">`), `https://x.com/alice/status/${root}`);
@@ -538,25 +547,33 @@ testAsync('Loading status lets a thread scroll on only once all it shows has loa
     return f;
   };
   const whole = thread('');
-  assert(whole.summary().ahead === true, 'Held a loaded thread back');
+  assert(whole.summary().soon === true, 'Held a loaded thread back');
   whole.doc.defaultView.frameElement.style.height = '1000px';
-  assert(whole.summary().ahead === false, 'Scrolled on with nothing loaded below'); whole.close();
+  assert(whole.summary().soon === false, 'Scrolled on with nothing loaded below'); whole.close();
   const cut = thread('<button data-testid="tweet-text-show-more-link">Show more</button>');
-  assert(cut.summary().ahead === false, 'Scrolled past a post still cut');
+  assert(cut.summary().soon === false, 'Scrolled past a post still cut');
   const words = cut.doc.querySelectorAll('[data-testid="tweetText"]')[1];
   words.textContent = 'Second and the rest'; cut.doc.querySelector('button').remove();
-  assert(cut.summary().ahead === true, 'Held back after the rest of the post came'); cut.close();
+  assert(cut.summary().soon === true, 'Held back after the rest of the post came'); cut.close();
   const pictured = thread('<div data-testid="tweetPhoto"></div>'), photo = pictured.doc.querySelector('[data-testid="tweetPhoto"]');
-  assert(pictured.summary().ahead === false, 'Scrolled past a photo not on the page yet');
+  assert(pictured.summary().soon === false, 'Scrolled past a photo not on the page yet');
   const img = pictured.doc.createElement('img');
   const loaded = new Promise(resolve => { img.onload = resolve; });
   img.src = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"/>'; photo.append(img);
-  assert(pictured.summary().ahead === false, 'Scrolled past a photo still loading');
+  assert(pictured.summary().soon === false, 'Scrolled past a photo still loading');
   await loaded;
-  assert(pictured.summary().ahead === true, 'Held back after the photo loaded'); pictured.close();
+  assert(pictured.summary().soon === true, 'Held back after the photo loaded'); pictured.close();
+  const gif = thread('<div data-testid="videoPlayer"><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></div>'), still = gif.doc.querySelector('img');
+  await still.decode().catch(() => {});
+  assert(gif.summary().soon === false, "Scrolled past a video's still before its video");
+  still.replaceWith(gif.doc.createElement('video'));
+  assert(gif.summary().soon === true, 'Held back after the video came'); gif.close();
+  const blank = fixture(post('alice', root, 'First') + '<div style="height:150px"></div>' + post('alice', reply, '<div style="height:600px">Third</div>'), `https://x.com/alice/status/${root}`);
+  blank.doc.defaultView.frameElement.style.height = '300px';
+  assert(blank.summary().soon === false, 'Scrolled past a post not drawn yet'); blank.close();
   const empty = fixture(post('alice', root, 'First') + post('alice', reply, '') + post('alice', '20000000000000000003', '<div style="height:600px">Third</div>'), `https://x.com/alice/status/${root}`);
   empty.doc.defaultView.frameElement.style.height = '300px';
-  assert(empty.summary().ahead === false, 'Scrolled past a post with nothing in it yet'); empty.close();
+  assert(empty.summary().soon === false, 'Scrolled past a post with nothing in it yet'); empty.close();
 });
 test('Loading status says when the linked post has loaded and how much Article text there is', () => {
   const f = fixture(post('alice', reply, 'A later post'), `https://x.com/alice/status/${root}`);
@@ -1299,6 +1316,22 @@ const settled = async f => {
   return doc;
 };
 const showMore = `<button data-testid="tweet-text-show-more-link" onclick="setTimeout(() => document.querySelector('[data-testid=tweetText]').textContent = 'It rose from 7.5% to 30%.', 200); this.remove()">Show more</button>`;
+testAsync('A thread waits on a screen still loading for as long as a second a screen would give it', async () => {
+  const f = fixture(post('alice', root, '<div style="height:600px">First</div>') + post('alice', reply, '')
+    + post('alice', '20000000000000000003', '<div style="height:3000px">Third</div>'), `https://x.com/alice/status/${root}`);
+  const win = f.doc.defaultView, app = win.__xaveCollector;
+  win.frameElement.style.height = '500px';
+  const screen = win.innerHeight, next = () => { const status = f.summary(); app.step(); return status; };
+  next();
+  assert(win.scrollY === screen, 'Did not scroll past a loaded screen: ' + win.scrollY);
+  await wait(300);
+  assert(next().early === true && win.scrollY === screen, 'Scrolled past a post still loading: ' + win.scrollY);
+  await wait(900);
+  assert(next().early === false && win.scrollY === 2 * screen, 'Held a post that never loads: ' + win.scrollY);
+  f.doc.querySelectorAll('[data-testid="tweetText"]')[1].textContent = 'Second';
+  next();
+  assert(win.scrollY === 3 * screen, 'Held a thread once its posts loaded: ' + win.scrollY); f.close();
+});
 testAsync('A long post X cuts is opened and saved whole', async () => {
   const f = fixture(signedIn(root, 'It rose from 7.5% to', showMore), threadUrl);
   const texts = (await settled(f)).blocks.map(b => b.text);
