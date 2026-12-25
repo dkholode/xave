@@ -92,6 +92,16 @@ public final class AutoSaveTest {
         assertEquals(AutoSave.Step.SAVE, auto.next(article(2600), 5000));
     }
 
+    @Test public void anArticleWaitsForAnImageOfUnknownSizeButNotPastTheDeadline() throws Exception {
+        AutoSave auto = new AutoSave(0);
+        for (int second = 1; second <= 5; second++)
+            assertEquals(AutoSave.Step.WAIT, auto.next(article(400).put("unsized", true), second * 1000));
+        assertEquals(AutoSave.Step.WAIT, auto.next(article(400), 6000));
+        assertEquals(AutoSave.Step.WAIT, auto.next(article(400), 7000));
+        assertEquals(AutoSave.Step.SAVE, auto.next(article(400), 8000));
+        assertEquals(AutoSave.Step.SAVE, new AutoSave(0).next(article(400).put("unsized", true), 20000));
+    }
+
     @Test public void aPostOtherThanTheLinkedOneNeverCountsAsLoaded() throws Exception {
         AutoSave auto = new AutoSave(0);
         for (int second = 1; second < 20; second++)

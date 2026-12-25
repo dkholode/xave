@@ -41,7 +41,8 @@ final class AutoSave {
         // A page that capture would refuse is captured once it stays that way as long as a post must stay loaded, so its
         // error shows without waiting for the deadline. A thread isn't still while its last loaded post runs past the
         // screen, since the next post loads only once reached.
-        String current = found.optBoolean("refused") ? "refused" : article ? "article " + found.optInt("articleLength")
+        // Nor is a page still while its post holds an image whose size isn't known, since that decides whether to keep it.
+        String current = found.optBoolean("unsized") ? null : found.optBoolean("refused") ? "refused" : article ? "article " + found.optInt("articleLength")
             : thread ? found.optBoolean("below") ? null : "thread " + found.optInt("posts")
             : found.optBoolean("linked") ? "post" : null;
         steady = current != null && current.equals(shape) ? steady + 1 : 0;

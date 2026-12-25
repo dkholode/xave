@@ -2162,6 +2162,50 @@ testAsync('Capturing again draws a chart as the page shows it then', async () =>
   assert(figure && await firstPixel(figure.url) === '0,0,200,255', 'Saved the chart as it was drawn before');
   f.close();
 });
+// A page whose load event hasn't fired; answered lists the scripts and styles that have arrived.
+const unfinished = (html, answered = [], state = 'interactive') => {
+  const f = fixture(html);
+  Object.defineProperty(f.doc, 'readyState', {value: state, configurable: true});
+  f.doc.defaultView.performance.getEntriesByType = type => type === 'resource' ? answered.map(name => ({name})) : [];
+  return f;
+};
+test('Before the load event a post counts once its text, scripts and styles are in', () => {
+  const post = `${feed}<article><h1>Post</h1><p>${paragraph}</p></article>`, cdn = 'https://cdn.example.org/';
+  const files = `<script async type="text/plain" src="${cdn}meter.js"></script><link rel="stylesheet" media="print" href="${cdn}late.css">`;
+  const early = (html, answered, state) => { const f = unfinished(html, answered, state); f.doc.querySelector('script[src]')?.removeAttribute('type'); const {early} = f.summary(); f.close(); return early; };
+  assert(early(post) === false, 'Waited for the load event of a page whose post is there');
+  assert(early(post, [], 'loading') === true, 'Counted a post whose HTML is still arriving');
+  assert(early(`${feed}<main>Loading</main>`) === true, 'Counted a page before its post');
+  assert(early(files + post, [cdn + 'late.css']) === true, 'Counted a post with a script on its way');
+  assert(early(files + post, [cdn + 'meter.js']) === true, 'Counted a post with a stylesheet on its way');
+  assert(early(files + post, [cdn + 'meter.js', cdn + 'late.css']) === false, 'Waited though its scripts and styles are in');
+  assert(early(files + post, [], 'complete') === false, 'Waited past the load event');
+});
+test('Before the load event a page with any sign of a paywall does not count, so its gate can still show or go', () => {
+  const text = `<h1>Post</h1><p>${paragraph}</p>`;
+  for (const html of [`<article>${text}<div class="paywall" hidden>Subscribe to read on</div></article>`, `<article>${text}</article><div class="regwall">Sign up to read on</div>`,
+    `<article>${text}</article><script type="application/ld+json">{"isAccessibleForFree": false}</script>`]) {
+    const f = unfinished(feed + html);
+    assert(f.summary().early === true, 'Counted it: ' + html.slice(-80));
+    Object.defineProperty(f.doc, 'readyState', {value: 'complete'});
+    assert(f.summary().early === false, 'Waited past the load event');
+    f.close();
+  }
+});
+test('An image on its way holds a save only while its size decides whether to keep it', () => {
+  const page = img => {
+    const f = unfinished(`${feed}<article><h1>Post</h1><p>${paragraph}</p>${img}</article>`);
+    f.doc.querySelectorAll('img').forEach(el => { Object.defineProperty(el, 'complete', {value: false}); Object.defineProperty(el, 'naturalWidth', {value: 0}); el.src = 'https://example.org/a.png'; });
+    const result = {unsized: f.summary().unsized, images: f.capture().blocks.filter(b => b.kind === 'image')};
+    f.close();
+    return result;
+  };
+  const bare = page('<img style="width:0">'), sized = page('<img width="800" height="450">'), tracker = page('<img width="1" height="1">'), lazy = page('<img loading="lazy" style="width:0">');
+  assert(bare.unsized === true && bare.images.length === 1, 'Lost an image of unknown size: ' + JSON.stringify(bare));
+  assert(sized.unsized === false && sized.images[0]?.width === 800 && sized.images[0].height === 450, 'Wrong image of declared size: ' + JSON.stringify(sized));
+  assert(tracker.unsized === false && !tracker.images.length, 'Waited for a tracker or kept it: ' + JSON.stringify(tracker));
+  assert(lazy.unsized === false && !lazy.images.length, 'Waited for a lazy image: ' + JSON.stringify(lazy));
+});
 Promise.all(running).then(() => {
   document.getElementById('results').textContent = results.join('\n');
   document.title = 'Xave capture: ' + results.filter(x => x.startsWith('PASS')).length + '/' + results.length + ' passed' + (results.some(x => x.startsWith('FAIL')) ? ' FAILED' : '');
