@@ -106,8 +106,10 @@ public class MainActivity extends Activity {
     // Whether the reader has scrolled to the saved reading position. Until then its scroll is not the reading position.
     private boolean positioned;
     private int restoredScroll = -1;
+    private static final String DOCUMENT = "https://offline.xave.invalid/?";
     // Counts reader loads, so a reload's position isn't restored by the previous load's late callback.
     private int documentLoads;
+    private int documentShown;
     private File currentFile;
     private WebView sourceBrowser;
     private String sourceUrl;
@@ -1076,11 +1078,11 @@ public class MainActivity extends Activity {
         load(file, find);
     }
 
-    private void load(File file, String find) { load(file, find, null); }
+    private void load(File file, String find) { load(file, find, null, false); }
 
-    private void load(File file, String find, Runnable navigate) {
+    private void load(File file, String find, Runnable navigate, boolean returning) {
         int token = generation;
-        boolean light = !dark, resumes = find != null || pendingHighlight != null || resumes(file);
+        boolean light = !dark, resumes = returning || find != null || pendingHighlight != null || resumes(file);
         io.execute(() -> {
             try {
                 // Checked before reading, so a save that finishes its images in between still counts as downloading.
@@ -2500,7 +2502,7 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (token != generation || isFinishing()) return;
                 if (saved == null || saved.equals(currentFile)) { busy = false; askToOpen(link); return; }
-                load(saved, null, this::rememberVisit);
+                load(saved, null, this::rememberVisit, false);
             });
         });
     }
@@ -2534,7 +2536,7 @@ public class MainActivity extends Activity {
             trail.remove(trail.size() - 1);
             if (zoom == visit.getInt("zoom") && browser.getWidth() == visit.getInt("width"))
                 returnY = visit.getInt("offset");
-        });
+        }, true);
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
@@ -2654,8 +2656,12 @@ public class MainActivity extends Activity {
                 followLink(link);
                 return true;
             }
+            @Override public void onPageCommitVisible(WebView view, String url) {
+                if (view == browser && !earlierLoad(url)) documentShown = documentLoads;
+            }
             @Override public void onPageFinished(WebView view, String url) {
-                if (view != browser) return;
+                // WebView also calls this for a load that a newer one cancelled, after the newer one began.
+                if (view != browser || earlierLoad(url)) return;
                 int load = documentLoads;
                 int restoreY = readerRestoreY;
                 readerRestoreY = -1;
@@ -2668,7 +2674,7 @@ public class MainActivity extends Activity {
                         // Right after Xave is installed or updated, the page can be drawn before it has a height, and
                         // scrolling then lands at the top, which would be saved as where you are.
                         if (view.getContentHeight() == 0 && waits++ < 40) { view.postDelayed(() -> onComplete(requestId), 50); return; }
-                        if (restoreY >= 0) {
+                        if (restoreY >= 0 && !positioned) {
                             view.scrollTo(0, restoreY);
                             positioned = !foundOpen;
                             updateReadingProgress();
@@ -2676,11 +2682,11 @@ public class MainActivity extends Activity {
                         }
                         // Opened from a search, so it goes to the first match instead of where you left off.
                         if (find != null) {
-                            foundOpen = true;
+                            foundOpen = true; positioned = false;
                             startFind(find);
                             return;
                         }
-                        if (view.getScrollY() == 0) restoreScroll(file);
+                        if (!positioned && view.getScrollY() == 0) restoreScroll(file);
                         positioned = true;
                         updateReadingProgress();
                     }
@@ -2689,8 +2695,7 @@ public class MainActivity extends Activity {
         });
         browser.setOnScrollChangeListener((view,x,y,oldX,oldY) -> {
             if (y != oldY) saved.setText("");
-            // First frames being drawn can hold back onPageFinished. With no place to go back to, where you scroll counts now.
-            if (!positioned && !foundOpen && readerRestoreY < 0 && pendingFind == null && !resumes(file)) positioned = true;
+            if (y > 0 && !positioned && !foundOpen && pendingFind == null && documentShown == documentLoads) { readerRestoreY = -1; positioned = true; }
             if (foundOpen && foundFrom >= 0 && Math.abs(y - foundFrom) > dp(8)) { foundOpen = false; positioned = true; }
             updateReadingProgress();
         });
@@ -2759,6 +2764,7 @@ public class MainActivity extends Activity {
             if (paper != shown) return;
             paper = null;
             restoreScroll(file);
+            positioned = documentShown == documentLoads && !foundOpen;
         });
         paper.show();
     }
@@ -2775,13 +2781,15 @@ public class MainActivity extends Activity {
         restoredScroll = position > 0 ? browser.getScrollY() : -1;
     }
 
+    private boolean earlierLoad(String url) { return url.startsWith(DOCUMENT) && !url.equals(DOCUMENT + documentLoads); }
+
     private void loadDocument() {
         // Right after a capture the reader keeps the loaded page with WebView timers paused, which can hold back
         // onPageFinished. A new save has no position to go back to, so where you scroll counts from the start.
         positioned = sourceBrowser != null && readerRestoreY < 0 && !getPreferences(0).contains("position:" + currentFile.getName());
         documentLoads++;
         touchedAt = -1;
-        browser.loadDataWithBaseURL("https://offline.xave.invalid/", ReaderDocument.html(document, dark, documentSaving, documentPictures::get, documentMarks, documentFigures), "text/html", "UTF-8", null);
+        browser.loadDataWithBaseURL(DOCUMENT + documentLoads, ReaderDocument.html(document, dark, documentSaving, documentPictures::get, documentMarks, documentFigures), "text/html", "UTF-8", null);
     }
 
     /** Puts message in the reader bar, with the hint after it. fades clears it after 3 seconds when there is no hint. */
@@ -3114,18 +3122,24 @@ public class MainActivity extends Activity {
         io.execute(() -> {
             Marked marked = marked(dir, doc, file.getName());
             runOnUiThread(() -> {
-                if (document != doc || !"reader".equals(mode)) return;
+                if (document != doc || !reading(file)) return;
                 if (same(marked.text, documentMarks) && marked.figures.equals(documentFigures)) return;
                 documentMarks = marked.text; documentFigures = marked.figures;
                 if (paper != null) paper.mark(documentMarks);
+                boolean light = !dark;
                 // Saved reading runs no JavaScript, so a mark appears by loading the page again where it was.
-                if (browser != null) {
-                    if (finding != null) clearFind();
-                    // Before the page reaches its saved place, or behind Flip pages, its scroll isn't where you are, so the
-                    // reload goes to the saved place instead.
-                    if (paper == null && (positioned || foundOpen)) readerRestoreY = browser.getScrollY();
-                    loadDocument();
-                }
+                io.execute(() -> {
+                    pictures(doc, file, light, true);
+                    runOnUiThread(() -> {
+                        if (document != doc || !reading(file) || browser == null) return;
+                        rememberPosition();
+                        if (finding != null) clearFind();
+                        // Before the page reaches its saved place, or behind Flip pages, its scroll isn't where you are, so the
+                        // reload goes to the saved place instead.
+                        if (paper == null && (positioned || foundOpen)) readerRestoreY = browser.getScrollY();
+                        loadDocument();
+                    });
+                });
             });
         });
     }
