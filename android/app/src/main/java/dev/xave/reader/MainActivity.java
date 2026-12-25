@@ -1229,7 +1229,6 @@ public class MainActivity extends Activity {
                 if (autoSave != null) autoSave.restartCount();
                 if ("online".equals(mode)) status.setText("Loading…");
             }
-            // Android can report a page finished before it reports it visible.
             @Override public void onPageCommitVisible(WebView view, String shown) { if (!pageFinished) ready(view, view.getUrl()); }
             @Override public void onPageFinished(WebView view, String loaded) {
                 if (view == browser) pageFinished = true;
@@ -1299,8 +1298,8 @@ public class MainActivity extends Activity {
             if (page != browser || busy || pageFailed) return;
             try {
                 JSONObject found = new JSONObject(result);
-                // Android never reports a loaded page finished while its script is already opening another page.
-                if (found.optBoolean("early") || found.optBoolean("loaded") && !finished) {
+                boolean redirecting = found.optBoolean("loaded") && !finished;
+                if (found.optBoolean("early") || redirecting) {
                     if (autoSave != null) autoSave.restartCount();
                     return;
                 }

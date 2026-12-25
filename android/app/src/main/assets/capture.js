@@ -1143,9 +1143,9 @@
       || (natural < 120 || /^data:/.test(img.currentSrc || img.src)) && [...img.attributes].some(({name}) => /^data-.*(src|original)/.test(name));
   };
   const postMayStillChange = post => {
-    // Browsers run deferred scripts and modules, with all they import, before DOMContentLoaded, but not an async module's imports.
-    if (!window.performance.getEntriesByType('navigation')[0]?.domContentLoadedEventEnd) return true;
-    if ([...document.querySelectorAll('script[type="module"]')].some(script => script.async)) return true;
+    const deferredScriptsRan = !!window.performance.getEntriesByType('navigation')[0]?.domContentLoadedEventEnd;
+    const asyncModuleMayImport = [...document.querySelectorAll('script[type="module"]')].some(script => script.async);
+    if (!deferredScriptsRan || asyncModuleMayImport) return true;
     if (typeof window.onload === 'function' || typeof document.onreadystatechange === 'function') return true;
     if (document.querySelector(paywall + ', ' + meteredGate) || declaredPaid()) return true;
     const answered = new Set(window.performance.getEntriesByType('resource').map(entry => entry.name));
