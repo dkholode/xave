@@ -61,7 +61,7 @@ public final class UpdateJob extends JobService {
             else checked(activity, link);
         }
         schedule(activity);
-        if (enable) check(activity);
+        if (enable) check(activity, link);
         else toast(activity, "Stopped following");
     }
 
@@ -82,7 +82,7 @@ public final class UpdateJob extends JobService {
         worker.execute(() -> {
             if (!due(prefs(app).getLong(CHECKED, 0), System.currentTimeMillis())) return;
             if (urls(app, "feeds").isEmpty() && urls(app, "pages").isEmpty()) return;
-            update(app);
+            update(app, null);
             new android.os.Handler(app.getMainLooper()).post(() -> CaptureJob.schedule(app));
         });
     }
@@ -105,17 +105,17 @@ public final class UpdateJob extends JobService {
                     .setNegativeButton("Cancel", null).show();
             }).setNegativeButton("Close", null);
         if (entries.isEmpty()) dialog.setMessage("Follow a feed for new posts or choose Follow updates in a saved article.");
-        else dialog.setNeutralButton("Check now", (d,w) -> check(activity))
+        else dialog.setNeutralButton("Check now", (d,w) -> check(activity, null))
             .setItems(labels.toArray(new String[0]), (d,i) -> new AlertDialog.Builder(activity).setTitle("Stop following?")
                 .setMessage(entries.get(i)).setNegativeButton("Cancel", null).setPositiveButton("Stop", (q,w) ->
                     follow(activity, i < feeds.size() ? "feeds" : "pages", entries.get(i))).show());
         dialog.show();
     }
 
-    private static void check(Activity activity) {
+    private static void check(Activity activity, String only) {
         Context app = activity.getApplicationContext();
         worker.execute(() -> {
-            int failed = update(app);
+            int failed = update(app, only);
             activity.runOnUiThread(() -> {
                 CaptureJob.schedule(app);
                 toast(app, failed > 0 ? "Couldn't read " + failed + " feed(s). Check the address and connection."
@@ -129,7 +129,7 @@ public final class UpdateJob extends JobService {
     @Override public boolean onStartJob(JobParameters params) {
         stopped = false;
         worker.execute(() -> {
-            update(this);
+            update(this, null);
             new android.os.Handler(getMainLooper()).post(() -> {
                 if (!stopped) { CaptureJob.schedule(this); jobFinished(params, false); }
             });
@@ -139,10 +139,15 @@ public final class UpdateJob extends JobService {
 
     @Override public boolean onStopJob(JobParameters params) { stopped = true; return true; }
 
-    private static int update(Context context) {
+    /** Checks one followed address, or everything you follow when only is null. */
+    private static int update(Context context, String only) {
         int failed = 0;
-        Set<String> feeds = urls(context, "feeds");
-        for (String url : urls(context, "pages")) change(context, "pending", url, true);
+        Set<String> feeds = urls(context, "feeds"), pages = urls(context, "pages");
+        if (only != null) {
+            feeds.retainAll(Collections.singleton(only));
+            pages.retainAll(Collections.singleton(only));
+        }
+        for (String url : pages) change(context, "pending", url, true);
         for (String feed : feeds) {
             try {
                 List<String> posts = new ArrayList<>();
@@ -152,7 +157,9 @@ public final class UpdateJob extends JobService {
             } catch (Exception e) { failed++; }
         }
         // With every feed failing there was likely no connection, so the next opening tries again.
-        if (feeds.isEmpty() || failed < feeds.size()) prefs(context).edit().putLong(CHECKED, System.currentTimeMillis()).apply();
+        // Checking one address must not put off checking the rest.
+        if (only == null && (feeds.isEmpty() || failed < feeds.size()))
+            prefs(context).edit().putLong(CHECKED, System.currentTimeMillis()).apply();
         return failed;
     }
 
