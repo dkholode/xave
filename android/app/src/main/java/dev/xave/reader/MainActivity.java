@@ -4049,7 +4049,8 @@ public class MainActivity extends Activity {
     private interface Writing { void to(OutputStream out) throws Exception; }
 
     private void writeTo(Uri target, Writing writing) throws Exception {
-        OutputStream opened = getContentResolver().openOutputStream(target);
+        // "wt", since "w" alone keeps the end of a longer file being replaced on Android 10 and later.
+        OutputStream opened = getContentResolver().openOutputStream(target, "wt");
         if (opened == null) throw new Exception("File picker returned no output stream");
         try (OutputStream out = opened) {
             writing.to(out);
