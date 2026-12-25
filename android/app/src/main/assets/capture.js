@@ -1167,7 +1167,7 @@
     const below = !!last && last.isConnected && last.getBoundingClientRect().bottom > window.innerHeight;
     const onward = below && !filling;
     polled = Math.max(asked, Date.now() - 600);
-    const due = onward ? 0 : Math.max(0, ...steps.map((at, i) => at + 1000 * (steps.length - i)));
+    const due = onward ? 0 : Math.max(0, ...steps.map((at, i) => at > Date.now() ? 0 : at + 1000 * (steps.length - i)));
     const hold = due - polled > 100;
     canStep = !hold;
     const loading = !!last && last === lastShown && [...document.querySelectorAll('[role="progressbar"]')].some(bar => visible(bar) && !bar.closest('article')

@@ -549,6 +549,12 @@ test('A thread passes a post that never loads once a second has gone by', () => 
   at(6000); f.poll();
   assert(f.screens() === 2, 'Held a post that never loads: ' + f.screens()); f.close();
 }));
+test('A thread scrolls on when the device clock is set back', () => clocked(at => {
+  const f = scrolling(post('alice', root, tall(600)) + post('alice', reply, '') + post('alice', third, tall(3000)));
+  at(5000); f.poll();
+  at(-85000);
+  assert(f.poll().hold === false && f.screens() === 2, 'Held until the clock caught up: ' + f.screens()); f.close();
+}));
 test('A screen is timed from when the app asked, not from a late answer', () => clocked(at => {
   const f = scrolling(post('alice', root, tall(600)) + post('alice', reply, '') + post('alice', third, tall(3000))), app = f.win.__xaveCollector;
   at(5500); app.summary(Date.now() - 500); app.step();
