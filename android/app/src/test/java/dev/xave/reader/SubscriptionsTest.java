@@ -136,10 +136,25 @@ public final class SubscriptionsTest {
     @Test public void aFeedMayNameItsDocumentTypeButNotDeclareEntities() throws Exception {
         assertEquals(Collections.singletonList("https://example.org/a"),
             feed("<!DOCTYPE rss PUBLIC \"-//Netscape Communications//DTD RSS 0.91//EN\" \"http://my.netscape.com/publish/formats/rss-0.91.dtd\">"));
-        for (String refused : new String[]{"<!DOCTYPE rss [<!ENTITY a 'b'>]>", "<!DOCTYPE rss><!DOCTYPE rss [<!ENTITY a 'b'>]>"}) {
+        for (String refused : new String[]{"<!DOCTYPE rss [<!ENTITY a 'b'>]>", "<!DOCTYPE rss><!DOCTYPE rss [<!ENTITY a 'b'>]>",
+                "<!DOC<!DOCTYPE rss>TYPE rss [<!ENTITY a 'b'>]>"}) {
             try { feed(refused); } catch (org.xml.sax.SAXException expected) { continue; }
             org.junit.Assert.fail("Read " + refused);
         }
+    }
+
+    @Test public void aPostThatShowsADocumentTypeKeepsTheFeedsOtherPosts() throws Exception {
+        String rss = "<rss><channel><item><link>https://example.org/c</link><description>\u65e5\u672c\u8a9e</description></item>"
+            + "<item><link>https://example.org/b</link><description><![CDATA[\u00e9<!DOCTYPE html>\u00e9]]></description></item>"
+            + "<item><link>https://example.org/a</link></item></channel></rss>";
+        assertEquals(Arrays.asList("https://example.org/c", "https://example.org/b", "https://example.org/a"),
+            Subscriptions.entries(rss.getBytes(StandardCharsets.UTF_8), "https://example.org/feed"));
+    }
+
+    @Test public void aFeedIsReadAsUtf8WhateverEncodingItNames() throws Exception {
+        String rss = "<?xml version='1.0' encoding='ISO-8859-1'?><rss><channel><item><link>https://example.org/caf\u00e9</link></item></channel></rss>";
+        assertEquals(Collections.singletonList("https://example.org/caf\u00e9"),
+            Subscriptions.entries(rss.getBytes(StandardCharsets.UTF_8), "https://example.org/feed"));
     }
 
     @Test public void whatYouFollowIsDueFourHoursAfterTheLastCheck() {

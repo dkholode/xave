@@ -19,6 +19,11 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 final class LocalImport {
+    /** A PDF that can't save however often it's tried. Its message is shown as the reason. */
+    static final class Unsavable extends java.io.IOException {
+        Unsavable(String reason) { super(reason); }
+    }
+
     static File selection(Context context, String text) throws Exception {
         String title = text.split("\n", 2)[0];
         if (title.length() > 90) title = title.substring(0, 90) + "…";
@@ -42,9 +47,16 @@ final class LocalImport {
         connection.setConnectTimeout(10000);
         // Other saves wait behind this one, so a server that trickles bytes can't hold them up for good.
         long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(3);
-        try (InputStream stream = connection.getInputStream()) {
+        try (InputStream stream = open(connection)) {
             return pdf(context, stream, Uri.parse(url).getLastPathSegment(), url, deadline);
         } finally { connection.disconnect(); }
+    }
+
+    /** getInputStream throws the same exception for every error status, so the status is read first. */
+    private static InputStream open(HttpURLConnection connection) throws java.io.IOException {
+        int status = connection.getResponseCode();
+        if (status >= 400 && !CaptureJob.busySite(status)) throw new Unsavable("PDF returned error " + status + ".");
+        return connection.getInputStream();
     }
 
     static File pdf(Context context, InputStream stream, String title, String source) throws Exception {
@@ -62,14 +74,14 @@ final class LocalImport {
                 byte[] buffer = new byte[32768];
                 int total = 0;
                 for (int read; (read = stream.read(buffer)) != -1;) {
-                    if ((total += read) > 64 * 1024 * 1024) throw new java.io.IOException("PDF exceeds 64 MB");
+                    if ((total += read) > 64 * 1024 * 1024) throw new Unsavable("PDF is over 64 MB.");
                     if (System.nanoTime() > deadline) throw new java.io.IOException("PDF took too long");
                     out.write(buffer, 0, read);
                 }
             }
             try (ParcelFileDescriptor fd = ParcelFileDescriptor.open(sourceFile, ParcelFileDescriptor.MODE_READ_ONLY);
-                    PdfRenderer pdf = new PdfRenderer(fd)) {
-                if (pdf.getPageCount() < 1 || pdf.getPageCount() > 250) throw new java.io.IOException("PDF needs 1–250 pages");
+                    PdfRenderer pdf = renderer(fd)) {
+                if (pdf.getPageCount() < 1 || pdf.getPageCount() > 250) throw new Unsavable("PDF needs 1–250 pages.");
                 images.mkdirs();
                 for (int i = 0; i < pdf.getPageCount(); i++) {
                     try (PdfRenderer.Page page = pdf.openPage(i)) {
@@ -100,6 +112,11 @@ final class LocalImport {
             DocumentFiles.delete(article);
             throw e;
         } finally { sourceFile.delete(); }
+    }
+
+    private static PdfRenderer renderer(ParcelFileDescriptor fd) throws Unsavable {
+        try { return new PdfRenderer(fd); }
+        catch (java.io.IOException | SecurityException e) { throw new Unsavable("PDF is locked or can't be read."); }
     }
 
     private static File article(Context context) {

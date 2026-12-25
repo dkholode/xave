@@ -1,9 +1,12 @@
 package dev.xave.reader;
 
-import java.io.StringReader;
+import java.io.ByteArrayInputStream;
+import java.io.InputStreamReader;
+import java.io.Reader;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -66,15 +69,32 @@ final class Subscriptions {
         return now == null ? key : now;
     }
 
+    /** Where the ASCII text next starts in the bytes, or -1. */
+    private static int find(byte[] bytes, String text, int from) {
+        for (int i = from; i <= bytes.length - text.length(); i++) {
+            int n = 0;
+            while (n < text.length() && bytes[i + n] == text.charAt(n)) n++;
+            if (n == text.length()) return i;
+        }
+        return -1;
+    }
+
     static List<String> entries(byte[] bytes, String url) throws Exception {
         // A document type that only names one, as older RSS has, goes unread. One with declarations of its own is refused.
-        String xml = new String(bytes, StandardCharsets.UTF_8).replaceFirst("<!DOCTYPE[^<>\\[\\]]*>", "");
-        if (xml.contains("<!DOCTYPE")) throw new SAXException("No DTDs in feeds");
+        // The tag is blanked in the array given, which spares a large feed copies of its whole text.
+        int start = find(bytes, "<!DOCTYPE", 0);
+        if (start >= 0) {
+            int end = find(bytes, ">", start) + 1;
+            if (end == 0 || !new String(bytes, start, end - start, StandardCharsets.UTF_8).matches("<!DOCTYPE[^<>\\[\\]]*>")
+                    || find(bytes, "<!DOCTYPE", end) >= 0) throw new SAXException("No DTDs in feeds");
+            Arrays.fill(bytes, start, end, (byte)' ');
+        }
+        Reader xml = new InputStreamReader(new ByteArrayInputStream(bytes), StandardCharsets.UTF_8);
         URI base = URI.create(url);
         Set<String> stories = new LinkedHashSet<>();
         SAXParserFactory factory = SAXParserFactory.newInstance();
         factory.setNamespaceAware(true);
-        factory.newSAXParser().parse(new InputSource(new StringReader(xml)), new DefaultHandler() {
+        factory.newSAXParser().parse(new InputSource(xml), new DefaultHandler() {
             int depth, entry;
             StringBuilder link;
             boolean found;
