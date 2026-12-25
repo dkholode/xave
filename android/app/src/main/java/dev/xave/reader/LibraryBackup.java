@@ -1,5 +1,6 @@
 package dev.xave.reader;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -84,7 +85,8 @@ final class LibraryBackup {
                 total = count(total, bytes.length, TOTAL_BYTES);
                 entries = count(entries);
                 ZipEntry entry = new ZipEntry("library/" + article.getName());
-                entry.setTime(article.lastModified());
+                long saved = article.lastModified();
+                if (saved > 0) entry.setTime(saved);
                 put(zip, entry, bytes);
                 Float position = positions.get(article.getName());
                 if (position != null && position > 0 && position <= 1) {
@@ -97,7 +99,7 @@ final class LibraryBackup {
                     byte[] picture = readImage(image.getValue());
                     entries = count(entries);
                     total = count(total, picture.length, TOTAL_BYTES);
-                    put(zip, Epub.media("images/" + DocumentFiles.images(article).getName() + "/" + image.getKey(), picture), picture);
+                    put(zip, Epub.media("images/" + DocumentFiles.images(article).getName() + "/" + image.getKey(), new ByteArrayInputStream(picture)), picture);
                 }
                 written++;
             } finally {
@@ -123,7 +125,7 @@ final class LibraryBackup {
                     byte[] picture = Files.readAllBytes(image.toPath());
                     if (picture.length > ImageDownloads.MAX_IMAGE_BYTES) throw new TooBig("An image is too large to back up.");
                     total = count(total, picture.length, TOTAL_BYTES);
-                    put(zip, Epub.media("notes/" + figures.getName() + "/" + image.getName(), picture), picture);
+                    put(zip, Epub.media("notes/" + figures.getName() + "/" + image.getName(), new ByteArrayInputStream(picture)), picture);
                 }
             }
         }
