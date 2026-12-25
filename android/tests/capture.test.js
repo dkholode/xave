@@ -1360,6 +1360,7 @@ test('The line under a title is saved above the post', () => {
   assert(!loading.summary().article, 'Took the line under the title for the loaded post'); loading.close();
 });
 const essay = [1, 2, 3].map(n => `<p>Paragraph ${n}. ${paragraph}</p>`).join('');
+const longComments = count => `<div class="comments">${Array.from({length: count}, (_, i) => `<p class="comment-text">Comment ${i + 1}. ${paragraph}${paragraph}</p>`).join('')}</div>`;
 test('A page without a feed saves its one readable article and leaves out the page around it', () => {
   const f = fixture(`<header><nav><a href="/">Home</a></nav></header><main><h1>Why plain text lasts</h1><div class="byline">By Dana</div><div class="story">${essay}</div><aside><p>${'Sidebar promo text that should not count. '.repeat(3)}</p></aside></main><footer><p>${'Footer text about the site and its owners. '.repeat(3)}</p></footer>`, 'https://example.org/2026/plain-text');
   const summary = f.summary();
@@ -1446,6 +1447,28 @@ test('A list of posts with comments under some of them is refused', () => {
   assert(!!f.capture().error, 'Saved one post of a list');
   f.close();
 });
+test('A list whose first post shows more of its text than the others is refused', () => {
+  const list = (count, n) => `<div><h2><a href="/posts/${n}">Post ${n}</a></h2>${`<p>${paragraph}</p>`.repeat(count)}</div>`;
+  const boxed = (count, n) => `<div><h2><a href="/posts/${n}">Post ${n}</a></h2><div>${`<p>${paragraph}</p>`.repeat(count)}</div></div>`;
+  for (const entry of [list, boxed]) for (const counts of [[3, 1, 1], [3, 1], [5, 1, 1, 1, 1]]) {
+    const f = fixture(`<main><h1>Blog</h1><div class="posts">${counts.map(entry).join('')}</div></main>`, 'https://example.org/blog');
+    assert(!!f.capture().error && f.summary().refused, 'Saved one post of a list of ' + counts);
+    f.close();
+  }
+});
+test('An article under its site\'s linked name saves beside a list of recent posts', () => {
+  const f = fixture(`<div><h1><a href="/">The Weblog</a></h1><h2>Why plain text lasts</h2><div>${essay}</div></div><div><h3><a href="/posts/2">Post 2</a></h3><p>${paragraph}</p></div>`, 'https://example.org/2026/plain-text');
+  assert(JSON.stringify(f.capture().blocks || '').includes('Paragraph 3.'), 'Refused the article');
+  f.close();
+});
+test('A post Xave can\'t read is refused, not replaced by the comments under it', () => {
+  const f = fixture(`<main><h1>Why plain text lasts</h1><div>Opening. ${paragraph}</div><div>Ending. ${paragraph}</div>${longComments(5)}</main>`, 'https://example.org/2026/plain-text');
+  assert(!!f.capture().error && f.summary().refused, 'Saved the comments as the post');
+  f.close();
+  const unread = fixture(`<main><div class="story" aria-hidden="true">${essay}</div>${longComments(5)}</main>`, 'https://example.org/2026/plain-text');
+  assert(!!unread.capture().error, 'Saved the comments under a post it cannot read');
+  unread.close();
+});
 test('A story in a wrapper marked hidden but shown keeps its text', () => {
   const f = fixture(`<main><h1>Why plain text lasts</h1><div class="lead"><p>Lead. ${paragraph}</p></div><div hidden style="display:block"><div class="story">${essay}</div></div></main>`, 'https://example.org/2026/plain-text');
   assert(JSON.stringify(f.capture().blocks).includes('Paragraph 3.'), 'Lost the story');
@@ -1456,7 +1479,6 @@ test('A sectioned Substack post without a feed waits when a paywall sits beside 
   assert(f.summary().paywall === true, 'Did not wait for a tap');
   f.close();
 });
-const longComments = count => `<div class="comments">${Array.from({length: count}, (_, i) => `<p class="comment-text">Comment ${i + 1}. ${paragraph}${paragraph}</p>`).join('')}</div>`;
 test('A short closing section saves when longer comments follow the article', () => {
   const f = fixture(`<main><h1>Feature toggles</h1><div class="paper">${section('History', 6)}${section('Closing', 1)}${longComments(6)}</div></main>`, 'https://example.org/articles/toggles');
   const text = JSON.stringify(f.capture().blocks);
