@@ -490,8 +490,7 @@ public final class CaptureJob extends JobService {
                     String before = Passages.text(old);
                     doc.put("change", change).put("previous", before.substring(Math.min(change, before.length()),
                         Math.min(before.length(), change + 500)));
-                    if (old.has("linkedFrom")) doc.put("linkedFrom", old.getString("linkedFrom"));
-                    if (old.has("fromPosts")) doc.put("fromPosts", old.getJSONArray("fromPosts"));
+                    ReaderDocument.keepLinks(old, doc);
                 }
                 if (update) ImageDownloads.plan(doc, old);
                 List<String> downloaded = ImageDownloads.save(doc, cookies, userAgent, Collections.emptyMap(), staging, (finished, count) -> { });

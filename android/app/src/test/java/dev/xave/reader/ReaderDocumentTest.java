@@ -549,6 +549,35 @@ public final class ReaderDocumentTest {
         assertNull(ReaderDocument.sharedLink("no link here"));
     }
 
+    @Test public void aSharedLinkKeepsTheBracketsThatBelongToIt() {
+        assertEquals("https://en.wikipedia.org/wiki/Python_(programming_language)",
+            ReaderDocument.sharedLink("https://en.wikipedia.org/wiki/Python_(programming_language)"));
+        assertEquals("https://en.wikipedia.org/wiki/Python_(programming_language)",
+            ReaderDocument.sharedLink("(see https://en.wikipedia.org/wiki/Python_(programming_language))."));
+        assertEquals("https://example.org/a[1]", ReaderDocument.sharedLink("Read https://example.org/a[1], then stop"));
+        assertEquals("https://example.org/a", ReaderDocument.sharedLink("[from https://example.org/a]"));
+    }
+
+    @Test public void aLinkWithCharactersBrowsersLeaveUnescapedOpens() {
+        for (String link : new String[] {"https://example.org/?tags=a|b", "https://example.org/a[1]", "https://example.org/100%", "https://example.org/?q={a}^`"}) {
+            assertTrue(link, ReaderDocument.capturable(link));
+            assertEquals(link, ReaderDocument.sharedLink("Read " + link));
+        }
+        assertTrue(ReaderDocument.capturedFrom("https://example.org/a%7Cb?q=c|d", "https://example.org/a|b?q=c|d"));
+        assertFalse(ReaderDocument.capturedFrom("https://example.org/?q=a|b", "https://example.org/?q=a|c"));
+        assertFalse(ReaderDocument.webUrl("https://example.org\\@example.com/a|b"));
+        assertFalse(ReaderDocument.webUrl("https://reader@example.org/a|b"));
+        assertFalse(ReaderDocument.webUrl("https://example|org/a"));
+    }
+
+    @Test public void aNewCopyKeepsTheLinksThatLedToTheOldOne() throws Exception {
+        JSONObject copy = new JSONObject().put("title", "New");
+        ReaderDocument.keepLinks(new JSONObject("{\"title\":\"Old\",\"linkedFrom\":\"https://t.co/AbC123\",\"fromPosts\":[\"status:1\"]}"), copy);
+        assertEquals("https://t.co/AbC123", copy.getString("linkedFrom"));
+        assertEquals("status:1", copy.getJSONArray("fromPosts").getString(0));
+        assertEquals("New", copy.getString("title"));
+    }
+
     @Test public void onlySecureLinksOpenForCapture() {
         assertTrue(ReaderDocument.capturable("https://x.com/alice/status/1"));
         assertTrue(ReaderDocument.capturable("https://writer.substack.com/p/a-post"));

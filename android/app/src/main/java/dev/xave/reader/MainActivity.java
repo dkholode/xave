@@ -1389,8 +1389,7 @@ public class MainActivity extends Activity {
             if (earlier != null) {
                 try {
                     before = readSavedDocument(earlier);
-                    JSONArray posts = before.optJSONArray("fromPosts");
-                    if (posts != null && replaces != null) doc.put("fromPosts", posts);
+                    if (replaces != null) ReaderDocument.keepLinks(before, doc);
                     // Stored with the text, so images a save stopped by Android still lacks get these names on a retry.
                     ImageDownloads.plan(doc, before);
                 } catch (Exception ignored) { }

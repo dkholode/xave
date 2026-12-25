@@ -5,6 +5,7 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -41,6 +42,8 @@ final class ReaderDocument {
     private static final Pattern PLACEHOLDER = Pattern.compile("\\[(.+)\\]", Pattern.DOTALL);
     private static final Pattern STATUS_PATH = Pattern.compile("/(?:[^/]+|i/web)/status(?:es)?/(\\d+)");
     private static final Pattern ARTICLE_PATH = Pattern.compile("/(?:i|[^/]+)/article/(\\d+)");
+    private static final Pattern ADDRESS = Pattern.compile("([^:/?#]+://[^/?#]*)([^?#]*)(.*)");
+    private static final String BARE_PERCENT = "%(?![0-9A-Fa-f]{2})";
     private static final Pattern SHARED_LINK = Pattern.compile("https?://[^\\s<>]+", Pattern.CASE_INSENSITIVE);
     // Shares of one post carry different tracking values. Only names no site uses to pick a page are dropped.
     private static final Pattern TRACKING_PARAM = Pattern.compile("utm_.*|fbclid|gclid|dclid|gbraid|wbraid|msclkid|igshid|mc_cid|mc_eid|_hsenc|_hsmi|mkt_tok");
@@ -117,7 +120,7 @@ final class ReaderDocument {
      */
     static boolean article(String source) {
         URI uri;
-        try { uri = URI.create(source); } catch (IllegalArgumentException e) { return false; }
+        try { uri = uri(source); } catch (IllegalArgumentException e) { return false; }
         String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT).replaceFirst("^(www|old|m)\\.", "");
         String path = uri.getPath() == null ? "" : uri.getPath().toLowerCase(Locale.ROOT);
         return capturable(source) && !path.endsWith(".pdf") && !(host.equals("arxiv.org") && path.startsWith("/pdf/"))
@@ -174,7 +177,7 @@ final class ReaderDocument {
         JSONObject summary = new JSONObject().put("title", document.optString("title")).put("detail", detail).put("source", document.optString("source"))
             .put("version", SUMMARY_VERSION);
         String link = document.optString("linkedFrom");
-        if (capturable(link) && "t.co".equalsIgnoreCase(URI.create(link).getHost())) summary.put("linkedFrom", link);
+        if (capturable(link) && "t.co".equalsIgnoreCase(uri(link).getHost())) summary.put("linkedFrom", link);
         JSONArray posts = document.optJSONArray("fromPosts");
         if (posts != null) summary.put("fromPosts", posts);
         return summary;
@@ -394,7 +397,7 @@ final class ReaderDocument {
             for (int j = 0; runs != null && j < runs.length(); ++j) {
                 JSONObject run = runs.optJSONObject(j);
                 String url = run == null ? "" : run.optString("url"), text = run == null ? "" : run.optString("text").trim();
-                if (!capturable(url) || xHost(URI.create(url).getHost())) continue;
+                if (!capturable(url) || xHost(uri(url).getHost())) continue;
                 if (!pages.containsKey(url) || text.length() > pages.get(url).length()) pages.put(url, text);
             }
         }
@@ -485,7 +488,7 @@ final class ReaderDocument {
     /** The account in an x.com/handle/status/... link, or empty for share links. */
     private static String handle(String source) {
         try {
-            URI uri = new URI(source);
+            URI uri = uri(source);
             String[] path = uri.getPath().split("/");
             if (xHost(uri.getHost()) && path.length > 1 && path[1].matches("[A-Za-z0-9_]{1,15}") && !path[1].equals("i")) {
                 return path[1];
@@ -498,7 +501,7 @@ final class ReaderDocument {
     /** A non-X link's host without www, or empty for X and links that don't parse. */
     private static String site(String source) {
         try {
-            String host = new URI(source).getHost();
+            String host = uri(source).getHost();
             return host == null || xHost(host) ? "" : host.toLowerCase(Locale.ROOT).replaceFirst("^www\\.", "");
         } catch (Exception ignored) {
             return "";
@@ -524,9 +527,27 @@ final class ReaderDocument {
         return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;");
     }
 
+    /** Browsers leave characters in an address that URI refuses, such as | in a query, so those are escaped. */
+    static URI uri(String url) {
+        try {
+            return new URI(url);
+        } catch (URISyntaxException refused) {
+            Matcher parts = ADDRESS.matcher(url);
+            if (!parts.matches()) throw new IllegalArgumentException(refused);
+            return URI.create(parts.group(1) + escaped(parts.group(2), "[|^`{}\\[\\]]|" + BARE_PERCENT) + escaped(parts.group(3), "[|^`{}]|" + BARE_PERCENT));
+        }
+    }
+
+    private static String escaped(String part, String refused) {
+        Matcher match = Pattern.compile(refused).matcher(part);
+        StringBuffer out = new StringBuffer();
+        while (match.find()) match.appendReplacement(out, String.format("%%%02X", (int)match.group().charAt(0)));
+        return match.appendTail(out).toString();
+    }
+
     static boolean webUrl(String url) {
         try {
-            URI uri = new URI(url);
+            URI uri = uri(url);
             return ("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme())) && uri.getHost() != null && uri.getUserInfo() == null;
         } catch (Exception ignored) {
             return false;
@@ -535,7 +556,7 @@ final class ReaderDocument {
 
     static String youtubeVideo(String url) {
         if (!webUrl(url)) return null;
-        return youtubeVideo(URI.create(url));
+        return youtubeVideo(uri(url));
     }
 
     private static String youtubeVideo(URI uri) {
@@ -554,7 +575,7 @@ final class ReaderDocument {
     static String postKey(String url) {
         if (!webUrl(url)) return null;
         try {
-            URI uri = new URI(url);
+            URI uri = uri(url);
             String path = uri.getPath();
             if (xHost(uri.getHost())) {
                 Matcher status = STATUS_PATH.matcher(path);
@@ -600,7 +621,7 @@ final class ReaderDocument {
     /** The link to load: Substack shows a subscribe page in place of the post when a share link asks it to welcome you. */
     static String loadable(String url) {
         try {
-            URI uri = new URI(url);
+            URI uri = uri(url);
             String raw = uri.getRawQuery();
             if (raw == null) return url;
             List<String> kept = new ArrayList<>();
@@ -619,7 +640,7 @@ final class ReaderDocument {
     static boolean capturable(String url) {
         if (!webUrl(url)) return false;
         try {
-            return "https".equalsIgnoreCase(new URI(url).getScheme());
+            return "https".equalsIgnoreCase(uri(url).getScheme());
         } catch (Exception ignored) {
             return false;
         }
@@ -629,7 +650,7 @@ final class ReaderDocument {
     static boolean capturedFrom(String page, String source) {
         String key = postKey(page);
         if (key == null || !key.equals(postKey(source))) return false;
-        return "https".equalsIgnoreCase(URI.create(page).getScheme()) && "https".equalsIgnoreCase(URI.create(source).getScheme());
+        return "https".equalsIgnoreCase(uri(page).getScheme()) && "https".equalsIgnoreCase(uri(source).getScheme());
     }
 
     /**
@@ -641,17 +662,34 @@ final class ReaderDocument {
         if (text == null) return null;
         List<String> links = new ArrayList<>();
         Matcher match = SHARED_LINK.matcher(text);
-        while (match.find()) links.add(match.group().replaceAll("[)\\],.]+$", ""));
+        while (match.find()) links.add(withoutTrailingPunctuation(match.group()));
         for (String link : links) {
-            if (capturable(link) && xHost(URI.create(link).getHost())) return link;
+            if (capturable(link) && xHost(uri(link).getHost())) return link;
         }
         for (String link : links) {
-            if (capturable(link) && "t.co".equalsIgnoreCase(URI.create(link).getHost())) return link;
+            if (capturable(link) && "t.co".equalsIgnoreCase(uri(link).getHost())) return link;
         }
         for (String link : links) {
             if (capturable(link)) return link;
         }
         return links.isEmpty() ? null : links.get(0);
+    }
+
+    private static String withoutTrailingPunctuation(String link) {
+        int end = link.length();
+        while (end > 0 && (".,".indexOf(link.charAt(end - 1)) >= 0 || unopened(link.substring(0, end), '(', ')') || unopened(link.substring(0, end), '[', ']'))) end--;
+        return link.substring(0, end);
+    }
+
+    private static boolean unopened(String link, char open, char close) {
+        return link.charAt(link.length() - 1) == close
+            && link.chars().filter(c -> c == close).count() > link.chars().filter(c -> c == open).count();
+    }
+
+    /** Gives a new copy of an article the links that led to the old one, so opening them still finds it. */
+    static void keepLinks(JSONObject old, JSONObject copy) throws JSONException {
+        if (old.has("linkedFrom")) copy.put("linkedFrom", old.getString("linkedFrom"));
+        if (old.has("fromPosts")) copy.put("fromPosts", old.optJSONArray("fromPosts"));
     }
 
     private static String inline(JSONObject block) {
@@ -719,8 +757,8 @@ final class ReaderDocument {
     /** Site cookies go only to images on the captured page's own host, never to hosts a page names. */
     static boolean sameHost(String page, String image) {
         try {
-            String host = new URI(page).getHost();
-            return host != null && host.equalsIgnoreCase(new URI(image).getHost());
+            String host = uri(page).getHost();
+            return host != null && host.equalsIgnoreCase(uri(image).getHost());
         } catch (Exception ignored) {
             return false;
         }
