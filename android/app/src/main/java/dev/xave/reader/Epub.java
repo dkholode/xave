@@ -30,13 +30,7 @@ final class Epub {
         zip = new ZipOutputStream(out);
         // Readers find the type in the first entry, stored uncompressed.
         byte[] type = MIMETYPE.getBytes(StandardCharsets.US_ASCII);
-        ZipEntry entry = new ZipEntry("mimetype");
-        entry.setMethod(ZipEntry.STORED);
-        entry.setSize(type.length);
-        CRC32 crc = new CRC32();
-        crc.update(type);
-        entry.setCrc(crc.getValue());
-        zip.putNextEntry(entry);
+        zip.putNextEntry(stored("mimetype", type));
         zip.write(type);
         zip.closeEntry();
         write("META-INF/container.xml", "<?xml version='1.0' encoding='utf-8'?><container version='1.0' xmlns='urn:oasis:names:tc:opendocument:xmlns:container'>"
@@ -53,8 +47,9 @@ final class Epub {
         String href = imageHref("");
         int number = titles.size() + 1;
         for (Map.Entry<String, File> image : images.entrySet()) {
-            zip.putNextEntry(new ZipEntry("OEBPS/" + href + image.getKey()));
-            Files.copy(image.getValue().toPath(), zip);
+            byte[] bytes = Files.readAllBytes(image.getValue().toPath());
+            zip.putNextEntry(media("OEBPS/" + href + image.getKey(), bytes));
+            zip.write(bytes);
             zip.closeEntry();
             manifest.append("<item id='image-").append(number).append('-').append(ReaderDocument.escape(image.getKey()).replace('.', '-'))
                 .append("' href='").append(ReaderDocument.escape(href + image.getKey())).append("' media-type='")
@@ -85,6 +80,21 @@ final class Epub {
             + "<manifest><item id='nav' href='nav.xhtml' media-type='application/xhtml+xml' properties='nav'/>" + manifest + "</manifest>"
             + "<spine>" + spine + "</spine></package>");
         zip.finish();
+    }
+
+    /** The entry for an image or clip. Every format but SVG is compressed already, so compressing it again takes long and saves nothing. */
+    static ZipEntry media(String name, byte[] bytes) {
+        return name.endsWith(".svg") ? new ZipEntry(name) : stored(name, bytes);
+    }
+
+    private static ZipEntry stored(String name, byte[] bytes) {
+        ZipEntry entry = new ZipEntry(name);
+        entry.setMethod(ZipEntry.STORED);
+        entry.setSize(bytes.length);
+        CRC32 crc = new CRC32();
+        crc.update(bytes);
+        entry.setCrc(crc.getValue());
+        return entry;
     }
 
     private void write(String name, String text) throws IOException {
