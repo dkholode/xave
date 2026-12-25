@@ -150,7 +150,7 @@ public class MainActivity extends Activity {
     // Background saves can insert articles above the row we want to return to.
     private String libraryAnchor;
     private int libraryTop;
-    // Bumped for each search, so a slower search of the saved text drops its results once you type more.
+    // Bumped for each search, so a slower one drops its results once you type more.
     private volatile int searchRun;
     // Deleted items Undo can bring back, while the library you deleted them from shows.
     private List<File> trashed;
@@ -728,6 +728,7 @@ public class MainActivity extends Activity {
         String query = filter;
         boolean unread = getPreferences(0).getBoolean("unreadOnly", false);
         titles.execute(() -> {
+            if (run != searchRun) return;
             List<File> shown = new ArrayList<>(), rest = new ArrayList<>();
             File[] files = matchTitles(run, query, unread, shown, rest);
             runOnUiThread(() -> { if (run == searchRun && "library".equals(mode)) fillLibrary(run, files, shown, rest); });
@@ -738,6 +739,7 @@ public class MainActivity extends Activity {
     private void readTitles() {
         int run = searchRun;
         titles.execute(() -> {
+            if (run != searchRun) return;
             for (File file : newestFirst(library())) {
                 if (run != searchRun) return;
                 index.titled(file, "");
@@ -1129,7 +1131,13 @@ public class MainActivity extends Activity {
                     showReader(doc, file, pictures, false, pending, find, marked);
                 });
             } catch (Exception e) {
-                runOnUiThread(() -> { if (token == generation) { busy = false; pendingHighlight = null; error("Couldn't open this item."); } });
+                runOnUiThread(() -> { if (token == generation) {
+                    busy = false;
+                    pendingHighlight = null;
+                    // Opening it ended the search you were typing.
+                    if ("library".equals(mode)) fillLibrary();
+                    error("Couldn't open this item.");
+                } });
             }
         });
     }
