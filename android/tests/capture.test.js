@@ -1669,6 +1669,18 @@ test('A GitHub issue leaves out the messages of commits that reference it', () =
   assert(JSON.stringify(lines) === JSON.stringify(['bob · 2026-11-02', paragraph.trim()]), 'Saved a commit message as a comment: ' + JSON.stringify(lines));
   f.close();
 });
+test('A GitHub comment that holds another rendered body saves once, under its own author', () => {
+  const f = fixture(`<h1><bdi class="markdown-title">Crash on start</bdi></h1>` + ghComment('bob', '2026-11-02T10:00:00Z', `<p>${paragraph}</p><section><div class="markdown-body"><p>From the linked file.</p></div></section>`), 'https://github.com/alice/tool/issues/7');
+  const lines = f.capture().blocks.map(b => b.text);
+  assert(JSON.stringify(lines) === JSON.stringify(['bob · 2026-11-02', paragraph.trim(), 'From the linked file.']), 'Wrong comment: ' + JSON.stringify(lines));
+  f.close();
+});
+test('Relative links in a comment follow the page\'s base element', () => {
+  const f = fixture(`<base href="https://github.com/alice/tool/wiki/"><h1><bdi class="markdown-title">Crash on start</bdi></h1>` + ghComment('bob', '2026-11-02T10:00:00Z', `<p>${paragraph}<a href="setup">Setup</a></p>`), 'https://github.com/alice/tool/issues/7');
+  const link = f.capture().blocks.flatMap(b => b.runs || []).find(run => run.text === 'Setup');
+  assert(link?.url === 'https://github.com/alice/tool/wiki/setup', 'Wrong link: ' + JSON.stringify(link));
+  f.close();
+});
 test('A GitHub pull request is titled by its heading, not the browser tab', () => {
   const f = fixture(`<h1><span class="f1 markdownTitle__a1b2c3">Handle recursive types</span><span class="sr-only"> - #20</span></h1>` + ghComment('bob', '2026-11-02T10:00:00Z', `<p>${paragraph}</p>`), 'https://github.com/alice/tool/pull/20');
   f.doc.title = 'Handle recursive types by bob · Pull Request #20 · alice/tool';
