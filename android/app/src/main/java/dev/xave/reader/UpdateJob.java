@@ -198,7 +198,7 @@ public final class UpdateJob extends JobService {
             int status = connection.getResponseCode();
             if (status == 304) return validator;
             try (InputStream in = connection.getInputStream()) {
-                posts.addAll(Subscriptions.entries(ImageDownloads.readLimited(in, 2 * 1024 * 1024, Long.MAX_VALUE),
+                posts.addAll(Subscriptions.entries(ImageDownloads.readLimited(in, 8 * 1024 * 1024, Long.MAX_VALUE),
                     connection.getURL().toString()));
             }
             if (posts.isEmpty()) throw new java.io.IOException();
