@@ -550,7 +550,7 @@
   // A loaded image's pixel size lets the reader hold its space while the saved copy downloads. One still on its way has the
   // size its page declares.
   const image = el => {
-    const [width, height] = loadingEagerly(el) ? [Number(el.getAttribute('width')), Number(el.getAttribute('height'))] : [el.naturalWidth, el.naturalHeight];
+    const [width, height] = loadingEagerly(el) ? ['width', 'height'].map(side => Number(el.getAttribute(side))).map(size => size > 1 ? size : 0) : [el.naturalWidth, el.naturalHeight];
     return {kind: 'image', url: large(el.currentSrc || el.src), text: el.alt || 'Image', ...(width > 0 && height > 0 ? {width, height} : {})};
   };
   // X plays a GIF from one mp4 file, which is kept. A video streams from a blob: URL, so only its poster frame is kept,
@@ -1135,7 +1135,7 @@
   // A quote counts as much as the page shows of it.
   const readable = result => result.blocks.filter(b => isX ? b.kind !== 'image' : !b.aside && (b.kind === 'code' || b.kind === 'table' || b.runs))
     .reduce((sum, b) => sum + Math.max(quoteSizes.get(b) || 0, (b.kind === 'table' ? b.rows.flat().map(cell => cell.text).join('') : b.text || '').length), 0);
-  const tracker = img => /^\s*[01](px)?\s*$/.test(img.getAttribute('width') || '') || img.style.width === '1px';
+  const tracker = img => !img.matches('[srcset], [sizes]') && (/^\s*[01](px)?\s*$/.test(img.getAttribute('width') || '') || img.style.width === '1px');
   const pictureMayStillCome = img => {
     if (tracker(img)) return false;
     const natural = img.naturalWidth, width = img.getBoundingClientRect().width;
@@ -1145,7 +1145,8 @@
   const postMayStillChange = post => {
     const deferredScriptsRan = !!window.performance.getEntriesByType('navigation')[0]?.domContentLoadedEventEnd;
     const asyncModuleMayImport = [...document.querySelectorAll('script[type="module"]')].some(script => script.async);
-    if (!deferredScriptsRan || asyncModuleMayImport) return true;
+    const undrawnDiagram = post.querySelector('.mermaid:not([data-processed])');
+    if (!deferredScriptsRan || asyncModuleMayImport || undrawnDiagram) return true;
     if (typeof window.onload === 'function' || typeof document.onreadystatechange === 'function') return true;
     if (document.querySelector(paywall + ', ' + meteredGate) || declaredPaid()) return true;
     const answered = new Set(window.performance.getEntriesByType('resource').map(entry => entry.name));

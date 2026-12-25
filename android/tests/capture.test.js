@@ -2184,6 +2184,15 @@ test('Before the load event a post counts once its text, scripts and styles are 
     assert(early(tag + loadsLater, [cdn + 'a']) === false, 'Waited though ' + name + ' is in');
     assert(early(tag + loadsLater, [], {state: 'complete'}) === false, 'Waited past the load event for ' + name);
   }
+  for (const tag of [`<script nomodule src="${cdn}a"></script>`, `<link rel="preload" as="font" href="${cdn}a">`, `<link rel="preload" as="image" href="${cdn}a">`])
+    assert(early(tag + loadsLater) === false, 'Waited for ' + tag);
+});
+test('Before the load event a post does not count until its Mermaid diagrams are drawn', () => {
+  for (const [drawn, expected] of [['', true], [' data-processed="true"', false]]) {
+    const f = beforeLoadEvent(`${feed}<article><h1>Post</h1><p>${paragraph}</p><div class="mermaid"${drawn}>graph TD; A--&gt;B</div></article>`);
+    assert(f.summary().early === expected, 'Wrong for a diagram with' + (drawn || ' no drawing'));
+    f.close();
+  }
 });
 test('Before the load event a post does not count while an async module can still import more', () => {
   const f = beforeLoadEvent(loadsLater);
@@ -2236,7 +2245,7 @@ test('Before the load event a post waits for an image that can still turn out to
     ['loading lazily', '<img src="a.png" loading="lazy" style="width:0">', coming], ['replacing a pixel', '<img src="a.png" style="min-width:1px">', coming],
     ['hidden until it loads', '<img src="a.png" style="display:none">', coming], ['a script will swap in', `<img src="${pixel}" data-src="a.png">`, there(1)],
     ['a script will swap in for a drawing', `<img src="data:image/svg+xml,%3Csvg/%3E" data-lazy-src="a.png" style="width:300px">`, there(1024)],
-    ['blurred in its place', '<img src="a.png" style="width:300px">', there(40)], ['without an address', '<img class="lazy">', there(0)]])
+    ['blurred in its place', '<img src="a.png" style="width:300px">', there(40)], ['of no declared size', '<img src="a.png" width="0" height="0" sizes="100vw" style="width:auto;height:auto">', coming], ['without an address', '<img class="lazy">', there(0)]])
     assert(withImage(img, state).early === true, 'Counted a post with an image ' + name);
   for (const [name, img, state] of [['tracker pixel', '<img src="a.png" width="1" height="1">', coming], ['hidden tracker', '<img src="a.png" width="0" height="0">', coming],
     ['styled tracker', '<img src="a.png" style="width:1px;height:1px">', coming], ['picture that loaded', '<img src="a.png" data-src="a.png" style="width:300px">', there(800)], ['small icon', '<img src="a.png" style="width:40px">', there(40)]])
@@ -2246,6 +2255,10 @@ test('An image still loading in its declared space does not hold the post, and i
   const {early, images} = withImage('<img src="a.png" width="800" height="450">', {complete: false, loadedWidth: 0});
   assert(early === false, 'Waited for it');
   assert(images.length === 1 && images[0].width === 800 && images[0].height === 450, 'Wrong image: ' + JSON.stringify(images));
+});
+test('An image still loading is not saved with a placeholder size of one pixel', () => {
+  const {images} = withImage('<img src="a.png" width="1" height="1" style="width:100%">', {complete: false, loadedWidth: 0});
+  assert(images.length === 1 && images[0].width === undefined && images[0].height === undefined, 'Wrong image: ' + JSON.stringify(images));
 });
 Promise.all(running).then(() => {
   document.getElementById('results').textContent = results.join('\n');
