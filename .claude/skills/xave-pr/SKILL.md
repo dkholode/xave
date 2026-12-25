@@ -19,6 +19,15 @@ Done when each shot has a screen name (`library`, `reader-menu`, `capture`) and 
 
 Use the connected Android device or emulator in portrait, and take every shot of one PR on that same device. If `adb devices` lists more than one, ask which to use and pass `-s <serial>` to each `adb` command. Write every device `rm` with literal paths.
 
+Drive the app with the `agent-device` command that `device_open` returns, and wait for what the next step needs:
+
+- **After a tap, swipe or Back**, add `--settle`. It returns once the screen stops changing and prints what changed.
+- **After a capture, save or download**, run `agent-device wait text "<text>" <timeout ms>` with the text the app shows when it finishes, such as `Article loaded`.
+- **For a run of taps**, send them as one `agent-device batch`.
+- **When the device answers `DEVICE_IN_USE`** before the first shot, take all the shots on another device or emulator.
+
+A fixed `sleep` is for a moment with no text to wait for, such as a frame partway through a page turn.
+
 1. Back up app data, by the path the installed build allows:
    - `adb shell run-as dev.xave.reader true` succeeds (a debug build): `adb exec-out run-as dev.xave.reader tar cf - files shared_prefs app_webview > /tmp/xave-<slug>/device-backup.tar`. Verified when `tar tf` on it lists `files/library/`.
    - It fails (a release build, which also can't be replaced by a debug build without uninstalling): on the device, **⋮ > Back up library**, then `adb pull` the zip to `/tmp/xave-<slug>/`. Verified when `unzip -l` on it lists `backup-complete`.

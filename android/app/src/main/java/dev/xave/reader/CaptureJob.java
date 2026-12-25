@@ -86,13 +86,16 @@ public final class CaptureJob extends JobService {
      * links a post leads to aren't Substack or blog posts, so passing one over isn't worth a note.
      */
     static Failure failure(boolean linked, boolean loose, boolean opened, int status) {
-        boolean busySite = status == 408 || status == 429 || status >= 500;
+        boolean busySite = busySite(status);
         if (loose && status >= 400) return busySite ? Failure.RETRY : linked ? Failure.SKIP : Failure.GIVE_UP;
         if (!opened) return Failure.RETRY;
         if (linked) return Failure.SKIP;
         // X shows its own error page when its data doesn't load, so only its status tells a busy X from a missing post.
         return busySite ? Failure.RETRY : Failure.GIVE_UP;
     }
+
+    /** A site that's busy or down for now, so the link is tried again. */
+    static boolean busySite(int status) { return status == 408 || status == 429 || status >= 500; }
 
     @Override public boolean onStartJob(JobParameters params) {
         if (onScreen || running.get() != null) return false;
@@ -288,12 +291,16 @@ public final class CaptureJob extends JobService {
             if (LocalImport.isPdf(item.url)) {
                 busy = true;
                 CapturePage.saves.execute(() -> {
-                    File file;
-                    try { file = LocalImport.remotePdf(CaptureJob.this, item.url); } catch (Exception e) { file = null; }
+                    File file = null;
+                    boolean unsavable = false;
+                    try { file = LocalImport.remotePdf(CaptureJob.this, item.url); }
+                    catch (LocalImport.Unsavable e) { unsavable = true; }
+                    catch (Exception ignored) { }
                     File pdf = file;
+                    boolean lasting = unsavable;
                     ui.post(() -> {
                         if (stopped) return;
-                        if (pdf == null) { forNow(); return; }
+                        if (pdf == null) { if (lasting) giveUp(); else forNow(); return; }
                         stored.put(ReaderDocument.postKey(item.url), pdf);
                         at++;
                         load();

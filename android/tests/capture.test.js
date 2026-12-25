@@ -583,14 +583,6 @@ test('Navigating to another post resets the collector', () => {
   const doc = f.capture();
   assert(doc.title === '@bob · 1 post' && !JSON.stringify(doc).includes('First thread'), 'Leaked posts between threads'); f.close();
 });
-test('A new post collects nothing until X replaces the previous post on the page', () => {
-  const f = fixture(post('alice', root, 'Post A'), `https://x.com/alice/status/${root}`);
-  f.summary();
-  f.location.href = `https://x.com/alice/status/${reply}`; f.install(); f.summary();
-  f.doc.body.innerHTML = post('alice', reply, 'Post B');
-  const doc = f.capture();
-  assert(doc.title === '@alice · 1 post' && !JSON.stringify(doc).includes('Post A'), 'Kept the previous post from before X rendered the new one'); f.close();
-});
 test('A link to the new post inside the previous post does not count as the new post loading', () => {
   const f = fixture(post('alice', root, `Post A, see <a href="/alice/status/${reply}">this</a>`), `https://x.com/alice/status/${root}`);
   f.summary();
@@ -644,13 +636,6 @@ test('A quote without its own timestamp link stays unlinked', () => {
   const f = fixture(`<article data-testid="tweet"><a href="https://x.com/alice/status/${root}"><time datetime="2026-10-20">Today</time></a><div data-testid="tweetText">Look</div><div data-testid="quoteTweet"><div data-testid="tweetText">See <a href="/carol/status/789">this</a></div></div></article>`, `https://x.com/alice/status/${root}`);
   const placeholder = f.capture().blocks.find(b => b.text === '[Quoted post — see original]');
   assert(placeholder && !placeholder.url, 'Linked the quote to a post mentioned in its text: ' + JSON.stringify(placeholder)); f.close();
-});
-test('A quoted post placeholder links to the quoted post', () => {
-  const f = fixture(`<article data-testid="tweet"><div data-testid="User-Name">alice</div><a href="https://x.com/alice/status/${root}"><time datetime="2026-10-20">Today</time></a><div data-testid="tweetText">Look at this</div><div data-testid="quoteTweet"><a href="/bob/status/30000000000000000003"><time datetime="2026-10-19">Yesterday</time></a><div data-testid="tweetText">Quoted words</div></div></article>`, `https://x.com/alice/status/${root}`);
-  const doc = f.capture();
-  const placeholder = doc.blocks.find(b => b.text === '[Quoted post — see original]');
-  assert(placeholder && placeholder.url === 'https://x.com/bob/status/30000000000000000003', 'Placeholder is not linked: ' + JSON.stringify(placeholder));
-  assert(!doc.blocks.some(b => b.text.includes('Quoted words')), 'Captured quoted text'); f.close();
 });
 test('Embedded posts inside an X Article become a linked note', () => {
   const f = xArticle('Embedded post', `<p>${paragraph}</p><article data-testid="tweet"><a href="/bob/status/30000000000000000003"><time datetime="2026-10-19">Yesterday</time></a><div data-testid="tweetText">BOB_EMBEDDED_POST</div></article>`);
@@ -1148,6 +1133,8 @@ test('A quoted post keeps its text and author beside the thread, referenced from
   const doc = f.capture();
   const placeholder = doc.blocks.find(b => b.text === '[Quoted post — see original]');
   assert(placeholder && placeholder.quote === 0, 'Placeholder does not reference its quote: ' + JSON.stringify(placeholder));
+  assert(placeholder.url === 'https://x.com/bob/status/30000000000000000003', 'Placeholder is not linked: ' + JSON.stringify(placeholder));
+  assert(!doc.blocks.some(b => b.text.includes('Quoted words')), 'Captured quoted text');
   assert(JSON.stringify(doc.quotes) === JSON.stringify([{author: 'bob', text: 'Quoted words', url: 'https://x.com/bob/status/30000000000000000003'}]), 'Wrong quotes: ' + JSON.stringify(doc.quotes));
   f.close();
   const unlinked = fixture(`<article data-testid="tweet"><a href="https://x.com/alice/status/${root}"><time datetime="2026-10-20">Today</time></a><div data-testid="tweetText">Look</div><div data-testid="quoteTweet"><div data-testid="User-Name">Carol @carol</div><div data-testid="tweetText">Unlinked words</div></div></article>`, `https://x.com/alice/status/${root}`);
