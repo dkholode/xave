@@ -44,7 +44,7 @@ final class ReaderDocument {
     private static final Pattern ARTICLE_PATH = Pattern.compile("/(?:i|[^/]+)/article/(\\d+)");
     private static final Pattern ADDRESS = Pattern.compile("([^:/?#]+://[^/?#]*)([^?#]*)(.*)");
     private static final String BARE_PERCENT = "%(?![0-9A-Fa-f]{2})";
-    private static final Pattern SHARED_LINK = Pattern.compile("https?://[^\\s<>]+", Pattern.CASE_INSENSITIVE);
+    private static final Pattern SHARED_LINK = Pattern.compile("https?://(?:(?!\\]\\(|\\)\\[)[^\\s<>`])+", Pattern.CASE_INSENSITIVE);
     // Shares of one post carry different tracking values. Only names no site uses to pick a page are dropped.
     private static final Pattern TRACKING_PARAM = Pattern.compile("utm_.*|fbclid|gclid|dclid|gbraid|wbraid|msclkid|igshid|mc_cid|mc_eid|_hsenc|_hsmi|mkt_tok");
     // Ghost adds the linking site to every link that leaves it, as ref=example.org. Other values can name a page, such as a branch.
@@ -676,7 +676,8 @@ final class ReaderDocument {
 
     private static String withoutTrailingPunctuation(String link) {
         int end = link.length();
-        while (end > 0 && (".,".indexOf(link.charAt(end - 1)) >= 0 || unopened(link.substring(0, end), '(', ')') || unopened(link.substring(0, end), '[', ']'))) end--;
+        while (end > 0 && (".,".indexOf(link.charAt(end - 1)) >= 0 || unopened(link.substring(0, end), '(', ')') || unopened(link.substring(0, end), '[', ']')
+            || unopened(link.substring(0, end), '{', '}'))) end--;
         return link.substring(0, end);
     }
 

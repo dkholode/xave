@@ -558,11 +558,18 @@ public final class ReaderDocumentTest {
         assertEquals("https://example.org/a", ReaderDocument.sharedLink("[from https://example.org/a]"));
     }
 
+    @Test public void aSharedLinkLeavesOutTheMarkupAroundIt() {
+        for (String text : new String[] {"[https://example.org/a](https://example.org/a)", "[1](https://example.org/a)[2](https://example.org/b)",
+                "`https://example.org/a`", "{https://example.org/a}"})
+            assertEquals(text, "https://example.org/a", ReaderDocument.sharedLink(text));
+    }
+
     @Test public void aLinkWithCharactersBrowsersLeaveUnescapedOpens() {
-        for (String link : new String[] {"https://example.org/?tags=a|b", "https://example.org/a[1]", "https://example.org/100%", "https://example.org/?q={a}^`"}) {
+        for (String link : new String[] {"https://example.org/?tags=a|b", "https://example.org/a[1]", "https://example.org/100%", "https://example.org/?q={a}^"}) {
             assertTrue(link, ReaderDocument.capturable(link));
             assertEquals(link, ReaderDocument.sharedLink("Read " + link));
         }
+        assertTrue(ReaderDocument.capturable("https://example.org/?q=`a`"));
         assertTrue(ReaderDocument.capturedFrom("https://example.org/a%7Cb?q=c|d", "https://example.org/a|b?q=c|d"));
         assertFalse(ReaderDocument.capturedFrom("https://example.org/?q=a|b", "https://example.org/?q=a|c"));
         assertFalse(ReaderDocument.webUrl("https://example.org\\@example.com/a|b"));
