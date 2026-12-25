@@ -1967,7 +1967,6 @@ public class MainActivity extends Activity {
         int run = importRun;
         busy = true;
         importWriting++;
-        importAt++;
         saving.add(key);
         captures.execute(() -> {
             // The background job may have been rendering this PDF when the library took over its queue.
@@ -1984,6 +1983,8 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (saved != null && bookmark.optBoolean("shared")) unqueue(Collections.singletonList(url));
                 if (run != importRun || isDestroyed() || !"import".equals(mode)) return;
+                // Only now, so stopping during the download still counts this link as unsaved.
+                importAt++;
                 importWriting--;
                 if (saved == null) {
                     if (reason == null) try { bookmark.put("retry", true); } catch (Exception ignored) { }

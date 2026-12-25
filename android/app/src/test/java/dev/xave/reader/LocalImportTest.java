@@ -3,7 +3,9 @@ package dev.xave.reader;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -16,7 +18,8 @@ public final class LocalImportTest {
         try (ServerSocket server = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))) {
             new Thread(() -> {
                 while (!server.isClosed()) try (Socket socket = server.accept()) {
-                    while (socket.getInputStream().read() != '\n') { }
+                    BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.ISO_8859_1));
+                    for (String line = in.readLine(); line != null && !line.isEmpty();) line = in.readLine();
                     socket.getOutputStream().write(("HTTP/1.1 " + status + " Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
                         .getBytes(StandardCharsets.ISO_8859_1));
                 } catch (IOException closed) { }
