@@ -298,6 +298,7 @@
   // free, which it does even for a subscriber, who then decides whether to save. A news post beside others may have both a
   // feed and such a gate or declaration.
   const meteredGate = '[class*="paywall" i], [id*="paywall" i], [class*="regwall" i], [id*="registration-wall" i], [class*="access-wall" i]';
+  const declaredPaid = () => [...document.querySelectorAll('script[type="application/ld+json"]')].some(s => /"isAccessibleForFree"\s*:\s*"?false/i.test(s.textContent));
   const paid = post => {
     const marked = post === blogPost();
     // Widening a post doesn't change whether it is paid.
@@ -306,7 +307,7 @@
     if (marked && !beside) return false;
     // A site can also name the box around a whole article for its paywall, or a listed story's label.
     const other = gate => beside && (gate.closest('a, li') || gate.innerText.length * 2 >= post.innerText.length);
-    return [...document.querySelectorAll('script[type="application/ld+json"]')].some(s => /"isAccessibleForFree"\s*:\s*"?false/i.test(s.textContent))
+    return declaredPaid()
       || [...document.querySelectorAll(meteredGate)].some(gate => !gate.closest(pageChrome) && !gate.parentElement?.closest('aside') && shownGate(gate) && !other(gate));
   };
   // Comments and related posts beside a post found by its text. A highlighted comment in code is neither, nor is a section
@@ -545,9 +546,13 @@
   };
   // X shows a post's pictures small and names the size in their address, which also serves a larger one.
   const large = src => /^https:\/\/pbs\.twimg\.com\/media\//.test(src) ? src.replace(/([?&]name=)[^&#]*/, '$1large') : src;
-  // A loaded image's pixel size lets the reader hold its space while the saved copy downloads.
-  const image = el => ({kind: 'image', url: large(el.currentSrc || el.src),
-    text: el.alt || 'Image', ...(el.naturalWidth > 0 && el.naturalHeight > 0 ? {width: el.naturalWidth, height: el.naturalHeight} : {})});
+  const loadingEagerly = img => !img.complete && !img.naturalWidth && img.loading !== 'lazy';
+  // A loaded image's pixel size lets the reader hold its space while the saved copy downloads. One still on its way has the
+  // size its page declares.
+  const image = el => {
+    const [width, height] = loadingEagerly(el) ? ['width', 'height'].map(side => Number(el.getAttribute(side))).map(size => size > 1 ? size : 0) : [el.naturalWidth, el.naturalHeight];
+    return {kind: 'image', url: large(el.currentSrc || el.src), text: el.alt || 'Image', ...(width > 0 && height > 0 ? {width, height} : {})};
+  };
   // X plays a GIF from one mp4 file, which is kept. A video streams from a blob: URL, so only its poster frame is kept,
   // linked to the original. A video without a poster stays a linked note.
   function media(video, link) {
@@ -1130,6 +1135,25 @@
   // A quote counts as much as the page shows of it.
   const readable = result => result.blocks.filter(b => isX ? b.kind !== 'image' : !b.aside && (b.kind === 'code' || b.kind === 'table' || b.runs))
     .reduce((sum, b) => sum + Math.max(quoteSizes.get(b) || 0, (b.kind === 'table' ? b.rows.flat().map(cell => cell.text).join('') : b.text || '').length), 0);
+  const tracker = img => !img.matches('[srcset], [sizes]') && (/^\s*[01](px)?\s*$/.test(img.getAttribute('width') || '') || img.style.width === '1px');
+  const pictureMayStillCome = img => {
+    if (tracker(img)) return false;
+    const natural = img.naturalWidth, width = img.getBoundingClientRect().width;
+    return !img.complete && width < 120 || !img.matches('[src], [srcset]') || natural > 0 && natural < 120 && width >= 120
+      || (natural < 120 || /^data:/.test(img.currentSrc || img.src)) && [...img.attributes].some(({name}) => /^data-.*(src|original)/.test(name));
+  };
+  const postMayStillChange = post => {
+    const deferredScriptsRan = !!window.performance.getEntriesByType('navigation')[0]?.domContentLoadedEventEnd;
+    const asyncModuleMayImport = [...document.querySelectorAll('script[type="module"]')].some(script => script.async);
+    const undrawnDiagram = post.querySelector('.mermaid:not([data-processed])');
+    if (!deferredScriptsRan || asyncModuleMayImport || undrawnDiagram) return true;
+    if (typeof window.onload === 'function' || typeof document.onreadystatechange === 'function') return true;
+    if (document.querySelector(paywall + ', ' + meteredGate) || declaredPaid()) return true;
+    const answered = new Set(window.performance.getEntriesByType('resource').map(entry => entry.name));
+    return [...post.querySelectorAll('img')].some(pictureMayStillCome) || [...document.querySelectorAll('script[src]:not([nomodule]), '
+      + 'link[href]:is([rel~="stylesheet"], [rel~="modulepreload"], [rel~="preload"]:not([as="image"], [as="font"]))')]
+      .some(el => (!el.src || /^$|javascript|^module$/.test(el.type)) && !answered.has(el.src || el.href));
+  };
   // Polled by the app so the capture screen can say how much of the thread has loaded, and so it can
   // save without a tap once the linked post or the Article's text stops changing.
   function summary() {
@@ -1145,10 +1169,13 @@
     const below = !!last && last.isConnected && last.getBoundingClientRect().bottom > window.innerHeight;
     // A site's check can look like a post, so nothing saves or stops for a paywall until the page it loads arrives.
     const waiting = checking(), response = httpStatus();
-    return {article: (!!view || blogText >= 100) && !waiting && response < 400, status: !!status, posts: posts.size, linked: !!status && posts.has(status[2]) && !bare(posts.get(status[2])),
+    const shown = (!!view || blogText >= 100) && !waiting && response < 400;
+    const loaded = document.readyState === 'complete';
+    return {article: shown, status: !!status, posts: posts.size, linked: !!status && posts.has(status[2]) && !bare(posts.get(status[2])),
+      loaded, early: !loaded && (!post || !shown || postMayStillChange(post)),
       articleLength: view ? view.innerText.length : blogText,
       // Even a 404 can carry the site's feed and article markup. Only wait for a post on a successful page.
-      refused: !isX && document.readyState === 'complete' && !waiting
+      refused: !isX && loaded && !waiting
         && (response >= 400 || site === undefined && !post && ((!hasFeed() && !declaresArticle()) || severalPosts())),
       paywall: !!post && !waiting && response < 400 && paid(post), httpStatus: response, below};
   }
