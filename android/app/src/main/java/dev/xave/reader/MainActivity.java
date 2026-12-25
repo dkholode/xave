@@ -2660,7 +2660,6 @@ public class MainActivity extends Activity {
             @Override public void onPageCommitVisible(WebView view, String url) {
                 if (view != browser || earlierLoad(url)) return;
                 documentShown = documentLoads;
-                foundFrom = -1;
                 if (reloadOnceShown) { reloadOnceShown = false; loadDocument(); return; }
                 int load = documentLoads;
                 view.postVisualStateCallback(0, new WebView.VisualStateCallback() {
@@ -2704,7 +2703,7 @@ public class MainActivity extends Activity {
         browser.setOnScrollChangeListener((view,x,y,oldX,oldY) -> {
             if (y != oldY) saved.setText("");
             if (y > 0 && !positioned && !foundOpen && pendingFind == null && documentShown == documentLoads) { readerRestoreY = -1; positioned = true; }
-            if (foundOpen && foundFrom >= 0 && documentShown == documentLoads && Math.abs(y - foundFrom) > dp(8)) { foundOpen = false; positioned = true; }
+            if (foundOpen && foundFrom >= 0 && Math.abs(y - foundFrom) > dp(8)) { foundOpen = false; positioned = true; }
             updateReadingProgress();
         });
         browser.setOnTouchListener((view, event) -> {
@@ -3157,7 +3156,7 @@ public class MainActivity extends Activity {
                         if (finding != null) clearFind();
                         // Before the page reaches its saved place, or behind Flip pages, its scroll isn't where you are, so the
                         // reload goes to the saved place instead.
-                        if (paper == null && (positioned || foundOpen)) readerRestoreY = browser.getScrollY();
+                        if (paper == null && (positioned || foundOpen)) { readerRestoreY = browser.getScrollY(); foundOpen = false; }
                         loadDocument();
                     });
                 });
