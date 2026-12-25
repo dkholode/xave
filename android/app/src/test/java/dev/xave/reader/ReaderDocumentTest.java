@@ -767,7 +767,7 @@ public final class ReaderDocumentTest {
 
     @Test public void onlyWhatHoldsALetterOrANumberCountsAsAWordOfTheReadTime() throws Exception {
         // Each line holds 5 words: don't, 42, naïve, ½ and Привет. The dash, the dots and the emoji hold none.
-        String line = "don't — 42 ... naïve\u00a0½ 🙂\nПривет ";
+        String line = "don't — 42 ... naïve\u00a0½\nПривет 🙂 ";
         // 100 lines are 500 words, 2.5 minutes at 200 a minute, which rounds up. 99 lines are 495, which rounds down.
         assertEquals(3, ReaderDocument.readMinutes(new JSONObject().put("blocks", new JSONArray().put(text(String.join("", Collections.nCopies(100, line)))))));
         assertEquals(2, ReaderDocument.readMinutes(new JSONObject().put("blocks", new JSONArray().put(text(String.join("", Collections.nCopies(99, line)))))));
