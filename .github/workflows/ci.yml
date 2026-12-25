@@ -3,8 +3,21 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore: &docs
+      - '**.md'
+      - 'LICENSE'
+      - 'screenshots/**'
+      - '.github/logo.svg'
+      - '.github/ISSUE_TEMPLATE/**'
   pull_request:
+    paths-ignore: *docs
   workflow_call:
+
+env:
+  # Replaces org.gradle.jvmargs in android/gradle.properties.
+  # CI's Gradle JVM lives for one build, too short to earn back full optimization.
+  # Stopping at the first compiler shrinks the code cache to 48 MB, which lint overflows.
+  GRADLE_OPTS: -Dorg.gradle.jvmargs="-Xmx2048m -Dfile.encoding=UTF-8 -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=256m -XX:+UseParallelGC"
 
 jobs:
   android:
