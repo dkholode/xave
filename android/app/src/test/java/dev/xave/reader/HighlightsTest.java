@@ -241,9 +241,11 @@ public final class HighlightsTest {
             .put("highlights", new JSONArray().put(highlight("One", 0).put("id", "one"))));
         unpacked("two.json", new JSONObject().put("source", "https://twitter.com/bob/status/9")
             .put("highlights", new JSONArray().put(highlight("One", 0).put("id", "one")).put(highlight("Two", 5).put("id", "two"))));
+        unpacked("again.json", new JSONObject().put("source", "https://x.com/bob/status/9")
+            .put("highlights", new JSONArray().put(highlight("One", 0).put("id", "one"))));
         unpacked("three.json", new JSONObject().put("source", "https://x.com/bob/status/9")
             .put("highlights", new JSONArray().put(highlight("Three", 9).put("id", "three"))));
-        Highlights.merge(dir, from, Arrays.asList("one.json", "two.json", "three.json"));
+        Highlights.merge(dir, from, Arrays.asList("one.json", "two.json", "again.json", "three.json"));
 
         assertEquals(2, Highlights.groups(dir).size());
         assertEquals(Arrays.asList("One", "Two", "Three"), quotes(Highlights.group(dir, doc("Bob", "https://x.com/bob/status/9"), "b.json")));
