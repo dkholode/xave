@@ -13,8 +13,7 @@ import org.json.JSONObject;
 
 /** Saved items' rows, link keys and text, kept in memory so a search or link lookup needn't read the library again. */
 final class LibraryIndex {
-    // Rows and text past this are read from storage for each search or link lookup. Link keys aren't counted, being small
-    // beside their rows.
+    // Rows and text past this are read from storage for each search, as all of it once was.
     private static final long MAX_TEXT = 8_000_000;
 
     /** A file's contents, with the date and length it had before it was read, so one replaced meanwhile is read again. */
