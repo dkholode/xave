@@ -14,9 +14,12 @@ final class AutoSave {
     private static final long TIMEOUT_MS = 20000;
     private static final long THREAD_TIMEOUT_MS = 60000;
     private static final long THREAD_LIMIT_MS = 180000;
+    private static final long LOADING_SIGN_MS = 12000;
 
     private final long start;
     private long progress;
+    private long grown;
+    private int most;
     private final boolean importing;
     private String shape;
     private int steady;
@@ -30,7 +33,7 @@ final class AutoSave {
      * there to check, and a long first post can hide the rest of its thread below the screen.
      */
     AutoSave(long now, boolean importing) {
-        start = progress = now;
+        start = progress = grown = now;
         this.importing = importing;
     }
 
@@ -42,16 +45,20 @@ final class AutoSave {
             || found.optBoolean("linked") && (importing || found.optBoolean("below")));
         // Saving now would keep only the free part, so you decide whether to sign in first.
         if (found.optBoolean("paywall")) return Step.PAYWALL;
+        if (found.optInt("posts") > most) {
+            most = found.optInt("posts");
+            grown = now;
+            if (thread && found.optBoolean("below")) progress = now;
+        }
         // A page that capture would refuse is captured once it stays that way as long as a post must stay loaded, so its
         // error shows without waiting for the deadline. A thread isn't still while its last loaded post runs past the
         // screen, since the next post loads only once reached, or while X shows that more is loading.
         String current = found.optBoolean("refused") ? "refused" : article ? "article " + found.optInt("articleLength")
-            : thread ? found.optBoolean("below") || found.optBoolean("loading") ? null : "thread " + found.optInt("posts")
+            : thread ? found.optBoolean("below") || found.optBoolean("loading") && now < grown + LOADING_SIGN_MS ? null : "thread " + found.optInt("posts")
             : found.optBoolean("linked") ? "post" : null;
-        if (thread && found.optBoolean("below")) progress = now;
         if (!found.optBoolean("hold")) {
             if (current == null || !current.equals(shape)) { steady = 0; counted = now; }
-            else if (now >= counted + 900) { steady++; counted = now; }
+            else if (!thread || now >= counted + 400) { steady++; counted = now; }
             shape = current;
         }
         // Past the deadline, capture anyway: it saves a page that never settled, or its error says what is missing.

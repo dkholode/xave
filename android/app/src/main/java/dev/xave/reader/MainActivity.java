@@ -1284,7 +1284,7 @@ public class MainActivity extends Activity {
         if (!"online".equals(mode) || browser == null) return;
         WebView page = browser;
         // Injected on every poll so the count follows you to another post; on the same post the collector keeps its posts.
-        if (!busy && !pageFailed) page.evaluateJavascript(collector + "\nwindow.__xaveCollector.summary()", result -> {
+        if (!busy && !pageFailed) page.evaluateJavascript(collector + "\nwindow.__xaveCollector.summary(" + System.currentTimeMillis() + ")", result -> {
             if (page != browser || busy || pageFailed) return;
             try {
                 JSONObject found = new JSONObject(result);
@@ -2030,7 +2030,7 @@ public class MainActivity extends Activity {
         }
         // Away from Xave the page stops loading, so the bookmark's time to load starts over on return.
         if (!foreground) importStep = new AutoSave(SystemClock.uptimeMillis(), true);
-        else if (!busy) page.evaluateJavascript(collector + "\nwindow.__xaveCollector.summary()", result -> {
+        else if (!busy) page.evaluateJavascript(collector + "\nwindow.__xaveCollector.summary(" + System.currentTimeMillis() + ")", result -> {
             if (page != browser || load != importLoads || busy) return;
             JSONObject found;
             try { found = new JSONObject(result); } catch (Exception | StackOverflowError e) { found = new JSONObject(); }

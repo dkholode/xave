@@ -517,9 +517,11 @@
   const posts = new Map();
   const clicked = new Map();
   let last = null;
+  const drawnAt = new WeakMap();
   let filling = false;
   const steps = [];
   let canStep = false;
+  let polled = 0;
   let author = status && status[1] && !['i', 'web'].includes(status[1]) ? status[1].toLowerCase() : '';
   const clean = s => (s || '').replace(/\u00a0/g, ' ').trim();
   // display:contents wrappers have no boxes of their own but still show their children.
@@ -815,8 +817,9 @@
       if (match[2] === status[2]) author = match[1].toLowerCase();
       if (!author || match[1].toLowerCase() !== author) return;
       const reached = card.getBoundingClientRect().top < window.innerHeight;
-      filling ||= reached && ([...card.querySelectorAll('img')].some(img => !img.complete || !img.currentSrc)
-        || !!card.querySelector('[role="progressbar"], [data-testid="tweetPhoto"]:not(:has(img, video)), [data-testid="videoPlayer"]:not(:has(video))'));
+      if (!drawnAt.has(card)) drawnAt.set(card, Date.now());
+      filling ||= reached && (Date.now() - drawnAt.get(card) < 600 || [...card.querySelectorAll('img')].some(img => !img.complete || !img.currentSrc)
+        || !!card.querySelector('[role="progressbar"], [data-testid="tweetPhoto"]:not(:has(img, video)), [data-testid="videoPlayer"]:not(:has(video)), video:not([poster])'));
       const text = own('[data-testid="tweetText"], [dir="auto"].whitespace-pre-wrap')[0];
       const blocks = [];
       let body = null;
@@ -864,9 +867,12 @@
       filling ||= reached && cut;
       last = card;
       // X can draw the button anew while it loads the text, so a post's button isn't clicked each time it's drawn, but
-      // once more if the first click came before any text, and again after a while, as X can redraw the post cut before its text comes.
-      const press = match[2] + (body ? '' : ' without text');
-      if (cut && more && !(Date.now() - clicked.get(press) < 1500)) { clicked.set(press, Date.now()); more.click(); }
+      // again if the first click came before any text, or after a while, as X can redraw the post cut before its text comes.
+      const {at, times, bare} = clicked.get(match[2]) ?? {at: 0, times: 0};
+      if (cut && more && times < 3 && (bare && body || Date.now() - at >= 1500)) {
+        clicked.set(match[2], {at: Date.now(), times: times + 1, bare: !body});
+        more.click();
+      }
     });
     const boxes = found.map(post => post.card.getBoundingClientRect()).sort((a, b) => a.top - b.top);
     let end = Math.min(boxes[0]?.top ?? 0, steps.length ? 0 : Infinity);
@@ -1146,7 +1152,7 @@
     .reduce((sum, b) => sum + Math.max(quoteSizes.get(b) || 0, (b.kind === 'table' ? b.rows.flat().map(cell => cell.text).join('') : b.text || '').length), 0);
   // Polled by the app so the capture screen can say how much of the thread has loaded, and so it can
   // save without a tap once the linked post or the Article's text stops changing.
-  function summary() {
+  function summary(asked = Date.now()) {
     if (pageKey(location.href) !== key) return {article: false, status: false, posts: 0, linked: false, articleLength: 0, below: false};
     scan();
     const view = isX && document.querySelector(articleView);
@@ -1158,7 +1164,8 @@
     // A post taller than the screen can hide the start of the next one, which X loads only once it scrolls into view.
     const below = !!last && last.isConnected && last.getBoundingClientRect().bottom > window.innerHeight;
     const onward = below && !filling;
-    const hold = !onward && steps.some((at, i) => Date.now() - at < 1000 * (steps.length - i));
+    polled = Math.max(asked, Date.now() - 600);
+    const hold = onward ? 0 : Math.max(0, ...steps.map((at, i) => at + 1000 * (steps.length - i) - 100 - polled));
     canStep = !hold;
     const loading = !!last && [...document.querySelectorAll('[role="progressbar"]')].some(bar => visible(bar) && !bar.closest('article')
       && last.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING);
@@ -1169,13 +1176,13 @@
       // Even a 404 can carry the site's feed and article markup. Only wait for a post on a successful page.
       refused: !isX && document.readyState === 'complete' && !waiting
         && (response >= 400 || site === undefined && !post && ((!hasFeed() && !declaresArticle()) || severalPosts())),
-      paywall: !!post && !waiting && response < 400 && paid(post), httpStatus: response, below, loading, hold, soon: onward || hold};
+      paywall: !!post && !waiting && response < 400 && paid(post), httpStatus: response, below, loading, hold: hold > 0, again: onward ? 250 : hold ? Math.min(250, hold) : 1000};
   }
 
   function step() {
     if (!canStep) return;
     canStep = false;
-    steps.push(Date.now());
+    steps.push(polled);
     if (steps.length > 3) steps.shift();
     window.scrollBy(0, window.innerHeight);
   }

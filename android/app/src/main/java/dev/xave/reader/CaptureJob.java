@@ -356,7 +356,7 @@ public final class CaptureJob extends JobService {
             // A link to another X post isn't an article. Xave saves the posts you share, not the ones they link to.
             String url = view.getUrl();
             if (item.linked && !busy && opened(url) && ReaderDocument.xHost(Uri.parse(url).getHost())) { at++; load(); return; }
-            if (!busy) view.evaluateJavascript(collector + "\nwindow.__xaveCollector.summary()", result -> {
+            if (!busy) view.evaluateJavascript(collector + "\nwindow.__xaveCollector.summary(" + System.currentTimeMillis() + ")", result -> {
                 if (stopped || load != loads || busy) return;
                 lastAnswer = SystemClock.uptimeMillis();
                 JSONObject found;
