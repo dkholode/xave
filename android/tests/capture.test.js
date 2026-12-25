@@ -555,12 +555,21 @@ test('A screen is timed from when the app asked, not from a late answer', () => 
   at(6000); f.poll();
   assert(f.screens() === 2, 'Held the thread for its late answer: ' + f.screens()); f.close();
 }));
+test('An answer that comes late does not cut short the second a loading screen gets', () => clocked(at => {
+  const f = scrolling(post('alice', root, tall(600)) + post('alice', reply, '') + post('alice', third, tall(3000))), app = f.win.__xaveCollector;
+  const poll = (now, asked) => { at(now); app.summary(Date.now() - now + asked); app.step(); return f.screens(); };
+  assert(poll(9000, 4000) === 1, 'Did not scroll a loaded post');
+  assert(poll(9100, 9100) === 1, 'Took an old question as time the screen had');
+  assert(poll(9500, 9000) === 1, 'Counted the wait for this answer');
+  assert(poll(9500, 9500) === 2, 'Held it longer than a second'); f.close();
+}));
 test('A screen still loading gets back the seconds the screens before it did not take', () => clocked(at => {
   const f = scrolling(post('alice', root, tall(1600)) + post('alice', reply, '') + post('alice', third, tall(3000)));
   at(5000); f.poll(); at(5250); f.poll(); at(5500); f.poll();
   assert(f.screens() === 3, 'Held a thread that had loaded: ' + f.screens());
-  at(6700); f.poll();
-  assert(f.screens() === 3, 'Gave the post one second, not its share of three: ' + f.screens());
+  at(7700);
+  assert(f.poll().again < 1000, 'Waited longer than the time left');
+  assert(f.screens() === 3, 'Gave the post less than its share of three seconds: ' + f.screens());
   at(7950); f.poll();
   assert(f.screens() === 4, 'Held it longer than a second a screen: ' + f.screens()); f.close();
 }));
@@ -589,6 +598,7 @@ test('Loading status says when X shows more of a thread on its way', () => {
   assert(under(post('alice', root, 'First') + bar.replace('<div', '<div hidden')) === false, 'Counted a hidden sign');
   assert(under(bar + post('alice', root, 'First')) === false, 'Counted a bar above the thread');
   assert(under(post('alice', root, 'First' + bar)) === false, "Counted a post's own bar");
+  assert(under(post('alice', root, 'First') + post('bob', reply, 'Reply') + bar) === false, 'Counted more replies as more of the thread');
 });
 testAsync('Loading status lets a thread scroll on only once all it shows has loaded', async () => {
   const onward = f => { let again; clocked(at => { at(5000); ({again} = f.summary()); }); return again < 1000; };

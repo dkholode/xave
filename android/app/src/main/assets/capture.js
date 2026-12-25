@@ -519,6 +519,7 @@
   let last = null;
   const drawnAt = new WeakMap();
   let filling = false;
+  let lastShown = null;
   const steps = [];
   let canStep = false;
   let polled = 0;
@@ -813,6 +814,7 @@
     // Right after navigating to another post, X still shows the previous one, so wait until this post is on the page.
     if (!posts.has(status[2]) && !found.some(post => post.match[2] === status[2])) return;
     filling = false;
+    lastShown = found.at(-1)?.card;
     found.forEach(({card, own, time, timestamp, match}) => {
       if (match[2] === status[2]) author = match[1].toLowerCase();
       if (!author || match[1].toLowerCase() !== author) return;
@@ -1165,9 +1167,10 @@
     const below = !!last && last.isConnected && last.getBoundingClientRect().bottom > window.innerHeight;
     const onward = below && !filling;
     polled = Math.max(asked, Date.now() - 600);
-    const hold = onward ? 0 : Math.max(0, ...steps.map((at, i) => at + 1000 * (steps.length - i) - 100 - polled));
+    const due = onward ? 0 : Math.max(0, ...steps.map((at, i) => at + 1000 * (steps.length - i)));
+    const hold = due - polled > 100;
     canStep = !hold;
-    const loading = !!last && [...document.querySelectorAll('[role="progressbar"]')].some(bar => visible(bar) && !bar.closest('article')
+    const loading = !!last && last === lastShown && [...document.querySelectorAll('[role="progressbar"]')].some(bar => visible(bar) && !bar.closest('article')
       && last.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING);
     // A site's check can look like a post, so nothing saves or stops for a paywall until the page it loads arrives.
     const waiting = checking(), response = httpStatus();
@@ -1176,7 +1179,7 @@
       // Even a 404 can carry the site's feed and article markup. Only wait for a post on a successful page.
       refused: !isX && document.readyState === 'complete' && !waiting
         && (response >= 400 || site === undefined && !post && ((!hasFeed() && !declaresArticle()) || severalPosts())),
-      paywall: !!post && !waiting && response < 400 && paid(post), httpStatus: response, below, loading, hold: hold > 0, again: onward ? 250 : hold ? Math.min(250, hold) : 1000};
+      paywall: !!post && !waiting && response < 400 && paid(post), httpStatus: response, below, loading, hold, again: onward ? 250 : hold ? Math.min(250, Math.max(0, due - Date.now())) : 1000};
   }
 
   function step() {
