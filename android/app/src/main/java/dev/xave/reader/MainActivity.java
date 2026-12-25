@@ -2660,7 +2660,11 @@ public class MainActivity extends Activity {
             @Override public void onPageCommitVisible(WebView view, String url) {
                 if (view != browser || earlierLoad(url)) return;
                 documentShown = documentLoads;
-                if (reloadOnceShown) { reloadOnceShown = false; loadDocument(); }
+                if (reloadOnceShown) { reloadOnceShown = false; loadDocument(); return; }
+                int load = documentLoads;
+                view.postVisualStateCallback(0, new WebView.VisualStateCallback() {
+                    @Override public void onComplete(long requestId) { returnOnceTallEnough(view, load, 40); }
+                });
             }
             @Override public void onPageFinished(WebView view, String url) {
                 // WebView also calls this for a load that a newer one cancelled, and can then name the earlier address for the newer.
@@ -2782,6 +2786,18 @@ public class MainActivity extends Activity {
         browser.scrollTo(0, Math.round(position * Math.max(0, range)));
         // Keep the exact text offset until the reader scrolls, even when it rounds to a different pixel.
         restoredScroll = position > 0 ? browser.getScrollY() : -1;
+    }
+
+    private void returnOnceTallEnough(WebView view, int load, int waits) {
+        if (view != browser || load != documentLoads || readerRestoreY < 0 || positioned || foundOpen) return;
+        if (view.getContentHeight() * view.getScale() - view.getHeight() < readerRestoreY && waits > 0) {
+            view.postDelayed(() -> returnOnceTallEnough(view, load, waits - 1), 50);
+            return;
+        }
+        view.scrollTo(0, readerRestoreY);
+        readerRestoreY = -1;
+        positioned = true;
+        updateReadingProgress();
     }
 
     private boolean earlierLoad(String url) { return url.startsWith(DOCUMENT) && !url.equals(DOCUMENT + documentLoads); }
