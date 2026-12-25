@@ -35,6 +35,8 @@ jobs:
         with:
           # Cleanup starts a second Gradle that takes 10s to delete a few small files.
           cache-cleanup: never
+          # Without this key, as on fork PRs, CI passes but sets Gradle up from scratch.
+          # Make a new one with `openssl rand -base64 16`.
           cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
 
       - name: Build and unit tests
