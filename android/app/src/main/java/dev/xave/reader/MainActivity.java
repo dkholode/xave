@@ -110,6 +110,7 @@ public class MainActivity extends Activity {
     // Counts reader loads, so a reload's position isn't restored by the previous load's late callback.
     private int documentLoads;
     private int documentShown;
+    private boolean reloadOnceShown;
     private File currentFile;
     private WebView sourceBrowser;
     private String sourceUrl;
@@ -2657,16 +2658,14 @@ public class MainActivity extends Activity {
                 return true;
             }
             @Override public void onPageCommitVisible(WebView view, String url) {
-                if (view == browser && !earlierLoad(url)) documentShown = documentLoads;
+                if (view != browser || earlierLoad(url)) return;
+                documentShown = documentLoads;
+                if (reloadOnceShown) { reloadOnceShown = false; loadDocument(); }
             }
             @Override public void onPageFinished(WebView view, String url) {
                 // WebView also calls this for a load that a newer one cancelled, and can then name the earlier address for the newer.
                 if (view != browser || earlierLoad(url) && documentShown != documentLoads) return;
                 int load = documentLoads;
-                int restoreY = readerRestoreY;
-                readerRestoreY = -1;
-                String find = pendingFind;
-                pendingFind = null;
                 view.postVisualStateCallback(0, new WebView.VisualStateCallback() {
                     int waits;
                     @Override public void onComplete(long requestId) {
@@ -2674,6 +2673,10 @@ public class MainActivity extends Activity {
                         // Right after Xave is installed or updated, the page can be drawn before it has a height, and
                         // scrolling then lands at the top, which would be saved as where you are.
                         if (view.getContentHeight() == 0 && waits++ < 40) { view.postDelayed(() -> onComplete(requestId), 50); return; }
+                        int restoreY = readerRestoreY;
+                        readerRestoreY = -1;
+                        String find = pendingFind;
+                        pendingFind = null;
                         if (restoreY >= 0 && !positioned) {
                             view.scrollTo(0, restoreY);
                             positioned = !foundOpen;
@@ -2735,6 +2738,7 @@ public class MainActivity extends Activity {
         highlightBar.setGravity(Gravity.CENTER_VERTICAL);
         highlightBar.setVisibility(View.GONE);
         footer.addView(highlightBar, new LinearLayout.LayoutParams(0, -2, 1));
+        documentShown = documentLoads; reloadOnceShown = false;
         loadDocument();
         // The images finished between reading the save and showing it, so nothing else will show them.
         if (documentSaving && !savingImages.contains(file.getName())) showSavedImages(file, null);
@@ -2783,6 +2787,7 @@ public class MainActivity extends Activity {
     private boolean earlierLoad(String url) { return url.startsWith(DOCUMENT) && !url.equals(DOCUMENT + documentLoads); }
 
     private void loadDocument() {
+        if (documentShown != documentLoads) { reloadOnceShown = true; return; }
         // Right after a capture the reader keeps the loaded page with WebView timers paused, which can hold back
         // onPageFinished. A new save has no position to go back to, so where you scroll counts from the start.
         positioned = sourceBrowser != null && readerRestoreY < 0 && !getPreferences(0).contains("position:" + currentFile.getName());
