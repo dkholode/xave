@@ -258,6 +258,7 @@
   const checking = () => [403, 429, 503].includes(httpStatus());
   const bloggerPost = () => /^blogger$/i.test(document.querySelector('meta[name="generator"]')?.content.trim())
     && /^\/(\d{4}\/\d{2}|p)\/[^/]+\.html$/.test(location.pathname);
+  const openedPost = () => bloggerPost() && document.querySelector('.viewitem-content');
   // A post page without an <article>, such as claude.dev's, still declares itself an article in its Open Graph type,
   // while its index pages declare a website. Its post is then the one element marked as the post body, where .prose
   // also counts: it is how Tailwind's typography plugin styles post text.
@@ -268,7 +269,7 @@
     const bodies = document.querySelectorAll(substackBody);
     if (bodies.length) return bodies.length === 1 ? bodies[0] : null;
     if (articles.length || !declaresArticle()) return articles.length === 1 ? articles[0] : mainArticle();
-    const marked = outermost([...document.querySelectorAll(blogBody + ', .prose')].filter(el => visible(el) && el.innerText.trim() && !el.closest(pageChrome)));
+    const marked = outermost([...(openedPost() || document).querySelectorAll(blogBody + ', .prose')].filter(el => visible(el) && el.innerText.trim() && !el.closest(pageChrome)));
     return marked.length === 1 ? marked[0] : null;
   }
   // Blogs mark their post body with these classes. What follows the body in the post, such as a subscribe line, related
@@ -882,7 +883,7 @@
     const lead = !isX && !part && !substack && (!h1 || several && !inTitle(h1)) && [...titled.querySelectorAll('h2, h3')].find(h => visible(h) && clean(h.innerText));
     const named = lead && inTitle(lead) ? lead : null;
     const heading = isX ? document.querySelector('[data-testid="twitter-article-title"], [data-article-part="title"]')
-      : substack ? document.querySelector('h1.post-title') : bloggerPost() ? document.querySelector('.post-title, .entry-title') : named || (titled.tagName !== 'ARTICLE' && h1s.length === 1 ? h1s[0] : null);
+      : substack ? document.querySelector('h1.post-title') : bloggerPost() ? (openedPost() || document).querySelector('.post-title, .entry-title') : named || (titled.tagName !== 'ARTICLE' && h1s.length === 1 ? h1s[0] : null);
     // An animated heading can put each letter in a box, and so on a line, of its own, and keep its text in a label.
     const words = h => h && (/^\S\n/.test(h.innerText) && h.getAttribute('aria-label') || h.innerText);
     const title = part ? '' : clean(words(heading) || words(h1) || document.title);

@@ -294,6 +294,15 @@ test('A Blogger post without paragraphs saves its text and not the longer commen
   assert(text.startsWith('We packed the boxes on Friday.') && text.endsWith('The new flat has a garden.'), 'Wrong text: ' + text);
   f.close();
 });
+test('A Blogger post opened over the list of other posts is the one that saves', () => {
+  const post = (name, body) => `<div class="article hentry"><h1 class="title entry-title"><a href="/2012/11/${name}.html">${name}</a></h1><div class="article-content entry-content" itemprop="articleBody">${body}</div></div>`;
+  const f = fixture(`${feed}<meta content="blogger" name="generator"><title>Garden | A blog</title><div id="main">${post('Kitchen', `New tiles. ${paragraph}`)}${post('Garden', `Roses again. ${paragraph}`)}</div>
+    <div class="viewitem-content">${post('Garden', `Roses again. ${paragraph}`)}</div>`, 'https://ada.blogspot.com/2012/11/Garden.html');
+  const doc = f.capture();
+  assert(doc.title === 'Garden', 'Wrong title: ' + doc.title);
+  assert(doc.blocks?.length === 1 && doc.blocks[0].text.startsWith('Roses again.'), 'Wrong text: ' + JSON.stringify(doc));
+  f.close();
+});
 test('A Blogger list that shows a single post is not that post', () => {
   for (const path of ['', '2012/11/', 'search/label/moving']) {
     const f = blogger(`We packed the boxes on Friday.<br><br>${paragraph}`, 'https://ada.blogspot.com/' + path);
