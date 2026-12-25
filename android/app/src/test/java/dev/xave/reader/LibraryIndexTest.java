@@ -87,6 +87,17 @@ public final class LibraryIndexTest {
         assertEquals(set("example.org/a", "status:22"), index.keys(article, false));
     }
 
+    @Test public void aSummaryRewrittenAtTheSameLengthGivesItsNewLink() throws Exception {
+        File article = save("Cats", "They sleep."), meta = new File(article + ".meta");
+        assertEquals(set("example.org/a"), index.keys(article, false));
+        JSONObject summary = new JSONObject(index.summary(article).toString()).put("source", "https://example.org/b");
+        long length = meta.length();
+        DocumentFiles.writeAtomic(meta, summary.toString());
+        assertEquals(length, meta.length());
+        assertTrue(meta.setLastModified(meta.lastModified() + 5000));
+        assertEquals(set("example.org/b"), index.keys(article, false));
+    }
+
     @Test public void anOldOrUnreadableSummaryIsRebuiltForItsLinks() throws Exception {
         File article = saveLinked(), meta = new File(article + ".meta");
         for (String stored : new String[]{"{\"title\":\"Cats\",\"source\":\"https://example.org/old\",\"version\":2}", "{\"title\":"}) {
