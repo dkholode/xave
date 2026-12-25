@@ -952,7 +952,7 @@
     // A table of data keeps its rows and columns. One that lays out the page, around images, media, headings, lists,
     // code, or another table, is read as the blocks inside it. Only the parts the page shows count, but a cell the page
     // hides and still leaves room for stays as an empty cell, so the cells after it keep their columns.
-    const showsPart = el => visible(el) && !el.closest(excluded);
+    const showsPart = el => { const hidden = el.closest(excluded); return !(hidden && root.contains(hidden)) && visible(el); };
     const dataTable = node => ![...node.querySelectorAll('table, img, video, audio, iframe, h1, h2, h3, h4, h5, h6, ul, ol, pre, blockquote')].some(el => {
         // A table's cells leave out their asides.
         const aside = el.closest('aside:not(.starlight-aside)');
@@ -1063,6 +1063,7 @@
         let number = Number(node.getAttribute('start')) || 1;
         const depth = Number(context.depth || 0) + 1;
         [...node.children].forEach(li => {
+          if (li.matches('ul, ol')) walk(li, {depth});
           if (li.tagName !== 'LI') return;
           if (li.hasAttribute('value')) number = Number(li.getAttribute('value')) || number;
           const outer = itemNotes, inside = itemNotes = [];
