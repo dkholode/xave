@@ -584,8 +584,8 @@ test("Hidden replies in someone else's conversation stay hidden, even after the 
 });
 test('Opening a thread presses nothing else on the page', () => {
   const press = `<button onclick="this.closest('body').dataset.pressed = 1">Press</button>`;
-  for (const [where, page] of [["the thread's own post", post('alice', root, 'First').replace('</article>', press + '</article>')], ['an account to follow', post('alice', root, 'First') + '</div>' + cell(press + press) + '<div>']]) {
-    const f = fixture(cell(page), `https://x.com/alice/status/${root}`);
+  for (const [where, next] of [["the thread's own post", post('alice', reply, 'Second').replace('</article>', press + '</article>')], ['an account to follow', press + press]]) {
+    const f = fixture(cell(post('alice', root, 'First')) + cell(next), `https://x.com/alice/status/${root}`);
     assert(!f.summary().opening && pressed(f) === 0, 'Pressed a button in ' + where); f.close();
   }
 });
