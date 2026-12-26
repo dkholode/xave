@@ -643,6 +643,11 @@ testAsync('Loading status lets a thread scroll on only once all it shows has loa
   const blank = fixture(post('alice', root, 'First') + '<div style="height:150px"></div>' + post('alice', reply, '<div style="height:600px">Third</div>'), `https://x.com/alice/status/${root}`);
   blank.doc.defaultView.frameElement.style.height = '300px';
   assert(!onward(blank), 'Scrolled past a post not drawn yet'); blank.close();
+  const gap = fixture(post('alice', root, 'First') + '<div role="progressbar" style="height:40px"></div>' + post('alice', reply, '<div style="height:900px">Later</div>'), `https://x.com/alice/status/${root}`);
+  gap.doc.defaultView.frameElement.style.height = '300px';
+  assert(!onward(gap), 'Scrolled past a gap X is still loading posts into');
+  gap.doc.querySelector('[role="progressbar"]').remove();
+  assert(onward(gap), 'Held back after the gap filled'); gap.close();
   const empty = fixture(post('alice', root, 'First') + post('alice', reply, '') + post('alice', '20000000000000000003', '<div style="height:600px">Third</div>'), `https://x.com/alice/status/${root}`);
   empty.doc.defaultView.frameElement.style.height = '300px';
   assert(!onward(empty), 'Scrolled past a post with nothing in it yet'); empty.close();

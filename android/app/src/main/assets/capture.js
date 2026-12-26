@@ -518,6 +518,7 @@
   const clicked = new Map();
   let last = null;
   const drawnAt = new WeakMap();
+  const loadingSigns = () => [...document.querySelectorAll('[role="progressbar"]')].filter(bar => visible(bar) && !bar.closest('article'));
   let filling = false;
   let lastShown = null;
   const steps = [];
@@ -883,6 +884,7 @@
       filling ||= end < window.innerHeight && top - end > 60;
       end = Math.max(end, bottom);
     });
+    filling ||= loadingSigns().some(bar => { const {top, bottom} = bar.getBoundingClientRect(); return bottom > 0 && top < 2 * window.innerHeight; });
   }
 
   // A part, such as a comment, is read as it is: no title, no X post rules, and nothing cut after a body.
@@ -1171,8 +1173,7 @@
     const due = onward ? 0 : Math.max(0, ...steps.map((at, i) => at > Date.now() ? 0 : at + 1000 * (steps.length - i)));
     const hold = due - polled > 100;
     canStep = !hold;
-    const loading = !!last && last === lastShown && [...document.querySelectorAll('[role="progressbar"]')].some(bar => visible(bar) && !bar.closest('article')
-      && last.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const loading = !!last && last === lastShown && loadingSigns().some(bar => last.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING);
     // A site's check can look like a post, so nothing saves or stops for a paywall until the page it loads arrives.
     const waiting = checking(), response = httpStatus();
     return {article: (!!view || blogText >= 100) && !waiting && response < 400, status: !!status, posts: posts.size, linked: !!status && posts.has(status[2]) && !bare(posts.get(status[2])),
