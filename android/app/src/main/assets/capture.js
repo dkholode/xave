@@ -363,11 +363,15 @@
       || [...box.querySelectorAll('textarea:is([id*="comment" i], [name*="comment" i])')].some(field => !field.value.trim());
     if (box && widget(box) && discussion()) {
       const others = parts.filter(({el}) => !inWidget(el)), post = pick(others);
-      if (!holds(post, others) || !(post.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING)) return core;
+      if (!holds(post, others) || !(post.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING)) return null;
       core = post;
       saved = article(core);
-      if (readable(saved) < 100) return core = root;
+      if (readable(saved) < 100) return null;
     }
+    let entry = core;
+    while (entry && !heading(entry)) entry = entry.parentElement;
+    const listed = el => el !== entry && el.tagName === entry.tagName && card(el) && heading(el).tagName === heading(entry).tagName;
+    if (entry && card(entry) && [...entry.parentElement.children].some(listed)) return null;
     const own = parts.filter(({el}) => core.contains(el) || !inWidget(el));
     // article() skips some elements, such as buttons and hidden ones, which can sit between the core and one around it.
     const keeps = el => {
