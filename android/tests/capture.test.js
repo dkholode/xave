@@ -556,6 +556,59 @@ test('Loading status says when the last loaded post runs past the screen', () =>
   frame.style.height = '1000px';
   assert(f.summary().below === false, 'Counted a post that fits as running past the screen'); f.close();
 });
+const cell = html => `<div data-testid="cellInnerDiv">${html}</div>`;
+const showReplies = cell(`<button onclick="this.closest('body').dataset.pressed = (+this.closest('body').dataset.pressed || 0) + 1; this.parentElement.innerHTML = '<div role=progressbar>Loading</div>'">Mostrar respuestas</button>`);
+const third = '20000000000000000003', fourth = '20000000000000000004', fifth = '20000000000000000005';
+const pressed = f => +f.doc.body.dataset.pressed || 0;
+test('A thread X cuts short opens the rest of itself once, and says it is opening until the posts come', () => {
+  const f = fixture(cell(post('alice', root, 'First')) + cell('') + cell(post('alice', reply, 'Second')) + showReplies + cell(post('bob', fifth, 'Nice')), `https://x.com/alice/status/${root}`);
+  assert(f.summary().opening && pressed(f) === 1, 'Left the rest of the thread hidden');
+  assert(f.summary().opening && pressed(f) === 1, 'Stopped waiting while the posts were loading');
+  f.doc.querySelector('[role="progressbar"]').parentElement.outerHTML = cell(post('alice', third, 'Third')) + showReplies;
+  assert(f.summary().opening && pressed(f) === 2, 'Left the next part of the thread hidden');
+  f.doc.querySelector('[role="progressbar"]').parentElement.outerHTML = cell(post('alice', fourth, 'Fourth'));
+  const done = f.summary();
+  assert(!done.opening && done.posts === 4 && pressed(f) === 2, 'Kept waiting after the thread opened: ' + JSON.stringify(done)); f.close();
+});
+test('A thread opens the rest of itself after X removes its first posts', () => {
+  const f = fixture(cell(post('Alice', root, 'First')) + cell(post('Alice', reply, 'Second')), `https://x.com/alice/status/${root}`);
+  f.summary();
+  f.doc.body.firstElementChild.remove();
+  f.doc.body.insertAdjacentHTML('beforeend', cell(post('Alice', third, 'Third')) + showReplies);
+  assert(f.summary().opening && pressed(f) === 1, 'Lost track of the thread'); f.close();
+});
+test("Hidden replies in someone else's conversation stay hidden, even after the author answers there", () => {
+  const f = fixture(cell(post('alice', root, 'First')) + cell(post('alice', reply, 'Second')) + cell(post('bob', third, 'Why?')) + cell(post('alice', fourth, 'Because')) + showReplies,
+    `https://x.com/alice/status/${root}`);
+  assert(!f.summary().opening && pressed(f) === 0, "Opened a commenter's conversation"); f.close();
+});
+test('Opening a thread presses nothing else on the page', () => {
+  const press = `<button onclick="this.closest('body').dataset.pressed = 1">Press</button>`;
+  for (const [where, next] of [["the thread's own post", post('alice', reply, 'Second').replace('</article>', press + '</article>')], ['an account to follow', press + press]]) {
+    const f = fixture(cell(post('alice', root, 'First')) + cell(next), `https://x.com/alice/status/${root}`);
+    assert(!f.summary().opening && pressed(f) === 0, 'Pressed a button in ' + where); f.close();
+  }
+});
+test('A thread scrolls on while X loads its next posts by itself', () => {
+  const f = fixture(cell(post('alice', root, 'First')) + cell(post('alice', reply, 'Second')) + cell('<div role="progressbar">Loading</div>'), `https://x.com/alice/status/${root}`);
+  assert(!f.summary().opening, 'Waited for posts that only scrolling loads'); f.close();
+});
+test('A thread presses a button X never answers once, then stops waiting', () => {
+  const ignored = cell(`<button onclick="this.closest('body').dataset.pressed = (+this.closest('body').dataset.pressed || 0) + 1">Show replies</button>`);
+  for (const button of [showReplies, ignored]) {
+    const f = fixture(cell(post('alice', root, 'First')) + button, `https://x.com/alice/status/${root}`);
+    const now = Date.now;
+    try {
+      const start = now();
+      assert(f.summary().opening, 'Did not wait at all');
+      Date.now = () => start + 9000;
+      assert(f.summary().opening, 'Gave up on a slow connection');
+      Date.now = () => start + 11000;
+      assert(!f.summary().opening, 'Still waiting');
+      assert(pressed(f) === 1, 'Pressed ' + pressed(f) + ' times');
+    } finally { Date.now = now; f.close(); }
+  }
+});
 test('Loading status says when the linked post has loaded and how much Article text there is', () => {
   const f = fixture(post('alice', reply, 'A later post'), `https://x.com/alice/status/${root}`);
   assert(f.summary().linked === false, 'Counted another post as the linked one');

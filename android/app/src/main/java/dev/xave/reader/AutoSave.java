@@ -34,7 +34,8 @@ final class AutoSave {
         boolean article = found.optBoolean("article");
         // Only scrolling loads a whole thread, so a thread scrolls until no more of it loads before it saves. A first post
         // running past the screen can hide the rest of its thread, so it scrolls too, and stays a thread once it has.
-        thread = !article && (thread || found.optInt("posts") > 1
+        boolean opening = found.optBoolean("opening");
+        thread = !article && (thread || opening || found.optInt("posts") > 1
             || found.optBoolean("linked") && (importing || found.optBoolean("below")));
         // Saving now would keep only the free part, so you decide whether to sign in first.
         if (found.optBoolean("paywall")) return Step.PAYWALL;
@@ -42,12 +43,12 @@ final class AutoSave {
         // error shows without waiting for the deadline. A thread isn't still while its last loaded post runs past the
         // screen, since the next post loads only once reached.
         String current = found.optBoolean("refused") ? "refused" : article ? "article " + found.optInt("articleLength")
-            : thread ? found.optBoolean("below") ? null : "thread " + found.optInt("posts")
+            : thread ? opening || found.optBoolean("below") ? null : "thread " + found.optInt("posts")
             : found.optBoolean("linked") ? "post" : null;
         steady = current != null && current.equals(shape) ? steady + 1 : 0;
         shape = current;
         // Past the deadline, capture anyway: it saves a page that never settled, or its error says what is missing.
-        if (thread) return steady >= THREAD_STEADY_POLLS || now >= start + THREAD_TIMEOUT_MS ? Step.SAVE : Step.SCROLL;
+        if (thread) return steady >= THREAD_STEADY_POLLS || now >= start + THREAD_TIMEOUT_MS ? Step.SAVE : opening ? Step.WAIT : Step.SCROLL;
         return steady >= STEADY_POLLS || now >= start + TIMEOUT_MS ? Step.SAVE : Step.WAIT;
     }
 }

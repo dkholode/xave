@@ -528,6 +528,9 @@
   const status = isX && location.pathname.match(/^\/(?:([^/]+)|i\/web)\/status(?:es)?\/(\d+)/);
   const posts = new Map();
   const clicked = new Set();
+  const run = new Set();
+  const opened = new Map();
+  let opening = false;
   let last = null;
   let author = status && status[1] && !['i', 'web'].includes(status[1]) ? status[1].toLowerCase() : '';
   const clean = s => (s || '').replace(/\u00a0/g, ' ').trim();
@@ -872,6 +875,21 @@
       const press = match[2] + (body ? '' : ' without text');
       if (cut && more && !clicked.has(press)) { clicked.add(press); more.click(); }
     });
+    openThread(found);
+  }
+
+  function openThread(found) {
+    found.forEach(({match}, i) => {
+      if (match[2] === status[2] || match[1].toLowerCase() === author && run.has(found[i - 1]?.match[2])) run.add(match[2]);
+    });
+    opening = false;
+    document.querySelectorAll('[data-testid="cellInnerDiv"]:not(:has(article))').forEach(cell => {
+      const id = found.findLast(({card}) => card.compareDocumentPosition(cell) & Node.DOCUMENT_POSITION_FOLLOWING)?.match[2];
+      if (!run.has(id)) return;
+      const buttons = cell.querySelectorAll('button');
+      if (buttons.length === 1 && !opened.has(id)) { opened.set(id, Date.now()); buttons[0].click(); }
+      opening ||= (!!buttons.length || !!cell.querySelector('[role="progressbar"]')) && Date.now() - opened.get(id) < 10000;
+    });
   }
 
   // A part, such as a comment, is read as it is: no title, no X post rules, and nothing cut after a body.
@@ -1165,7 +1183,7 @@
       // Even a 404 can carry the site's feed and article markup. Only wait for a post on a successful page.
       refused: !isX && document.readyState === 'complete' && !waiting
         && (response >= 400 || site === undefined && !post && ((!hasFeed() && !declaresArticle()) || severalPosts())),
-      paywall: !!post && !waiting && response < 400 && paid(post), httpStatus: response, below};
+      paywall: !!post && !waiting && response < 400 && paid(post), httpStatus: response, below, opening};
   }
 
   // Figures still drawing hold a capture this long at most, then it saves without them. The app asks again while they

@@ -139,6 +139,7 @@ Open **⋮ > Settings** from the library or reader to change text size, theme, p
 
 - X threads contain the loaded posts by the linked post's author. Xave does not verify reply relationships or guarantee a complete thread. Check each capture.
 - Replies from other accounts aren't saved.
+- When you're signed in, X shows only the start of a long thread. Xave opens the rest while it scrolls. It stops after a minute, so a thread of well over 100 posts can still be cut short.
 - X shows only the start of a long post. Xave opens the rest, and if it doesn't load, marks the post as cut off with a link to the original. When you're signed out, this works only when X shows in English.
 - Open the full reading view before capturing an X Article. Unusual Article layouts may capture incompletely.
 
