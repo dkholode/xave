@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -315,19 +316,37 @@ final class Highlights {
 
     /** The article's highlights with the file's "name", matched by its source, or by its name when it has none. */
     static JSONObject group(File dir, JSONObject doc, String articleName) {
-        return match(stored(dir), doc.optString("source"), articleName);
+        return new Index(stored(dir)).match(doc.optString("source"), articleName);
     }
 
-    /** The one of groups with this source, or else with another link to the same post, or, without a source, of this article. */
-    private static JSONObject match(List<JSONObject> groups, String source, String article) {
-        if (source.isEmpty()) {
-            for (JSONObject group : groups) if (!article.isEmpty() && article.equals(group.optString("article"))) return group;
-            return null;
+    /** Highlight files read once, to look up an article's in. The first one added wins. */
+    private static final class Index {
+        final Map<String, JSONObject> names = new HashMap<>(), sources = new HashMap<>(), articles = new HashMap<>(), posts = new HashMap<>();
+        // Working out a post's key is slow, so those of the files here wait for a source that none of them has.
+        final List<JSONObject> unkeyed = new ArrayList<>();
+
+        Index(List<JSONObject> groups) {
+            for (JSONObject group : groups) add(group);
         }
-        for (JSONObject group : groups) if (source.equals(group.optString("source"))) return group;
-        String key = ReaderDocument.postKey(source);
-        for (JSONObject group : groups) if (key != null && key.equals(ReaderDocument.postKey(group.optString("source")))) return group;
-        return null;
+
+        void add(JSONObject group) {
+            names.putIfAbsent(group.optString("name"), group);
+            sources.putIfAbsent(group.optString("source"), group);
+            articles.putIfAbsent(group.optString("article"), group);
+            unkeyed.add(group);
+        }
+
+        /** The one with this source, or else with another link to the same post, or, without a source, of this article. */
+        JSONObject match(String source, String article) {
+            if (source.isEmpty()) return article.isEmpty() ? null : articles.get(article);
+            if (sources.containsKey(source)) return sources.get(source);
+            for (JSONObject group : unkeyed) {
+                String key = ReaderDocument.postKey(group.optString("source"));
+                if (key != null) posts.putIfAbsent(key, group);
+            }
+            unkeyed.clear();
+            return posts.get(ReaderDocument.postKey(source));
+        }
     }
 
     /**
@@ -366,7 +385,8 @@ final class Highlights {
         List<File> copies = new ArrayList<>();
         Set<File> used = new HashSet<>();
         try {
-            for (String name : names) merge(dir, name, new JSONObject(read(new File(from, name))), from, before, copies, used);
+            Index here = new Index(stored(dir));
+            for (String name : names) merge(here, dir, name, new JSONObject(read(new File(from, name))), from, before, copies, used);
         } catch (Exception e) {
             for (File copy : copies) {
                 Files.deleteIfExists(copy.toPath());
@@ -381,16 +401,15 @@ final class Highlights {
         }
     }
 
-    private static void merge(File dir, String name, JSONObject backup, File from, Map<File, byte[]> before, List<File> copies,
-            Set<File> used) throws Exception {
+    private static void merge(Index here, File dir, String name, JSONObject backup, File from, Map<File, byte[]> before,
+            List<File> copies, Set<File> used) throws Exception {
         JSONArray incoming = backup.optJSONArray("highlights");
         if (incoming == null) return;
         String source = backup.optString("source"), article = backup.optString("article");
-        JSONObject group = null;
-        List<JSONObject> here = stored(dir);
-        for (JSONObject stored : here) if (name.equals(stored.optString("name"))) group = stored;
-        if (group == null) group = match(here, source, article);
-        if (group == null) group = backup.put("name", name).put("highlights", new JSONArray());
+        JSONObject group = here.names.get(name);
+        if (group == null) group = here.match(source, article);
+        boolean fresh = group == null;
+        if (fresh) group = backup.put("name", name).put("highlights", new JSONArray());
         JSONArray highlights = group.getJSONArray("highlights");
         Set<String> ids = new HashSet<>();
         for (int i = 0; i < highlights.length(); i++) {
@@ -414,11 +433,16 @@ final class Highlights {
             highlights.put(highlight);
             added = true;
         }
-        if (!added) return;
+        if (!added) {
+            group.put("name", target);
+            return;
+        }
         File file = new File(dir, target);
         if (!before.containsKey(file)) before.put(file, file.isFile() ? Files.readAllBytes(file.toPath()) : null);
         dir.mkdirs();
         DocumentFiles.writeAtomic(file, group.toString());
+        group.put("name", target);
+        if (fresh) here.add(group);
     }
 
     private static long newest(JSONObject group) {

@@ -234,6 +234,23 @@ public final class HighlightsTest {
         assertEquals(Arrays.asList("One", "Two"), quotes(groups.get(0)));
     }
 
+    @Test public void restoredFilesOfOnePostJoinEachOther() throws Exception {
+        File dir = Highlights.dir(folder.getRoot());
+        Highlights.add(dir, doc("Elsewhere", "https://x.com/ann/status/1"), "a.json", highlight("Mine", 0));
+        File from = unpacked("one.json", new JSONObject().put("source", "https://x.com/bob/status/9")
+            .put("highlights", new JSONArray().put(highlight("One", 0).put("id", "one"))));
+        unpacked("two.json", new JSONObject().put("source", "https://twitter.com/bob/status/9")
+            .put("highlights", new JSONArray().put(highlight("One", 0).put("id", "one")).put(highlight("Two", 5).put("id", "two"))));
+        unpacked("again.json", new JSONObject().put("source", "https://x.com/bob/status/9")
+            .put("highlights", new JSONArray().put(highlight("One", 0).put("id", "one"))));
+        unpacked("three.json", new JSONObject().put("source", "https://x.com/bob/status/9")
+            .put("highlights", new JSONArray().put(highlight("Three", 9).put("id", "three"))));
+        Highlights.merge(dir, from, Arrays.asList("one.json", "two.json", "again.json", "three.json"));
+
+        assertEquals(2, Highlights.groups(dir).size());
+        assertEquals(Arrays.asList("One", "Two", "Three"), quotes(Highlights.group(dir, doc("Bob", "https://x.com/bob/status/9"), "b.json")));
+    }
+
     @Test public void aRestoreWithAnUnreadableFileAddsNoHighlights() throws Exception {
         File from = unpacked("good.json", new JSONObject().put("source", "https://example.com/a")
             .put("highlights", new JSONArray().put(highlight("One", 0).put("id", "one"))));
