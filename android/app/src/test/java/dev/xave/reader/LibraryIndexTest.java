@@ -54,7 +54,18 @@ public final class LibraryIndexTest {
         assertFalse(index.titled(article, "cats"));
     }
 
+    @Test public void aDeletedItemIsNotSearchedUntilItIsRestored() throws Exception {
+        File library = folder.newFolder("library"), article = new File(library, "a.json");
+        Files.move(save("Cats", "They sleep.").toPath(), article.toPath());
+        assertEquals("They sleep.", index.find(article, "sleep"));
+        File trashed = DocumentFiles.trash(article);
+        assertThrows(Exception.class, () -> index.find(article, "sleep"));
+        DocumentFiles.untrash(trashed, library);
+        assertEquals("They sleep.", index.find(article, "sleep"));
+    }
+
     @Test public void textTooLongToKeepIsStillSearched() throws Exception {
+        LibraryIndex index = new LibraryIndex(8_000_000);
         char[] filler = new char[7_900_000];
         java.util.Arrays.fill(filler, 'x');
         File article = save("Long", new String(filler) + " needle " + new String(filler, 0, 200_000));

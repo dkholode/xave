@@ -125,6 +125,8 @@ public class MainActivity extends Activity {
     // one that outlives its screen finishes.
     private static final ExecutorService files = Executors.newSingleThreadExecutor();
     private static final LibraryIndex index = new LibraryIndex();
+    // Title searches run apart from io, where a restore can hold them up and they would hold up the item you open.
+    private static final ExecutorService titles = Executors.newSingleThreadExecutor();
     // Held while deleting, restoring, or rewriting an article, so a deleted save never comes back and a retry never
     // publishes into the middle of a restore.
     private static final Object deleting = DocumentFiles.changing;
@@ -149,7 +151,7 @@ public class MainActivity extends Activity {
     // Background saves can insert articles above the row we want to return to.
     private String libraryAnchor;
     private int libraryTop;
-    // Bumped for each search, so a slower search of the saved text drops its results once you type more.
+    // Bumped for each search, so a slower one drops its results once you type more.
     private volatile int searchRun;
     // Deleted items Undo can bring back, while the library you deleted them from shows.
     private List<File> trashed;
@@ -634,7 +636,7 @@ public class MainActivity extends Activity {
         top.addView(icon("⋮", "More options", v -> popup(v, new String[]{"Notes", "Search", "Select", "Following",
                 "Import", "Library files", "Settings"}, which -> {
             if (which == 0) showNotes();
-            else if (which == 1) { search.setVisibility(View.VISIBLE); search.requestFocus(); }
+            else if (which == 1) { search.setVisibility(View.VISIBLE); search.requestFocus(); readTitles(); }
             else if (which == 2) startSelection(null);
             else if (which == 3) UpdateJob.manage(this);
             else if (which == 4) popup(v, new String[]{"Import X bookmarks", "Import PDF"}, item -> {
@@ -686,7 +688,7 @@ public class MainActivity extends Activity {
         search.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) { }
             @Override public void onTextChanged(CharSequence text, int start, int before, int count) { }
-            @Override public void afterTextChanged(android.text.Editable text) { filter = text.toString().trim(); fillLibrary(); }
+            @Override public void afterTextChanged(android.text.Editable text) { filter = text.toString().trim(); searchTitles(); }
         });
         screen.addView(search);
         libraryEntries = new LinearLayout(this);
@@ -715,20 +717,56 @@ public class MainActivity extends Activity {
 
     /** Rebuilds only the list, so a save finishing in the background shows up without clearing a link you are typing. */
     private void fillLibrary() {
+        List<File> shown = new ArrayList<>(), rest = new ArrayList<>();
+        int run = ++searchRun;
+        fillLibrary(run, matchTitles(run, filter, getPreferences(0).getBoolean("unreadOnly", false), shown, rest), shown, rest);
+    }
+
+    /** Fills the list for a letter you typed, off the screen's thread, so typing never waits for a big library. */
+    private void searchTitles() {
+        if (filter.isEmpty()) { fillLibrary(); return; }
+        int run = ++searchRun;
+        String query = filter;
+        boolean unread = getPreferences(0).getBoolean("unreadOnly", false);
+        titles.execute(() -> {
+            if (run != searchRun) return;
+            List<File> shown = new ArrayList<>(), rest = new ArrayList<>();
+            File[] files = matchTitles(run, query, unread, shown, rest);
+            runOnUiThread(() -> { if (run == searchRun && "library".equals(mode)) fillLibrary(run, files, shown, rest); });
+        });
+    }
+
+    /** Has the index read every row while you reach for the first letter, which then only checks them. */
+    private void readTitles() {
+        int run = searchRun;
+        titles.execute(() -> {
+            if (run != searchRun) return;
+            for (File file : newestFirst(library())) {
+                if (run != searchRun) return;
+                index.titled(file, "");
+            }
+        });
+    }
+
+    /** Sorts the library into shown, whose titles match query, and rest, and returns all of it. Stops early once run is over. */
+    private File[] matchTitles(int run, String query, boolean unread, List<File> shown, List<File> rest) {
+        File[] files = newestFirst(library());
+        for (File file : files) {
+            if (run != searchRun) break;
+            if (unread && "Read".equals(readState(file))) continue;
+            if (query.isEmpty() || index.titled(file, query)) shown.add(file); else rest.add(file);
+        }
+        return files;
+    }
+
+    private void fillLibrary(int run, File[] files, List<File> shown, List<File> rest) {
         boolean unread = getPreferences(0).getBoolean("unreadOnly", false);
         if (libraryRows != null) {
             if (!filter.equals(libraryRows.query) || unread != libraryRows.unread) libraryAnchor = null;
             else if (libraryAnchor == null) rememberLibraryScroll();
         }
         libraryEntries.removeAllViews();
-        int run = ++searchRun;
-        File[] files = newestFirst(library());
         String query = filter;
-        List<File> shown = new ArrayList<>(), rest = new ArrayList<>();
-        for (File file : files) {
-            if (unread && "Read".equals(readState(file))) continue;
-            if (query.isEmpty() || index.titled(file, query)) shown.add(file); else rest.add(file);
-        }
         TextView title = heading(!query.isEmpty() ? "Matches · " + shown.size() + " of " + files.length
             : unread ? "Unread · " + shown.size() + " of " + files.length : "Saved · " + files.length, files.length > 0, unread);
         TextView empty = null;
@@ -1094,7 +1132,13 @@ public class MainActivity extends Activity {
                     showReader(doc, file, pictures, false, pending, find, marked);
                 });
             } catch (Exception e) {
-                runOnUiThread(() -> { if (token == generation) { busy = false; pendingHighlight = null; error("Couldn't open this item."); } });
+                runOnUiThread(() -> { if (token == generation) {
+                    busy = false;
+                    pendingHighlight = null;
+                    // Opening it ended the search you were typing.
+                    if ("library".equals(mode)) fillLibrary();
+                    error("Couldn't open this item.");
+                } });
             }
         });
     }
