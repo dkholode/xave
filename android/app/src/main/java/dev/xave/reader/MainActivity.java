@@ -4050,7 +4050,8 @@ public class MainActivity extends Activity {
     private interface Writing { void to(OutputStream out) throws Exception; }
 
     private void writeTo(Uri target, Writing writing) throws Exception {
-        OutputStream opened = getContentResolver().openOutputStream(target);
+        // "wt", since "w" alone keeps the end of a longer file being replaced on Android 10 and later.
+        OutputStream opened = getContentResolver().openOutputStream(target, "wt");
         if (opened == null) throw new Exception("File picker returned no output stream");
         // A ZIP is written 512 bytes at a time, each a system call without the buffer.
         try (OutputStream out = new BufferedOutputStream(opened, 65536)) {
