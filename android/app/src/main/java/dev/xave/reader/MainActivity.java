@@ -1292,7 +1292,7 @@ public class MainActivity extends Activity {
         if (!"online".equals(mode) || browser == null) return;
         WebView page = browser;
         // Injected on every poll so the count follows you to another post; on the same post the collector keeps its posts.
-        if (!busy && !pageFailed) page.evaluateJavascript(collector + "\nwindow.__xaveCollector.summary()", result -> {
+        if (!busy && !pageFailed) page.evaluateJavascript(collector + "\nwindow.__xaveCollector.summary(" + System.currentTimeMillis() + ")", result -> {
             if (page != browser || busy || pageFailed) return;
             try {
                 JSONObject found = new JSONObject(result);
@@ -1304,7 +1304,7 @@ public class MainActivity extends Activity {
                     AutoSave.Step step = autoSave.next(found, SystemClock.uptimeMillis());
                     if (step == AutoSave.Step.SCROLL) {
                         tip.setText("Loading the whole thread. Touch the page to stop and look first.");
-                        page.evaluateJavascript("window.scrollBy(0, innerHeight)", null);
+                        CapturePage.scroll(page, found, ui, poll);
                     } else if (step == AutoSave.Step.PAYWALL) stopAutoSave(found.getBoolean("article")
                         ? "Only the preview loaded. Sign in to save it all, or tap Capture."
                         : "Subscribers only. Sign in on the page, then tap Capture.");
@@ -2043,7 +2043,7 @@ public class MainActivity extends Activity {
         }
         // Away from Xave the page stops loading, so the bookmark's time to load starts over on return.
         if (!foreground) importStep = new AutoSave(SystemClock.uptimeMillis(), true);
-        else if (!busy) page.evaluateJavascript(collector + "\nwindow.__xaveCollector.summary()", result -> {
+        else if (!busy) page.evaluateJavascript(collector + "\nwindow.__xaveCollector.summary(" + System.currentTimeMillis() + ")", result -> {
             if (page != browser || load != importLoads || busy) return;
             JSONObject found;
             try { found = new JSONObject(result); } catch (Exception | StackOverflowError e) { found = new JSONObject(); }
@@ -2051,7 +2051,7 @@ public class MainActivity extends Activity {
             boolean opened = redirects(item) ? linkedOpened(page.getUrl()) : Objects.equals(key, ReaderDocument.postKey(page.getUrl()));
             if (!opened) found = new JSONObject();
             AutoSave.Step step = importStep.next(found, SystemClock.uptimeMillis());
-            if (step == AutoSave.Step.SCROLL) page.evaluateJavascript("window.scrollBy(0, innerHeight)", null);
+            if (step == AutoSave.Step.SCROLL) CapturePage.scroll(page, found, ui, poll);
             else if (step == AutoSave.Step.SAVE) importCapture(found, opened);
             // No one is there to sign in, so a paid post waits in the list of what didn't save.
             else if (step == AutoSave.Step.PAYWALL) skipBookmark((linked ? "The linked post" : "This post") + " is for paid subscribers. Open it, sign in, then tap Capture.");

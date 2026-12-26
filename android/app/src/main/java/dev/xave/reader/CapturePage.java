@@ -51,6 +51,14 @@ final class CapturePage {
         });
     }
 
+    static void scroll(WebView view, JSONObject found, Handler ui, Runnable poll) {
+        view.evaluateJavascript("window.__xaveCollector?.step()", null);
+        long again = found.optLong("again", 1000);
+        if (again >= 1000) return;
+        ui.removeCallbacks(poll);
+        ui.postDelayed(poll, again);
+    }
+
     /** The collector's capture of page, ready to save, or an object holding only the "error" to show. */
     static JSONObject captured(String encoded, String page) {
         try {

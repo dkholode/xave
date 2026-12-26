@@ -48,6 +48,75 @@ public final class AutoSaveTest {
         assertEquals(AutoSave.Step.SAVE, auto.next(post(61, true), 60000));
     }
 
+    @Test public void aThreadOnAPageThatHungIsNotStillUntilSecondsPass() throws Exception {
+        AutoSave auto = new AutoSave(0);
+        for (int now = 5000; now <= 5030; now += 10) assertEquals(AutoSave.Step.SCROLL, auto.next(post(4, true), now));
+        assertEquals(AutoSave.Step.SCROLL, auto.next(post(4, true), 6000));
+        assertEquals(AutoSave.Step.SCROLL, auto.next(post(4, true), 7000));
+        assertEquals(AutoSave.Step.SAVE, auto.next(post(4, true), 8000));
+    }
+
+    @Test public void aThreadWaitsFifteenSecondsAfterItsLastNewPostWhileXShowsMoreIsLoading() throws Exception {
+        AutoSave auto = new AutoSave(0);
+        for (int second = 1; second <= 10; second++)
+            assertEquals(AutoSave.Step.SCROLL, auto.next(post(4, true).put("loading", true), second * 1000));
+        for (int second = 11; second <= 13; second++) assertEquals(AutoSave.Step.SCROLL, auto.next(post(4, true), second * 1000));
+        assertEquals(AutoSave.Step.SAVE, auto.next(post(4, true), 14000));
+
+        AutoSave stuck = new AutoSave(0);
+        for (int second = 1; second < 16; second++)
+            assertEquals(AutoSave.Step.SCROLL, stuck.next(post(4, true).put("loading", true), second * 1000));
+        assertEquals(AutoSave.Step.SAVE, stuck.next(post(4, true).put("loading", true), 16000));
+    }
+
+    @Test public void aThreadsStillSecondsStartOnceItsLastScreensHadTheirTime() throws Exception {
+        AutoSave auto = new AutoSave(0);
+        assertEquals(AutoSave.Step.SCROLL, auto.next(post(4, true).put("hold", true), 1000));
+        assertEquals(AutoSave.Step.SCROLL, auto.next(post(4, true).put("hold", true), 2000));
+        for (int second = 3; second <= 5; second++) assertEquals(AutoSave.Step.SCROLL, auto.next(post(4, true), second * 1000));
+        assertEquals(AutoSave.Step.SAVE, auto.next(post(4, true), 6000));
+    }
+
+    @Test public void aThreadsStillSecondsStartAtItsLastNewPost() throws Exception {
+        AutoSave auto = new AutoSave(0);
+        assertEquals(AutoSave.Step.SCROLL, auto.next(post(4, true), 1000));
+        assertEquals(AutoSave.Step.SCROLL, auto.next(post(5, true), 2000));
+        for (int now : new int[] {2350, 3000, 4000}) assertEquals(AutoSave.Step.SCROLL, auto.next(post(5, true), now));
+        assertEquals(AutoSave.Step.SAVE, auto.next(post(5, true), 5000));
+    }
+
+    @Test public void aFirstAnswerThatComesLateHoldsNothingBack() throws Exception {
+        AutoSave article = new AutoSave(0), thread = new AutoSave(0);
+        assertEquals(AutoSave.Step.WAIT, article.next(article(5000), 900));
+        assertEquals(AutoSave.Step.WAIT, article.next(article(5000), 1000));
+        assertEquals(AutoSave.Step.SAVE, article.next(article(5000), 2000));
+        for (int now : new int[] {600, 1000, 2000}) assertEquals(AutoSave.Step.SCROLL, thread.next(post(4, true), now));
+        assertEquals(AutoSave.Step.SAVE, thread.next(post(4, true), 3000));
+    }
+
+    @Test public void aThreadThatCannotScrollFurtherSavesAfterAMinute() throws Exception {
+        AutoSave auto = new AutoSave(0);
+        for (int second = 1; second < 61; second++)
+            assertEquals(AutoSave.Step.SCROLL, auto.next(post(4, true).put("below", true), second * 1000));
+        assertEquals(AutoSave.Step.SAVE, auto.next(post(4, true).put("below", true), 61000));
+    }
+
+    @Test public void aLongThreadKeepsScrollingPastAMinuteWhileItsPostsRunPastTheScreen() throws Exception {
+        AutoSave auto = new AutoSave(0);
+        for (int second = 1; second <= 100; second++)
+            assertEquals(AutoSave.Step.SCROLL, auto.next(post(second + 1, true).put("below", true), second * 1000));
+        for (int second = 101; second < 160; second++)
+            assertEquals(AutoSave.Step.SCROLL, auto.next(post(second + 1, true), second * 1000));
+        assertEquals(AutoSave.Step.SAVE, auto.next(post(161, true), 160000));
+    }
+
+    @Test public void aPageThatNeverRunsOutOfPostsSavesAfterThreeMinutes() throws Exception {
+        AutoSave auto = new AutoSave(0);
+        for (int second = 1; second < 180; second++)
+            assertEquals(AutoSave.Step.SCROLL, auto.next(post(second + 1, true).put("below", true), second * 1000));
+        assertEquals(AutoSave.Step.SAVE, auto.next(post(181, true).put("below", true), 180000));
+    }
+
     @Test public void anImportScrollsAThreadUntilNoMorePostsLoadThenSavesIt() throws Exception {
         AutoSave auto = new AutoSave(0, true);
         assertEquals(AutoSave.Step.SCROLL, auto.next(post(1, true), 1000));

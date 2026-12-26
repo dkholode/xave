@@ -556,6 +556,148 @@ test('Loading status says when the last loaded post runs past the screen', () =>
   frame.style.height = '1000px';
   assert(f.summary().below === false, 'Counted a post that fits as running past the screen'); f.close();
 });
+function clocked(fn) {
+  const real = Date.now, start = real();
+  let at = 0;
+  Date.now = () => start + at;
+  try { fn(ms => { at = ms; }); } finally { Date.now = real; }
+}
+const third = '20000000000000000003';
+const scrolling = (html, height = 500) => {
+  const f = fixture(html, `https://x.com/alice/status/${root}`), win = f.doc.defaultView;
+  win.frameElement.style.height = height + 'px';
+  return {...f, win, screens: () => win.scrollY / win.innerHeight, poll: () => { const status = f.summary(); win.__xaveCollector.step(); return status; }};
+};
+const tall = (height, text = 'Post') => `<div style="height:${height}px">${text}</div>`;
+test('A thread scrolls one screen for each time its posts are read', () => clocked(at => {
+  const f = scrolling(post('alice', root, tall(2000)));
+  at(5000); f.summary(); f.win.__xaveCollector.step(); f.win.__xaveCollector.step();
+  assert(f.screens() === 1, 'Scrolled past posts not read yet: ' + f.screens());
+  f.poll();
+  assert(f.screens() === 2, 'Did not scroll on: ' + f.screens()); f.close();
+}));
+test('A thread passes a post that never loads once a second has gone by', () => clocked(at => {
+  const f = scrolling(post('alice', root, tall(600)) + post('alice', reply, '') + post('alice', third, tall(3000)));
+  at(5000); f.poll();
+  at(5300); f.poll();
+  assert(f.screens() === 1, 'Scrolled past a post still loading: ' + f.screens());
+  at(6000); f.poll();
+  assert(f.screens() === 2, 'Held a post that never loads: ' + f.screens()); f.close();
+}));
+test('A thread scrolls on when the device clock is set back', () => clocked(at => {
+  const f = scrolling(post('alice', root, tall(600)) + post('alice', reply, '') + post('alice', third, tall(3000)));
+  at(5000); f.poll();
+  at(-85000);
+  assert(f.poll().hold === false && f.screens() === 2, 'Held until the clock caught up: ' + f.screens()); f.close();
+}));
+test('A screen is timed from when the app asked, not from a late answer', () => clocked(at => {
+  const f = scrolling(post('alice', root, tall(600)) + post('alice', reply, '') + post('alice', third, tall(3000))), app = f.win.__xaveCollector;
+  at(5500); app.summary(Date.now() - 500); app.step();
+  at(6000); f.poll();
+  assert(f.screens() === 2, 'Held the thread for its late answer: ' + f.screens()); f.close();
+}));
+test('An answer that comes late does not cut short the second a loading screen gets', () => clocked(at => {
+  const f = scrolling(post('alice', root, tall(600)) + post('alice', reply, '') + post('alice', third, tall(3000))), app = f.win.__xaveCollector;
+  const poll = (now, asked) => { at(now); app.summary(Date.now() - now + asked); app.step(); return f.screens(); };
+  assert(poll(9000, 4000) === 1, 'Did not scroll a loaded post');
+  assert(poll(9100, 9100) === 1, 'Took an old question as time the screen had');
+  assert(poll(9500, 9000) === 1, 'Counted the wait for this answer');
+  assert(poll(9500, 9500) === 2, 'Held it longer than a second'); f.close();
+}));
+test('A screen still loading gets back the seconds the screens before it did not take', () => clocked(at => {
+  const f = scrolling(post('alice', root, tall(1600)) + post('alice', reply, '') + post('alice', third, tall(3000)));
+  at(5000); f.poll(); at(5250); f.poll(); at(5500); f.poll();
+  assert(f.screens() === 3, 'Held a thread that had loaded: ' + f.screens());
+  at(7700);
+  assert(f.poll().again < 1000, 'Waited longer than the time left');
+  assert(f.screens() === 3, 'Gave the post less than its share of three seconds: ' + f.screens());
+  at(7950); f.poll();
+  assert(f.screens() === 4, 'Held it longer than a second a screen: ' + f.screens()); f.close();
+}));
+test('A thread does not wait for a post it has not scrolled to', () => clocked(at => {
+  const f = scrolling(post('alice', root, tall(900)) + post('alice', reply, 'Second <div data-testid="tweetPhoto"></div>') + post('alice', third, tall(3000)));
+  at(5000);
+  assert(f.poll().again < 1000, 'Waited for a photo below the screen'); f.close();
+}));
+test('A thread gives posts just drawn a moment for what they do not show yet', () => clocked(at => {
+  const f = scrolling(post('alice', root, tall(3000)));
+  at(300); assert(f.summary().again === 1000, 'Went on right after the post was drawn');
+  at(700); assert(f.summary().again < 1000, 'Held a post drawn a while ago'); f.close();
+}));
+test('A post that stays cut has its button pressed again after a while, three times at most', () => clocked(at => {
+  const f = fixture(post('alice', root, 'It rose from</div><button data-testid="tweet-text-show-more-link" onclick="this.value++">Show more</button><div>'), `https://x.com/alice/status/${root}`);
+  const button = f.doc.querySelector('button'), presses = ms => { at(ms); f.summary(); return Number(button.value); };
+  assert(presses(0) === 1 && presses(1000) === 1, 'Pressed again at once: ' + button.value);
+  assert(presses(1600) === 2 && presses(3200) === 3, 'Did not press again: ' + button.value);
+  assert(presses(60000) === 3, 'Kept pressing: ' + button.value); f.close();
+}));
+test('Loading status says when X shows more of a thread on its way', () => {
+  const bar = '<div role="progressbar">Loading</div>';
+  const under = html => { const f = fixture(html, `https://x.com/alice/status/${root}`), {loading} = f.summary(); f.close(); return loading; };
+  assert(under(post('alice', root, 'First') + bar) === true, 'Missed the sign after the last post');
+  assert(under(post('alice', root, 'First')) === false, 'Saw a sign on a page without one');
+  assert(under(post('alice', root, 'First') + bar.replace('<div', '<div hidden')) === false, 'Counted a hidden sign');
+  assert(under(bar + post('alice', root, 'First')) === false, 'Counted a bar above the thread');
+  assert(under(post('alice', root, 'First' + bar)) === false, "Counted a post's own bar");
+  assert(under(post('alice', root, 'First') + post('bob', reply, 'Reply') + bar) === false, 'Counted more replies as more of the thread');
+});
+testAsync('Loading status lets a thread scroll on only once all it shows has loaded', async () => {
+  const onward = f => { let again; clocked(at => { at(5000); ({again} = f.summary()); }); return again < 1000; };
+  const thread = shown => {
+    const f = fixture(post('alice', root, 'First') + post('alice', reply, `Second</div>${shown}<div style="height:600px">`), `https://x.com/alice/status/${root}`);
+    f.doc.defaultView.frameElement.style.height = '300px';
+    return f;
+  };
+  const whole = thread('');
+  assert(onward(whole), 'Held a loaded thread back');
+  whole.doc.defaultView.frameElement.style.height = '1000px';
+  assert(!onward(whole), 'Scrolled on with nothing loaded below'); whole.close();
+  const cut = thread('<button data-testid="tweet-text-show-more-link">Show more</button>');
+  assert(!onward(cut), 'Scrolled past a post still cut');
+  const words = cut.doc.querySelectorAll('[data-testid="tweetText"]')[1];
+  words.textContent = 'Second and the rest'; cut.doc.querySelector('button').remove();
+  assert(onward(cut), 'Held back after the rest of the post came'); cut.close();
+  const pictured = thread('<div data-testid="tweetPhoto"></div>'), photo = pictured.doc.querySelector('[data-testid="tweetPhoto"]');
+  assert(!onward(pictured), 'Scrolled past a photo not on the page yet');
+  const img = pictured.doc.createElement('img');
+  photo.append(img);
+  assert(!onward(pictured), 'Scrolled past a photo without an address yet');
+  const loaded = new Promise(resolve => { img.onload = resolve; });
+  img.src = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"/>';
+  assert(!onward(pictured), 'Scrolled past a photo still loading');
+  await loaded;
+  assert(onward(pictured), 'Held back after the photo loaded'); pictured.close();
+  const gif = thread('<div data-testid="videoPlayer"><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></div>'), still = gif.doc.querySelector('img');
+  await still.decode().catch(() => {});
+  assert(!onward(gif), "Scrolled past a video's still before its video");
+  const video = gif.doc.createElement('video');
+  still.replaceWith(video);
+  assert(!onward(gif), 'Scrolled past a video without its picture');
+  video.poster = 'https://pbs.twimg.com/tweet_video_thumb/GIF.jpg';
+  assert(onward(gif), 'Held back after the video came'); gif.close();
+  const blank = fixture(post('alice', root, 'First') + '<div style="height:150px"></div>' + post('alice', reply, '<div style="height:600px">Third</div>'), `https://x.com/alice/status/${root}`);
+  blank.doc.defaultView.frameElement.style.height = '300px';
+  assert(!onward(blank), 'Scrolled past a post not drawn yet'); blank.close();
+  for (const [where, height] of [['on screen', 0], ['on the next screen', 350]]) {
+    const gap = fixture(post('alice', root, `<div style="height:${height}px">First</div>`) + '<div role="progressbar" style="height:40px"></div>' + post('alice', reply, '<div style="height:900px">Later</div>'), `https://x.com/alice/status/${root}`);
+    gap.doc.defaultView.frameElement.style.height = '300px';
+    assert(!onward(gap), 'Scrolled past a gap X is still loading posts into, ' + where);
+    gap.doc.querySelector('[role="progressbar"]').remove();
+    assert(onward(gap), 'Held back after the gap filled, ' + where); gap.close();
+  }
+  const empty = fixture(post('alice', root, 'First') + post('alice', reply, '') + post('alice', '20000000000000000003', '<div style="height:600px">Third</div>'), `https://x.com/alice/status/${root}`);
+  empty.doc.defaultView.frameElement.style.height = '300px';
+  assert(!onward(empty), 'Scrolled past a post with nothing in it yet'); empty.close();
+});
+test('A GIF saves once while X still shows its picture beside it', () => {
+  const f = fixture(post('alice', root, 'Text'), `https://x.com/alice/status/${root}`);
+  f.doc.querySelector('article').insertAdjacentHTML('beforeend', '<div data-testid="tweetPhoto"><img src="https://pbs.twimg.com/media/PHOTO.jpg" width="20" height="20"></div>'
+    + '<div data-testid="tweetPhoto"><img src="https://pbs.twimg.com/tweet_video_thumb/LOOP.jpg" width="20" height="20">'
+    + '<video src="https://video.twimg.com/tweet_video/LOOP.mp4" poster="https://pbs.twimg.com/tweet_video_thumb/LOOP.jpg"></video></div>');
+  const saved = JSON.stringify(f.capture().blocks.filter(b => b.kind === 'image').map(b => [b.url, b.video || 'no clip']));
+  assert(saved === JSON.stringify([['https://pbs.twimg.com/media/PHOTO.jpg', 'no clip'],
+    ['https://pbs.twimg.com/tweet_video_thumb/LOOP.jpg', 'https://video.twimg.com/tweet_video/LOOP.mp4']]), 'Saved ' + saved); f.close();
+});
 test('Loading status says when the linked post has loaded and how much Article text there is', () => {
   const f = fixture(post('alice', reply, 'A later post'), `https://x.com/alice/status/${root}`);
   assert(f.summary().linked === false, 'Counted another post as the linked one');
@@ -1313,6 +1455,11 @@ testAsync('A long post X cuts is opened and saved whole', async () => {
   const f = fixture(signedIn(root, 'It rose from 7.5% to', showMore), threadUrl);
   const texts = (await settled(f)).blocks.map(b => b.text);
   assert(texts[0] === 'It rose from 7.5% to 30%.' && !texts.some(t => t.includes('cut off')), 'Saved a cut post: ' + JSON.stringify(texts));
+});
+testAsync('A long post X draws cut again is opened again', async () => {
+  const f = fixture(signedIn(root, 'It rose from 7.5% to', `<button data-testid="tweet-text-show-more-link" onclick="this.value++; if (this.value > 2) document.querySelector('[data-testid=tweetText]').textContent = 'It rose from 7.5% to 30%.'">Show more</button>`), threadUrl);
+  const doc = await settled(f);
+  assert(doc.blocks[0].text === 'It rose from 7.5% to 30%.' && !doc.cut, 'Left the post cut: ' + JSON.stringify(doc));
 });
 testAsync('A post that stays cut says so and leaves out the button on it', async () => {
   const f = fixture(`<article><div dir="auto" class="whitespace-pre-wrap"><span>It rose from 7.5% to</span><button>Show more</button></div><a href="/alice/status/${root}"><time datetime="2026-12-04">Today</time></a></article>`, threadUrl);
