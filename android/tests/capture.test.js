@@ -845,6 +845,12 @@ test('Numbered and nested lists, heading levels, quotes, and code indentation su
   assert(blocks.some(b => b.kind === 'quote' && b.text === 'A useful quote.'), 'Lost quote');
   assert(blocks.some(b => b.kind === 'code' && b.text.startsWith('  indented')), 'Trimmed code indentation'); f.close();
 });
+test('A list placed straight inside another list, with no item around it, is kept one level down', () => {
+  const f = fixture(`${feed}<article><h1>Packing</h1><p>${paragraph}</p><ol><li>Tent</li><ul><li>Pegs</li></ul><li>Stove</li></ol></article>`);
+  const blocks = f.capture().blocks.slice(-3).map(b => [b.kind, b.text, b.marker, b.depth].join('|'));
+  assert(blocks.join('\n') === 'listItem|Tent|1.|1\nlistItem|Pegs|•|2\nlistItem|Stove|2.|1', 'Wrong list: ' + blocks.join('\n'));
+  f.close();
+});
 test('An X Article body wrapped in its own article element is still captured', () => {
   const f = fixture(`<main><article data-testid="twitterArticleReadView"><div data-testid="twitter-article-title">Wrapped</div><article><div data-testid="twitterArticleRichTextView"><p>${paragraph}</p></div></article></article></main>`, `https://x.com/alice/status/${root}`);
   const doc = f.capture();
@@ -970,6 +976,12 @@ test('A table keeps row spans and leaves out hidden captions, rows, cells, and b
   assert(table.rows[1][0].text === 'A' && table.rows[1][0].rowspan === 2, 'Lost the row span: ' + JSON.stringify(table.rows[1]));
   assert(table.text === 'Group\tName\tScore\nA\tAnn\t9\nBob\t7\nB\tCy\t5', 'Kept hidden parts: ' + JSON.stringify(table.text));
   assert(!('caption' in table), 'Kept the hidden caption');
+  f.close();
+});
+test('A table stays a table on a site that wraps every page in a form', () => {
+  const f = fixture(`${feed}<form><article><h1>Scores</h1><p>${paragraph}</p><table><tr><th>Name</th><th>Score</th></tr><tr><td>Ann</td><td>9</td></tr></table></article></form>`);
+  const table = f.capture().blocks.find(b => b.kind === 'table');
+  assert(table?.text === 'Name\tScore\nAnn\t9', 'Lost the rows and columns: ' + JSON.stringify(f.capture().blocks));
   f.close();
 });
 test('A row span counts only the shown rows of its own group', () => {
