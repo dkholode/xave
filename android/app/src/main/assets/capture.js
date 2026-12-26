@@ -843,11 +843,12 @@
       // Photos inside a quoted post belong to the quote. Anonymous X on a desktop shows a photo beside its
       // link instead of inside it.
       const photo = 'a[href*="/status/' + match[2] + '/photo/"]';
+      const videos = own('video').filter(visible);
       own('[data-testid="tweetPhoto"] img, ' + photo + ' img, :has(> ' + photo + ') img[src^="https://pbs.twimg.com/media/"]').forEach(img => {
-        if (visible(img)) blocks.push(image(img));
+        if (visible(img) && !videos.some(video => video.poster === img.src)) blocks.push(image(img));
       });
       const original = 'https://x.com/' + match[1] + '/status/' + match[2];
-      own('video').forEach(video => { if (visible(video)) blocks.push(media(video, original)); });
+      videos.forEach(video => blocks.push(media(video, original)));
       blocks.push(...cards(own, text));
       const quote = card.querySelector(quoteBox + ', article');
       if (quote) blocks.push(...quoteBlocks(quote, original));

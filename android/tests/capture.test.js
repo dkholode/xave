@@ -647,6 +647,15 @@ testAsync('Loading status lets a thread scroll on only once all it shows has loa
   empty.doc.defaultView.frameElement.style.height = '300px';
   assert(!onward(empty), 'Scrolled past a post with nothing in it yet'); empty.close();
 });
+test('A GIF saves once while X still shows its picture beside it', () => {
+  const f = fixture(post('alice', root, 'Text'), `https://x.com/alice/status/${root}`);
+  f.doc.querySelector('article').insertAdjacentHTML('beforeend', '<div data-testid="tweetPhoto"><img src="https://pbs.twimg.com/media/PHOTO.jpg" width="20" height="20"></div>'
+    + '<div data-testid="tweetPhoto"><img src="https://pbs.twimg.com/tweet_video_thumb/LOOP.jpg" width="20" height="20">'
+    + '<video src="https://video.twimg.com/tweet_video/LOOP.mp4" poster="https://pbs.twimg.com/tweet_video_thumb/LOOP.jpg"></video></div>');
+  const saved = JSON.stringify(f.capture().blocks.filter(b => b.kind === 'image').map(b => [b.url, b.video || 'no clip']));
+  assert(saved === JSON.stringify([['https://pbs.twimg.com/media/PHOTO.jpg', 'no clip'],
+    ['https://pbs.twimg.com/tweet_video_thumb/LOOP.jpg', 'https://video.twimg.com/tweet_video/LOOP.mp4']]), 'Saved ' + saved); f.close();
+});
 test('Loading status says when the linked post has loaded and how much Article text there is', () => {
   const f = fixture(post('alice', reply, 'A later post'), `https://x.com/alice/status/${root}`);
   assert(f.summary().linked === false, 'Counted another post as the linked one');
