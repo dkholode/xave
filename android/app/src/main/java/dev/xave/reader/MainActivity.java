@@ -54,6 +54,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import org.json.JSONTokener;
 import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -3873,7 +3874,7 @@ public class MainActivity extends Activity {
                 Toast.makeText(this, "Preparing library…", Toast.LENGTH_SHORT).show();
                 files.execute(() -> {
                     File file = LibraryShare.create(this);
-                    try (OutputStream out = Files.newOutputStream(file.toPath())) {
+                    try (OutputStream out = new BufferedOutputStream(Files.newOutputStream(file.toPath()), 65536)) {
                         LibraryBackup.write(getFilesDir(), out, positions(Arrays.asList(newestFirst(library()))));
                     } catch (Exception e) {
                         file.delete();
@@ -4051,7 +4052,8 @@ public class MainActivity extends Activity {
     private void writeTo(Uri target, Writing writing) throws Exception {
         OutputStream opened = getContentResolver().openOutputStream(target);
         if (opened == null) throw new Exception("File picker returned no output stream");
-        try (OutputStream out = opened) {
+        // A ZIP is written 512 bytes at a time, each a system call without the buffer.
+        try (OutputStream out = new BufferedOutputStream(opened, 65536)) {
             writing.to(out);
         } catch (Exception e) {
             // Writing had begun, so the file the picker gave, new or one being replaced, holds part of an export, which is a broken one.
