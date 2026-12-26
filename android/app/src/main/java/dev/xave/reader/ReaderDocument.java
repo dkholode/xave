@@ -33,9 +33,6 @@ final class ReaderDocument {
     static final Pattern THREAD_TITLE = Pattern.compile("@([A-Za-z0-9_]{1,15}) · (\\d+) posts?");
     // Raised when summary() changes what a library row shows, so rows cached by an older version are rebuilt.
     static final int SUMMARY_VERSION = 3;
-    // Chinese and Japanese write no spaces between words, so their characters count on their own.
-    private static final Pattern UNSPACED = Pattern.compile("[\\p{script=Han}\\p{script=Hiragana}\\p{script=Katakana}]");
-    private static final Pattern WORD = Pattern.compile("[\\p{L}\\p{N}&&[^\\p{script=Han}\\p{script=Hiragana}\\p{script=Katakana}]]");
     /** The image formats a save can hold, by file extension. */
     static final String IMAGE_TYPES = "png|jpg|gif|webp|avif|svg";
     private static final Pattern IMAGE_FILE = Pattern.compile("\\d{1,3}\\.(" + IMAGE_TYPES + ")");
@@ -231,9 +228,27 @@ final class ReaderDocument {
 
     private static double words(String text) {
         int words = 0, characters = 0;
-        for (String word : text.split("\\s+")) if (WORD.matcher(word).find()) words++;
-        for (Matcher unspaced = UNSPACED.matcher(text); unspaced.find();) characters++;
+        boolean counted = false;
+        // One pass over the characters, since a pattern run on every word took most of the time of saving a long article.
+        for (int i = 0, c; i < text.length(); i += Character.charCount(c)) {
+            c = text.codePointAt(i);
+            if (Character.isWhitespace(c) || Character.isSpaceChar(c)) counted = false;
+            else if (unspaced(c)) characters++;
+            else if (!counted && (Character.isLetterOrDigit(c) || Character.getType(c) == Character.LETTER_NUMBER
+                || Character.getType(c) == Character.OTHER_NUMBER)) {
+                counted = true;
+                words++;
+            }
+        }
         return words + characters / 2.5;
+    }
+
+    /** Chinese and Japanese write no spaces between words, so their characters count on their own. */
+    private static boolean unspaced(int c) {
+        // The first Han character. Looking up a script is slow, and most text is below it.
+        if (c < 0x2E80) return false;
+        Character.UnicodeScript script = Character.UnicodeScript.of(c);
+        return script == Character.UnicodeScript.HAN || script == Character.UnicodeScript.HIRAGANA || script == Character.UnicodeScript.KATAKANA;
     }
 
     /**

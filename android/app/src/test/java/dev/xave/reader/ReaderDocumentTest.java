@@ -764,4 +764,18 @@ public final class ReaderDocumentTest {
         assertEquals(5, ReaderDocument.readMinutes(new JSONObject().put("blocks", new JSONArray().put(text(japanese))
             .put(text(String.join(" ", Collections.nCopies(400, "word")))))));
     }
+
+    @Test public void onlyWhatHoldsALetterOrANumberCountsAsAWordOfTheReadTime() throws Exception {
+        // Each line holds 5 words: don't, 42, naïve, ½ and Привет. The dash, the dots and the emoji hold none.
+        String line = "don't — 42 ... naïve\u00a0½\nПривет 🙂 ";
+        // 100 lines are 500 words, 2.5 minutes at 200 a minute, which rounds up. 99 lines are 495, which rounds down.
+        assertEquals(3, ReaderDocument.readMinutes(new JSONObject().put("blocks", new JSONArray().put(text(String.join("", Collections.nCopies(100, line)))))));
+        assertEquals(2, ReaderDocument.readMinutes(new JSONObject().put("blocks", new JSONArray().put(text(String.join("", Collections.nCopies(99, line)))))));
+    }
+
+    @Test public void aWordJoinedToChineseCountsBesideItsCharacters() throws Exception {
+        // 2 characters at 500 a minute and one word at 200, so 0.009 of a minute a line: 278 lines pass 2.5 minutes, 277 don't.
+        assertEquals(3, ReaderDocument.readMinutes(new JSONObject().put("blocks", new JSONArray().put(text(String.join(" ", Collections.nCopies(278, "漢字web")))))));
+        assertEquals(2, ReaderDocument.readMinutes(new JSONObject().put("blocks", new JSONArray().put(text(String.join(" ", Collections.nCopies(277, "漢字web")))))));
+    }
 }
