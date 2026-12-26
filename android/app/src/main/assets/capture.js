@@ -886,9 +886,9 @@
     document.querySelectorAll('[data-testid="cellInnerDiv"]:not(:has(article))').forEach(cell => {
       const id = found.findLast(({card}) => card.compareDocumentPosition(cell) & Node.DOCUMENT_POSITION_FOLLOWING)?.match[2];
       if (!run.has(id)) return;
-      const button = cell.querySelector('button');
-      if (button && !opened.has(id)) { opened.set(id, Date.now()); button.click(); }
-      opening ||= (!!button || !!cell.querySelector('[role="progressbar"]')) && Date.now() - opened.get(id) < 10000;
+      const buttons = cell.querySelectorAll('button');
+      if (buttons.length === 1 && !opened.has(id)) { opened.set(id, Date.now()); buttons[0].click(); }
+      opening ||= (!!buttons.length || !!cell.querySelector('[role="progressbar"]')) && Date.now() - opened.get(id) < 10000;
     });
   }
 

@@ -571,16 +571,27 @@ test('A thread X cuts short opens the rest of itself once, and says it is openin
   assert(!done.opening && done.posts === 4 && pressed(f) === 2, 'Kept waiting after the thread opened: ' + JSON.stringify(done)); f.close();
 });
 test('A thread opens the rest of itself after X removes its first posts', () => {
-  const f = fixture(cell(post('alice', root, 'First')) + cell(post('alice', reply, 'Second')), `https://x.com/alice/status/${root}`);
+  const f = fixture(cell(post('Alice', root, 'First')) + cell(post('Alice', reply, 'Second')), `https://x.com/alice/status/${root}`);
   f.summary();
   f.doc.body.firstElementChild.remove();
-  f.doc.body.insertAdjacentHTML('beforeend', cell(post('alice', third, 'Third')) + showReplies);
+  f.doc.body.insertAdjacentHTML('beforeend', cell(post('Alice', third, 'Third')) + showReplies);
   assert(f.summary().opening && pressed(f) === 1, 'Lost track of the thread'); f.close();
 });
 test("Hidden replies in someone else's conversation stay hidden, even after the author answers there", () => {
   const f = fixture(cell(post('alice', root, 'First')) + cell(post('alice', reply, 'Second')) + cell(post('bob', third, 'Why?')) + cell(post('alice', fourth, 'Because')) + showReplies,
     `https://x.com/alice/status/${root}`);
   assert(!f.summary().opening && pressed(f) === 0, "Opened a commenter's conversation"); f.close();
+});
+test('Opening a thread presses nothing else on the page', () => {
+  const press = `<button onclick="this.closest('body').dataset.pressed = 1">Press</button>`;
+  for (const [where, page] of [["the thread's own post", post('alice', root, 'First').replace('</article>', press + '</article>')], ['an account to follow', post('alice', root, 'First') + '</div>' + cell(press + press) + '<div>']]) {
+    const f = fixture(cell(page), `https://x.com/alice/status/${root}`);
+    assert(!f.summary().opening && pressed(f) === 0, 'Pressed a button in ' + where); f.close();
+  }
+});
+test('A thread scrolls on while X loads its next posts by itself', () => {
+  const f = fixture(cell(post('alice', root, 'First')) + cell(post('alice', reply, 'Second')) + cell('<div role="progressbar">Loading</div>'), `https://x.com/alice/status/${root}`);
+  assert(!f.summary().opening, 'Waited for posts that only scrolling loads'); f.close();
 });
 test('A thread presses a button X never answers once, then stops waiting', () => {
   const ignored = cell(`<button onclick="this.closest('body').dataset.pressed = (+this.closest('body').dataset.pressed || 0) + 1">Show replies</button>`);
