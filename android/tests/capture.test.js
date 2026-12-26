@@ -583,17 +583,21 @@ test("Hidden replies in someone else's conversation stay hidden, even after the 
     `https://x.com/alice/status/${root}`);
   assert(!f.summary().opening && pressed(f) === 0, "Opened a commenter's conversation"); f.close();
 });
-test('A thread stops waiting for hidden posts X never sends', () => {
-  const f = fixture(cell(post('alice', root, 'First')) + showReplies, `https://x.com/alice/status/${root}`);
-  const now = Date.now;
-  try {
-    const start = now();
-    assert(f.summary().opening, 'Did not wait at all');
-    Date.now = () => start + 9000;
-    assert(f.summary().opening, 'Gave up on a slow connection');
-    Date.now = () => start + 11000;
-    assert(!f.summary().opening && pressed(f) === 1, 'Still waiting');
-  } finally { Date.now = now; f.close(); }
+test('A thread presses a button X never answers once, then stops waiting', () => {
+  const ignored = cell(`<button onclick="this.closest('body').dataset.pressed = (+this.closest('body').dataset.pressed || 0) + 1">Show replies</button>`);
+  for (const button of [showReplies, ignored]) {
+    const f = fixture(cell(post('alice', root, 'First')) + button, `https://x.com/alice/status/${root}`);
+    const now = Date.now;
+    try {
+      const start = now();
+      assert(f.summary().opening, 'Did not wait at all');
+      Date.now = () => start + 9000;
+      assert(f.summary().opening, 'Gave up on a slow connection');
+      Date.now = () => start + 11000;
+      assert(!f.summary().opening, 'Still waiting');
+      assert(pressed(f) === 1, 'Pressed ' + pressed(f) + ' times');
+    } finally { Date.now = now; f.close(); }
+  }
 });
 test('Loading status says when the linked post has loaded and how much Article text there is', () => {
   const f = fixture(post('alice', reply, 'A later post'), `https://x.com/alice/status/${root}`);
