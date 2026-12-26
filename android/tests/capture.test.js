@@ -556,7 +556,6 @@ test('Loading status says when the last loaded post runs past the screen', () =>
   frame.style.height = '1000px';
   assert(f.summary().below === false, 'Counted a post that fits as running past the screen'); f.close();
 });
-// X's page as it lists a thread: each post, and each button that shows hidden posts, in a cell of its own.
 const cell = html => `<div data-testid="cellInnerDiv">${html}</div>`;
 const showReplies = cell(`<button onclick="this.closest('body').dataset.pressed = (+this.closest('body').dataset.pressed || 0) + 1; this.parentElement.innerHTML = '<div role=progressbar>Loading</div>'">Mostrar respuestas</button>`);
 const third = '20000000000000000003', fourth = '20000000000000000004', fifth = '20000000000000000005';

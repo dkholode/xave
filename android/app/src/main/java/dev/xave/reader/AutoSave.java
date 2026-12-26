@@ -48,7 +48,6 @@ final class AutoSave {
         steady = current != null && current.equals(shape) ? steady + 1 : 0;
         shape = current;
         // Past the deadline, capture anyway: it saves a page that never settled, or its error says what is missing.
-        // Posts still opening push down what follows them, so scrolling on would pass them before they come.
         if (thread) return steady >= THREAD_STEADY_POLLS || now >= start + THREAD_TIMEOUT_MS ? Step.SAVE : opening ? Step.WAIT : Step.SCROLL;
         return steady >= STEADY_POLLS || now >= start + TIMEOUT_MS ? Step.SAVE : Step.WAIT;
     }
