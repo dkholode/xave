@@ -20,7 +20,9 @@
   // A lone <article> can also be a card on an index. Look for a feed or an explicit article declaration.
   const feedLink = 'link[rel~="alternate"][href][type^="application/rss+xml"], link[rel~="alternate"][href][type^="application/atom+xml"]';
   const hasFeed = () => !!document.querySelector(feedLink);
-  const pageBase = () => document.querySelector('base[href]') ? document.baseURI : location.href;
+  // The browser keeps this list between lookups, so a page of a thousand comments is searched once, not once a comment.
+  const bases = document.getElementsByTagName('base');
+  const pageBase = (here = location.href) => [...bases].some(base => base.hasAttribute('href')) ? document.baseURI : here;
   // A save off X names the first web feed its page declares, so the app can follow the site.
   const feedOf = () => {
     const feed = [...document.querySelectorAll(feedLink)].map(link => safeLink(link.getAttribute('href'), pageBase())).find(Boolean);
@@ -275,7 +277,10 @@
   // A page's footer and navigation belong to the site, so a post body or paywall there isn't the post's.
   const pageChrome = 'nav, footer, [role="navigation"], [role="contentinfo"]';
   // Nested matches, such as .entry-content inside .post-content, are one body.
-  const outermost = els => els.filter(b => !els.some(outer => outer !== b && outer.contains(b)));
+  const outermost = els => {
+    const all = new Set(els), inside = el => !!el && (all.has(el) || inside(el.parentElement));
+    return els.filter(b => !inside(b.parentElement));
+  };
   const endnotes = '[role="doc-endnotes"], .footnotes, #footnotes';
   // Substack and Ghost show these in place of the rest of a paid or members-only post.
   const paywall = '.paywall, [data-testid="paywall"], .gh-post-upgrade-cta, .post-access-cta';
@@ -874,7 +879,7 @@
     // Substack's title sits above its post body, outside root, as does the title of a post without <article>: the page's
     // only h1. A post without an h1 of its own, where that h1 names the site or book, is titled by its first heading when
     // the tab's title holds it.
-    const h1s = document.querySelectorAll('h1');
+    const h1s = part ? [] : document.querySelectorAll('h1');
     const several = !isX && !part && !substack && postArticles().length > 1;
     const h1 = titled.querySelector('h1'), inTitle = h => document.title.toLowerCase().includes(clean(h.innerText).toLowerCase());
     const lead = !isX && !part && !substack && (!h1 || several && !inTitle(h1)) && [...titled.querySelectorAll('h2, h3')].find(h => visible(h) && clean(h.innerText));
@@ -887,7 +892,7 @@
     // A blog can switch posts in place (a hash route or pushState), so its links follow the page as it is now.
     const here = isX ? source : location.href;
     // Relative links resolve as the page resolves them, which a <base> element changes.
-    const base = document.querySelector('base[href]') ? document.baseURI : here;
+    const base = pageBase(here);
     const blocks = [];
     // The post among several <article>s leaves out these extras, and the cards and lists of other stories it holds. So does
     // the element around a post found by its text, which can hold more than the post.
