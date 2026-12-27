@@ -529,6 +529,7 @@
   const posts = new Map();
   const clicked = new Set();
   const run = new Set();
+  let shown = [];
   const opened = new Map();
   let opening = false;
   let last = null;
@@ -879,9 +880,11 @@
   }
 
   function openThread(found) {
+    const jumped = shown.some(id => run.has(id)) && !found.some(({match}) => shown.includes(match[2]));
     found.forEach(({match}, i) => {
-      if (match[2] === status[2] || match[1].toLowerCase() === author && run.has(found[i - 1]?.match[2])) run.add(match[2]);
+      if (match[2] === status[2] || match[1].toLowerCase() === author && (i ? run.has(found[i - 1].match[2]) : jumped)) run.add(match[2]);
     });
+    if (found.length) shown = found.map(({match}) => match[2]);
     opening = false;
     document.querySelectorAll('[data-testid="cellInnerDiv"]:not(:has(article))').forEach(cell => {
       const id = found.findLast(({card}) => card.compareDocumentPosition(cell) & Node.DOCUMENT_POSITION_FOLLOWING)?.match[2];
