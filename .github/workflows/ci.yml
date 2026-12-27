@@ -35,9 +35,12 @@ jobs:
         with:
           # Cleanup starts a second Gradle that takes 10s to delete a few small files.
           cache-cleanup: never
+          # Without this key, as on fork PRs, CI passes but sets Gradle up from scratch.
+          # Make a new one with `openssl rand -base64 16`.
+          cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
 
       - name: Build and unit tests
-        run: ./gradlew assembleDebug testDebugUnitTest
+        run: ./gradlew --configuration-cache assembleDebug testDebugUnitTest
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -58,9 +61,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
         with:
           cache-cleanup: never
+          cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
 
       - name: Lint
-        run: ./gradlew lintDebug
+        run: ./gradlew --configuration-cache lintDebug
 
   capture:
     runs-on: ubuntu-latest

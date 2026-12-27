@@ -17,7 +17,7 @@ Done when each shot has a screen name (`library`, `reader-menu`, `capture`) and 
 
 ## 2. Capture on the device
 
-Use the connected Android device or emulator in portrait, and take every shot of one PR on that same device. If `adb devices` lists more than one, ask which to use and pass `-s <serial>` to each `adb` command. Write every device `rm` with literal paths.
+Use a connected Android device in portrait, or an emulator only when no device is free, and take every shot of one PR on that same device. If `adb devices` lists more than one, ask which to use and pass `-s <serial>` to each `adb` command. Write every device `rm` with literal paths.
 
 Drive the app with the `agent-device` command that `device_open` returns, and wait for what the next step needs:
 
@@ -30,7 +30,7 @@ A fixed `sleep` is for a moment with no text to wait for, such as a frame partwa
 
 1. Back up app data, by the path the installed build allows:
    - `adb shell run-as dev.xave.reader true` succeeds (a debug build): `adb exec-out run-as dev.xave.reader tar cf - files shared_prefs app_webview > /tmp/xave-<slug>/device-backup.tar`. Verified when `tar tf` on it lists `files/library/`.
-   - It fails (a release build, which also can't be replaced by a debug build without uninstalling): on the device, **⋮ > Back up library**, then `adb pull` the zip to `/tmp/xave-<slug>/`. Verified when `unzip -l` on it lists `backup-complete`.
+   - It fails (a release build, which also can't be replaced by a debug build without uninstalling): on the device, **⋮ > Back up library**, then `adb pull` the zip to `/tmp/xave-<slug>/`. Verified when `unzip -l` on it lists `backup-complete`. The zip holds articles, reading positions and highlights, and uninstalling also erases the X sign-in and settings, so ask the user before uninstalling. A build signed with the release key keeps them: install it over the app with `adb install -r`.
 
    Every install, uninstall, and `pm clear` below waits until the backup is verified.
 2. Load the same fixtures on both builds: synthetic `demo_*` accounts, plus a real public post when the change touches capture (`https://x.com/jack/status/20`).

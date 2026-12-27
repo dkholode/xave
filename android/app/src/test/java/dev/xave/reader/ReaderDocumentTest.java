@@ -10,6 +10,7 @@ import static org.junit.Assert.assertTrue;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.TimeZone;
 import org.json.JSONArray;
@@ -549,6 +550,42 @@ public final class ReaderDocumentTest {
         assertNull(ReaderDocument.sharedLink("no link here"));
     }
 
+    @Test public void aSharedLinkKeepsTheBracketsThatBelongToIt() {
+        assertEquals("https://en.wikipedia.org/wiki/Python_(programming_language)",
+            ReaderDocument.sharedLink("https://en.wikipedia.org/wiki/Python_(programming_language)"));
+        assertEquals("https://en.wikipedia.org/wiki/Python_(programming_language)",
+            ReaderDocument.sharedLink("(see https://en.wikipedia.org/wiki/Python_(programming_language))."));
+        assertEquals("https://example.org/a[1]", ReaderDocument.sharedLink("Read https://example.org/a[1], then stop"));
+        assertEquals("https://example.org/a", ReaderDocument.sharedLink("[from https://example.org/a]"));
+    }
+
+    @Test public void aSharedLinkLeavesOutTheMarkupAroundIt() {
+        for (String text : new String[] {"[https://example.org/a](https://example.org/a)", "[1](https://example.org/a)[2](https://example.org/b)",
+                "`https://example.org/a`", "{https://example.org/a}"})
+            assertEquals(text, "https://example.org/a", ReaderDocument.sharedLink(text));
+    }
+
+    @Test public void aLinkWithCharactersBrowsersLeaveUnescapedOpens() {
+        for (String link : new String[] {"https://example.org/?tags=a|b", "https://example.org/a[1]", "https://example.org/100%", "https://example.org/?q={a}^"}) {
+            assertTrue(link, ReaderDocument.capturable(link));
+            assertEquals(link, ReaderDocument.sharedLink("Read " + link));
+        }
+        assertTrue(ReaderDocument.capturable("https://example.org/?q=`a`"));
+        assertTrue(ReaderDocument.capturedFrom("https://example.org/a%7Cb?q=c|d", "https://example.org/a|b?q=c|d"));
+        assertFalse(ReaderDocument.capturedFrom("https://example.org/?q=a|b", "https://example.org/?q=a|c"));
+        assertFalse(ReaderDocument.webUrl("https://example.org\\@example.com/a|b"));
+        assertFalse(ReaderDocument.webUrl("https://reader@example.org/a|b"));
+        assertFalse(ReaderDocument.webUrl("https://example|org/a"));
+    }
+
+    @Test public void aNewCopyKeepsTheLinksThatLedToTheOldOne() throws Exception {
+        JSONObject copy = new JSONObject().put("title", "New");
+        ReaderDocument.keepLinks(new JSONObject("{\"title\":\"Old\",\"linkedFrom\":\"https://t.co/AbC123\",\"fromPosts\":[\"status:1\"]}"), copy);
+        assertEquals("https://t.co/AbC123", copy.getString("linkedFrom"));
+        assertEquals("status:1", copy.getJSONArray("fromPosts").getString(0));
+        assertEquals("New", copy.getString("title"));
+    }
+
     @Test public void onlySecureLinksOpenForCapture() {
         assertTrue(ReaderDocument.capturable("https://x.com/alice/status/1"));
         assertTrue(ReaderDocument.capturable("https://writer.substack.com/p/a-post"));
@@ -707,6 +744,17 @@ public final class ReaderDocumentTest {
         assertEquals("Old İstanbul cats", ReaderDocument.findText(doc, "CATS"));
     }
 
+    @Test public void aSearchIgnoresTheCaseOfEveryAlphabet() {
+        List<String> texts = Arrays.asList("Un CAF\u00C9 noir", "Heat to 300 \u212Aelvin", "The Congre\u017Fs of 1789", "\u041A\u043E\u0442 sleeps", "A Bananana Boat");
+        assertEquals("Un CAF\u00C9 noir", ReaderDocument.findText(texts, "caf\u00E9"));
+        assertEquals("Un CAF\u00C9 noir", ReaderDocument.findText(texts, "NOIR"));
+        assertEquals("Heat to 300 \u212Aelvin", ReaderDocument.findText(texts, "300 kelvin"));
+        assertEquals("The Congre\u017Fs of 1789", ReaderDocument.findText(texts, "CONGRESS"));
+        assertEquals("\u041A\u043E\u0442 sleeps", ReaderDocument.findText(texts, "\u043A\u043E\u0442"));
+        assertEquals("A Bananana Boat", ReaderDocument.findText(texts, "anana boat"));
+        assertNull(ReaderDocument.findText(texts, "cafe"));
+    }
+
     @Test public void aMatchInALongParagraphShowsOnlyTheWordsAroundIt() throws Exception {
         String before = "Words that come well before the match keep going for a while so the paragraph gets long enough to be cut, ";
         String after = " and then the paragraph carries on with more words after it until it is far too long to show whole in one row.";
@@ -763,5 +811,19 @@ public final class ReaderDocumentTest {
         assertEquals(3, ReaderDocument.readMinutes(new JSONObject().put("blocks", new JSONArray().put(text(japanese)))));
         assertEquals(5, ReaderDocument.readMinutes(new JSONObject().put("blocks", new JSONArray().put(text(japanese))
             .put(text(String.join(" ", Collections.nCopies(400, "word")))))));
+    }
+
+    @Test public void onlyWhatHoldsALetterOrANumberCountsAsAWordOfTheReadTime() throws Exception {
+        // Each line holds 5 words: don't, 42, naïve, ½ and Привет. The dash, the dots and the emoji hold none.
+        String line = "don't — 42 ... naïve\u00a0½\nПривет 🙂 ";
+        // 100 lines are 500 words, 2.5 minutes at 200 a minute, which rounds up. 99 lines are 495, which rounds down.
+        assertEquals(3, ReaderDocument.readMinutes(new JSONObject().put("blocks", new JSONArray().put(text(String.join("", Collections.nCopies(100, line)))))));
+        assertEquals(2, ReaderDocument.readMinutes(new JSONObject().put("blocks", new JSONArray().put(text(String.join("", Collections.nCopies(99, line)))))));
+    }
+
+    @Test public void aWordJoinedToChineseCountsBesideItsCharacters() throws Exception {
+        // 2 characters at 500 a minute and one word at 200, so 0.009 of a minute a line: 278 lines pass 2.5 minutes, 277 don't.
+        assertEquals(3, ReaderDocument.readMinutes(new JSONObject().put("blocks", new JSONArray().put(text(String.join(" ", Collections.nCopies(278, "漢字web")))))));
+        assertEquals(2, ReaderDocument.readMinutes(new JSONObject().put("blocks", new JSONArray().put(text(String.join(" ", Collections.nCopies(277, "漢字web")))))));
     }
 }

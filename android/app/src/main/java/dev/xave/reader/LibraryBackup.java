@@ -1,5 +1,6 @@
 package dev.xave.reader;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -83,19 +84,22 @@ final class LibraryBackup {
                 if (parse(new String(bytes, StandardCharsets.UTF_8)) == null) continue;
                 total = count(total, bytes.length, TOTAL_BYTES);
                 entries = count(entries);
-                put(zip, "library/" + article.getName(), bytes, article.lastModified());
+                ZipEntry entry = new ZipEntry("library/" + article.getName());
+                long saved = article.lastModified();
+                if (saved > 0) entry.setTime(saved);
+                put(zip, entry, bytes);
                 Float position = positions.get(article.getName());
                 if (position != null && position > 0 && position <= 1) {
                     byte[] progress = position.toString().getBytes(StandardCharsets.UTF_8);
                     entries = count(entries);
                     total = count(total, progress.length, TOTAL_BYTES);
-                    put(zip, "position/" + article.getName(), progress, 0);
+                    put(zip, new ZipEntry("position/" + article.getName()), progress);
                 }
                 for (Map.Entry<String, InputStream> image : pictures.entrySet()) {
                     byte[] picture = readImage(image.getValue());
                     entries = count(entries);
                     total = count(total, picture.length, TOTAL_BYTES);
-                    put(zip, "images/" + DocumentFiles.images(article).getName() + "/" + image.getKey(), picture, 0);
+                    put(zip, Epub.media("images/" + DocumentFiles.images(article).getName() + "/" + image.getKey(), new ByteArrayInputStream(picture)), picture);
                 }
                 written++;
             } finally {
@@ -112,7 +116,7 @@ final class LibraryBackup {
                 if (parse(new String(bytes, StandardCharsets.UTF_8)) == null) continue;
                 total = count(total, bytes.length, TOTAL_BYTES);
                 entries = count(entries);
-                put(zip, "notes/" + note.getName(), bytes, 0);
+                put(zip, new ZipEntry("notes/" + note.getName()), bytes);
                 File figures = Highlights.figures(Highlights.dir(root), note.getName());
                 File[] files = figures.listFiles();
                 if (files != null) for (File image : files) {
@@ -121,11 +125,11 @@ final class LibraryBackup {
                     byte[] picture = Files.readAllBytes(image.toPath());
                     if (picture.length > ImageDownloads.MAX_IMAGE_BYTES) throw new TooBig("An image is too large to back up.");
                     total = count(total, picture.length, TOTAL_BYTES);
-                    put(zip, "notes/" + figures.getName() + "/" + image.getName(), picture, 0);
+                    put(zip, Epub.media("notes/" + figures.getName() + "/" + image.getName(), new ByteArrayInputStream(picture)), picture);
                 }
             }
         }
-        put(zip, COMPLETE, new byte[0], 0);
+        put(zip, new ZipEntry(COMPLETE), new byte[0]);
         zip.finish();
         return written;
     }
@@ -332,7 +336,8 @@ final class LibraryBackup {
     }
 
     private static byte[] readImage(InputStream in) throws Exception {
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        // Sized for the file, so a large image isn't copied each time the buffer grows.
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream(in.available());
         byte[] buffer = new byte[65536];
         for (int n; (n = in.read(buffer)) != -1; ) {
             if (bytes.size() + n > ImageDownloads.MAX_IMAGE_BYTES) throw new TooBig("An image is too large to back up.");
@@ -341,9 +346,7 @@ final class LibraryBackup {
         return bytes.toByteArray();
     }
 
-    private static void put(ZipOutputStream zip, String name, byte[] bytes, long time) throws Exception {
-        ZipEntry entry = new ZipEntry(name);
-        if (time > 0) entry.setTime(time);
+    private static void put(ZipOutputStream zip, ZipEntry entry, byte[] bytes) throws Exception {
         zip.putNextEntry(entry);
         zip.write(bytes);
         zip.closeEntry();

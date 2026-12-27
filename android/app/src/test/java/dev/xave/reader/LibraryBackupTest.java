@@ -103,6 +103,24 @@ public final class LibraryBackupTest {
         assertArrayEquals(new byte[]{6}, Files.readAllBytes(new File(restoredImages, "1.mp4").toPath()));
     }
 
+    @Test public void aBackupCompressesDrawingsButNotPhotos() throws Exception {
+        File library = folder.newFolder("source", "library");
+        File article = new File(library, A + ".json");
+        DocumentFiles.writeAtomic(article, doc("Article").toString());
+        File images = DocumentFiles.images(article);
+        images.mkdirs();
+        Files.write(new File(images, "0.jpg").toPath(), new byte[1000]);
+        Files.write(new File(images, "1.svg").toPath(), new byte[1000]);
+        ByteArrayOutputStream backup = new ByteArrayOutputStream();
+        LibraryBackup.write(library.getParentFile(), backup);
+
+        Map<String, Integer> methods = new HashMap<>();
+        ZipInputStream zip = new ZipInputStream(asInput(backup));
+        for (ZipEntry entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) methods.put(new File(entry.getName()).getName(), entry.getMethod());
+        assertEquals(ZipEntry.STORED, (int) methods.get("0.jpg"));
+        assertEquals(ZipEntry.DEFLATED, (int) methods.get("1.svg"));
+    }
+
     @Test public void anArticleUpdatedDuringABackupIsBackedUpWithTheImagesItNames() throws Exception {
         File library = folder.newFolder("source", "library");
         File article = new File(library, A + ".json");

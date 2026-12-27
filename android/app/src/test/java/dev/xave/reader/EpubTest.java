@@ -99,7 +99,10 @@ public final class EpubTest {
         assertEquals(ZipEntry.STORED, head.getMethod());
         Map<String, byte[]> entries = new LinkedHashMap<>();
         entries.put(head.getName(), bytes(zip));
-        for (ZipEntry entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) entries.put(entry.getName(), bytes(zip));
+        for (ZipEntry entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
+            entries.put(entry.getName(), bytes(zip));
+            if (entry.getName().endsWith("0.jpg")) assertEquals(ZipEntry.STORED, entry.getMethod());
+        }
         assertEquals("application/epub+zip", new String(entries.get("mimetype"), StandardCharsets.US_ASCII));
 
         String opfPath = elements(xml(entries.get("META-INF/container.xml")), "rootfile").get(0).getAttribute("full-path");

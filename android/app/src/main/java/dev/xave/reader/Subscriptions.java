@@ -90,7 +90,7 @@ final class Subscriptions {
             Arrays.fill(bytes, start, end, (byte)' ');
         }
         Reader xml = new InputStreamReader(new ByteArrayInputStream(bytes), StandardCharsets.UTF_8);
-        URI base = URI.create(url);
+        URI base = ReaderDocument.uri(url);
         Set<String> stories = new LinkedHashSet<>();
         SAXParserFactory factory = SAXParserFactory.newInstance();
         factory.setNamespaceAware(true);

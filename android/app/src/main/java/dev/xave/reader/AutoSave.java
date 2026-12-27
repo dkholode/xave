@@ -11,6 +11,7 @@ final class AutoSave {
     private static final int STEADY_POLLS = 2;
     // X loads a thread's next posts only after a scroll reaches them, so a thread gets longer to show more.
     private static final int THREAD_STEADY_POLLS = 3;
+    private static final int BEFORE_LOAD_STEADY_POLLS = 4;
     private static final long TIMEOUT_MS = 20000;
     private static final long THREAD_TIMEOUT_MS = 60000;
     private static final long THREAD_LIMIT_MS = 180000;
@@ -25,6 +26,7 @@ final class AutoSave {
     private int steady;
     private long counted;
     private boolean thread;
+    private boolean loaded;
 
     AutoSave(long now) { this(now, false); }
 
@@ -57,14 +59,20 @@ final class AutoSave {
         String current = found.optBoolean("refused") ? "refused" : article ? "article " + found.optInt("articleLength")
             : thread ? found.optBoolean("below") || found.optBoolean("loading") && now < grown + LOADING_SIGN_MS ? null : "thread " + found.optInt("posts")
             : found.optBoolean("linked") ? "post" : null;
+        boolean complete = importing || found.optBoolean("loaded", true);
+        if (complete && !loaded) restartCount();
+        loaded = complete;
         if (!found.optBoolean("hold")) {
             if (current == null || !current.equals(shape)) { steady = 0; counted = now; }
             else if (!thread || now >= counted + 400) { steady++; counted = now; }
             shape = current;
         }
+        if (!loaded) return steady >= BEFORE_LOAD_STEADY_POLLS ? Step.SAVE : Step.WAIT;
         // Past the deadline, capture anyway: it saves a page that never settled, or its error says what is missing.
         if (thread) return steady >= THREAD_STEADY_POLLS || now >= progress + THREAD_TIMEOUT_MS || now >= start + THREAD_LIMIT_MS
             ? Step.SAVE : Step.SCROLL;
         return steady >= STEADY_POLLS || now >= start + TIMEOUT_MS ? Step.SAVE : Step.WAIT;
     }
+
+    void restartCount() { shape = null; }
 }

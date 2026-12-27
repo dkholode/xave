@@ -54,6 +54,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import org.json.JSONTokener;
 import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -66,7 +67,6 @@ import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Base64;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
@@ -107,8 +107,11 @@ public class MainActivity extends Activity {
     // Whether the reader has scrolled to the saved reading position. Until then its scroll is not the reading position.
     private boolean positioned;
     private int restoredScroll = -1;
+    private static final String DOCUMENT = "https://offline.xave.invalid/?";
     // Counts reader loads, so a reload's position isn't restored by the previous load's late callback.
     private int documentLoads;
+    private int documentShown;
+    private boolean reloadOnceShown;
     private File currentFile;
     private WebView sourceBrowser;
     private String sourceUrl;
@@ -124,12 +127,15 @@ public class MainActivity extends Activity {
     // one that outlives its screen finishes.
     private static final ExecutorService files = Executors.newSingleThreadExecutor();
     private static final LibraryIndex index = new LibraryIndex();
+    // Title searches run apart from io, where a restore can hold them up and they would hold up the item you open.
+    private static final ExecutorService titles = Executors.newSingleThreadExecutor();
     // Held while deleting, restoring, or rewriting an article, so a deleted save never comes back and a retry never
     // publishes into the middle of a restore.
     private static final Object deleting = DocumentFiles.changing;
     private boolean pageFailed;
     private boolean foreground;
     private boolean pollHeld;
+    private boolean anyPageFinished;
     // Orphaned images come only from a process that died mid-capture, so one check per process is enough.
     private static boolean orphansChecked;
     private volatile int generation;
@@ -148,7 +154,7 @@ public class MainActivity extends Activity {
     // Background saves can insert articles above the row we want to return to.
     private String libraryAnchor;
     private int libraryTop;
-    // Bumped for each search, so a slower search of the saved text drops its results once you type more.
+    // Bumped for each search, so a slower one drops its results once you type more.
     private volatile int searchRun;
     // Deleted items Undo can bring back, while the library you deleted them from shows.
     private List<File> trashed;
@@ -298,6 +304,7 @@ public class MainActivity extends Activity {
                             edit.remove("position:" + name).remove("updated:" + name);
                         }
                         DocumentFiles.removeOrphanImages(getFilesDir());
+                        stills().removeOrphans(getFilesDir());
                     }
                     edit.apply();
                 } catch (Exception ignored) { }
@@ -428,6 +435,7 @@ public class MainActivity extends Activity {
 
     private void importLocal(java.util.concurrent.Callable<File> action, String failure) {
         int token = generation;
+        checkShared = false;
         Toast.makeText(this, "Saving offline…", Toast.LENGTH_SHORT).show();
         captures.execute(() -> {
             try {
@@ -618,6 +626,7 @@ public class MainActivity extends Activity {
                         edit.remove("position:" + file.getName()).remove("updated:" + file.getName());
                     } catch (Exception ignored) { }
                 }
+                stills().removeOrphans(getFilesDir());
             }
             edit.apply();
         });
@@ -633,13 +642,14 @@ public class MainActivity extends Activity {
         top.addView(icon("⋮", "More options", v -> popup(v, new String[]{"Notes", "Search", "Select", "Following",
                 "Import", "Library files", "Settings"}, which -> {
             if (which == 0) showNotes();
-            else if (which == 1) { search.setVisibility(View.VISIBLE); search.requestFocus(); }
+            else if (which == 1) { search.setVisibility(View.VISIBLE); search.requestFocus(); readTitles(); }
             else if (which == 2) startSelection(null);
             else if (which == 3) UpdateJob.manage(this);
             else if (which == 4) popup(v, new String[]{"Import X bookmarks", "Import PDF"}, item -> {
                 if (item == 0) showBookmarks();
-                else startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                    .addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf"), 72);
+                else try { startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf"), 72); }
+                catch (android.content.ActivityNotFoundException e) { error("This device has no file picker."); }
             });
             else if (which == 5) popup(v, new String[]{"Send library", "Back up library", "Restore from backup"}, item -> {
                 if (item == 0) sendLibrary();
@@ -685,7 +695,7 @@ public class MainActivity extends Activity {
         search.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) { }
             @Override public void onTextChanged(CharSequence text, int start, int before, int count) { }
-            @Override public void afterTextChanged(android.text.Editable text) { filter = text.toString().trim(); fillLibrary(); }
+            @Override public void afterTextChanged(android.text.Editable text) { filter = text.toString().trim(); searchTitles(); }
         });
         screen.addView(search);
         libraryEntries = new LinearLayout(this);
@@ -714,20 +724,56 @@ public class MainActivity extends Activity {
 
     /** Rebuilds only the list, so a save finishing in the background shows up without clearing a link you are typing. */
     private void fillLibrary() {
+        List<File> shown = new ArrayList<>(), rest = new ArrayList<>();
+        int run = ++searchRun;
+        fillLibrary(run, matchTitles(run, filter, getPreferences(0).getBoolean("unreadOnly", false), shown, rest), shown, rest);
+    }
+
+    /** Fills the list for a letter you typed, off the screen's thread, so typing never waits for a big library. */
+    private void searchTitles() {
+        if (filter.isEmpty()) { fillLibrary(); return; }
+        int run = ++searchRun;
+        String query = filter;
+        boolean unread = getPreferences(0).getBoolean("unreadOnly", false);
+        titles.execute(() -> {
+            if (run != searchRun) return;
+            List<File> shown = new ArrayList<>(), rest = new ArrayList<>();
+            File[] files = matchTitles(run, query, unread, shown, rest);
+            runOnUiThread(() -> { if (run == searchRun && "library".equals(mode)) fillLibrary(run, files, shown, rest); });
+        });
+    }
+
+    /** Has the index read every row while you reach for the first letter, which then only checks them. */
+    private void readTitles() {
+        int run = searchRun;
+        titles.execute(() -> {
+            if (run != searchRun) return;
+            for (File file : newestFirst(library())) {
+                if (run != searchRun) return;
+                index.titled(file, "");
+            }
+        });
+    }
+
+    /** Sorts the library into shown, whose titles match query, and rest, and returns all of it. Stops early once run is over. */
+    private File[] matchTitles(int run, String query, boolean unread, List<File> shown, List<File> rest) {
+        File[] files = newestFirst(library());
+        for (File file : files) {
+            if (run != searchRun) break;
+            if (unread && "Read".equals(readState(file))) continue;
+            if (query.isEmpty() || index.titled(file, query)) shown.add(file); else rest.add(file);
+        }
+        return files;
+    }
+
+    private void fillLibrary(int run, File[] files, List<File> shown, List<File> rest) {
         boolean unread = getPreferences(0).getBoolean("unreadOnly", false);
         if (libraryRows != null) {
             if (!filter.equals(libraryRows.query) || unread != libraryRows.unread) libraryAnchor = null;
             else if (libraryAnchor == null) rememberLibraryScroll();
         }
         libraryEntries.removeAllViews();
-        int run = ++searchRun;
-        File[] files = newestFirst(library());
         String query = filter;
-        List<File> shown = new ArrayList<>(), rest = new ArrayList<>();
-        for (File file : files) {
-            if (unread && "Read".equals(readState(file))) continue;
-            if (query.isEmpty() || index.titled(file, query)) shown.add(file); else rest.add(file);
-        }
         TextView title = heading(!query.isEmpty() ? "Matches · " + shown.size() + " of " + files.length
             : unread ? "Unread · " + shown.size() + " of " + files.length : "Saved · " + files.length, files.length > 0, unread);
         TextView empty = null;
@@ -884,7 +930,7 @@ public class MainActivity extends Activity {
                 });
             } else {
                 box = null;
-                row.setOnClickListener(v -> openSaved(file, query));
+                row.setOnClickListener(v -> openSaved(file, query == null ? null : MainActivity.this.filter));
                 row.setOnLongClickListener(v -> { startSelection(file); return true; });
             }
             LinearLayout text = new LinearLayout(MainActivity.this);
@@ -1075,17 +1121,17 @@ public class MainActivity extends Activity {
         load(file, find);
     }
 
-    private void load(File file, String find) { load(file, find, null); }
+    private void load(File file, String find) { load(file, find, null, false); }
 
-    private void load(File file, String find, Runnable navigate) {
+    private void load(File file, String find, Runnable navigate, boolean returning) {
         int token = generation;
-        boolean light = !dark;
+        boolean light = !dark, resumes = returning || find != null || pendingHighlight != null || resumes(file);
         io.execute(() -> {
             try {
                 // Checked before reading, so a save that finishes its images in between still counts as downloading.
                 boolean pending = savingImages.contains(file.getName());
                 JSONObject doc = readSavedDocument(file);
-                Map<String, ReaderDocument.Picture> pictures = pictures(doc, file, light);
+                Map<String, ReaderDocument.Picture> pictures = pictures(doc, file, light, resumes);
                 Marked marked = marked(notes(), doc, file.getName());
                 runOnUiThread(() -> {
                     if (token != generation || isFinishing()) return;
@@ -1093,7 +1139,13 @@ public class MainActivity extends Activity {
                     showReader(doc, file, pictures, false, pending, find, marked);
                 });
             } catch (Exception e) {
-                runOnUiThread(() -> { if (token == generation) { busy = false; pendingHighlight = null; error("Couldn't open this item."); } });
+                runOnUiThread(() -> { if (token == generation) {
+                    busy = false;
+                    pendingHighlight = null;
+                    // Opening it ended the search you were typing.
+                    if ("library".equals(mode)) fillLibrary();
+                    error("Couldn't open this item.");
+                } });
             }
         });
     }
@@ -1135,8 +1187,13 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (token != generation || isFinishing()) return;
                 if (saved == null) {
-                    if (LocalImport.isPdf(target)) importLocal(() -> LocalImport.remotePdf(this, target), PDF_FAILED);
-                    else openOnline(target);
+                    if (LocalImport.isPdf(target)) {
+                        busy = false;
+                        saving.add(key);
+                        importLocal(() -> {
+                            try { return LocalImport.remotePdf(this, target); } finally { saving.remove(key); }
+                        }, PDF_FAILED);
+                    } else openOnline(target);
                     return;
                 }
                 load(saved, null);
@@ -1154,7 +1211,7 @@ public class MainActivity extends Activity {
     private File findSaved(String key, boolean includeShortLink) {
         for (File file : newestFirst(library())) {
             try {
-                if (ReaderDocument.keys(DocumentFiles.summary(file), includeShortLink).contains(key)) return file;
+                if (index.keys(file, includeShortLink).contains(key)) return file;
             } catch (Exception ignored) { }
         }
         return null;
@@ -1172,7 +1229,7 @@ public class MainActivity extends Activity {
     private Set<String> storedKeys() {
         Set<String> keys = new HashSet<>();
         for (File file : newestFirst(library())) {
-            try { keys.addAll(ReaderDocument.keys(DocumentFiles.summary(file), true)); } catch (Exception ignored) { }
+            try { keys.addAll(index.keys(file, true)); } catch (Exception ignored) { }
         }
         return keys;
     }
@@ -1224,9 +1281,18 @@ public class MainActivity extends Activity {
             @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 if (view != browser) return;
                 pageFailed = false;
+                if (!anyPageFinished) ui.removeCallbacks(poll);
+                if (autoSave != null) autoSave.restartCount();
                 if ("online".equals(mode)) status.setText("Loading…");
             }
+            @Override public void onPageCommitVisible(WebView view, String shown) {
+                if (!anyPageFinished && !ReaderDocument.xHost(Uri.parse(shown).getHost())) ready(view, view.getUrl());
+            }
             @Override public void onPageFinished(WebView view, String loaded) {
+                if (view == browser) anyPageFinished = true;
+                ready(view, loaded);
+            }
+            private void ready(WebView view, String loaded) {
                 // A failed load still finishes, so keep its error message instead of polling for posts.
                 if (!"online".equals(mode) || view != browser || pageFailed) return;
                 // A short link can land on a post that an earlier capture is still saving.
@@ -1267,6 +1333,7 @@ public class MainActivity extends Activity {
             }
         });
         screen.addView(browser, new LinearLayout.LayoutParams(-1, 0, 1));
+        anyPageFinished = resumed != null;
         if (resumed == null) browser.loadUrl(video == null ? url : "https://www.youtube.com/watch?v=" + video);
         else {
             browser.onResume();
@@ -1283,11 +1350,17 @@ public class MainActivity extends Activity {
         if ("import".equals(mode) && browser != null) { pollImport(); return; }
         if (!"online".equals(mode) || browser == null) return;
         WebView page = browser;
+        boolean finished = anyPageFinished;
         // Injected on every poll so the count follows you to another post; on the same post the collector keeps its posts.
         if (!busy && !pageFailed) page.evaluateJavascript(collector + "\nwindow.__xaveCollector.summary(" + System.currentTimeMillis() + ")", result -> {
             if (page != browser || busy || pageFailed) return;
             try {
                 JSONObject found = new JSONObject(result);
+                if (finished) found.put("loaded", true);
+                else if (found.optBoolean("early") || found.optBoolean("loaded")) {
+                    if (autoSave != null) autoSave.restartCount();
+                    return;
+                }
                 int posts = found.getInt("posts");
                 status.setText(found.getBoolean("article") ? "Article loaded"
                     : posts > 0 ? posts + (posts == 1 ? " post loaded" : " posts loaded")
@@ -1389,8 +1462,7 @@ public class MainActivity extends Activity {
             if (earlier != null) {
                 try {
                     before = readSavedDocument(earlier);
-                    JSONArray posts = before.optJSONArray("fromPosts");
-                    if (posts != null && replaces != null) doc.put("fromPosts", posts);
+                    if (replaces != null) ReaderDocument.keepLinks(before, doc);
                     // Stored with the text, so images a save stopped by Android still lacks get these names on a retry.
                     ImageDownloads.plan(doc, before);
                 } catch (Exception ignored) { }
@@ -1474,7 +1546,7 @@ public class MainActivity extends Activity {
                         ui.post(() -> Toast.makeText(app, "Couldn't finish replacing the old copy.", Toast.LENGTH_LONG).show());
                     }
                 }
-                Map<String, ReaderDocument.Picture> pictures = opened.get() ? null : pictures(saved, file, light);
+                Map<String, ReaderDocument.Picture> pictures = opened.get() ? null : pictures(saved, file, light, resumes(file));
                 savingImages.remove(file.getName());
                 runOnUiThread(() -> {
                     MainActivity now = onScreen.get();
@@ -1603,13 +1675,19 @@ public class MainActivity extends Activity {
                 }
                 return false;
             }
+            @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                if (view != browser) return;
+                pageFailed = false;
+                if ("bookmarks".equals(mode)) status.setText("Loading bookmarks…");
+            }
             @Override public void onPageFinished(WebView view, String url) {
-                if (!"bookmarks".equals(mode) || view != browser) return;
+                if (!"bookmarks".equals(mode) || view != browser || pageFailed) return;
                 CookieManager.getInstance().flush();
                 pollStatus();
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError e) {
-                if (request.isForMainFrame() && view == browser) status.setText("Couldn't load page");
+                if (!request.isForMainFrame() || view != browser) return;
+                pageFailed = true; status.setText("Couldn't load page");
             }
             @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
                 return renderGone(view);
@@ -1626,7 +1704,7 @@ public class MainActivity extends Activity {
     private void pollBookmarks() {
         WebView page = browser;
         page.evaluateJavascript(collector + "\nwindow.__xaveCollector.bookmarks()", result -> {
-            if (page != browser || choices.getVisibility() == View.VISIBLE) return;
+            if (page != browser || pageFailed || choices.getVisibility() == View.VISIBLE) return;
             try {
                 JSONArray found = new JSONArray((String) new JSONTokener(result).nextValue());
                 for (int i = 0; i < found.length(); i++) {
@@ -2204,7 +2282,7 @@ public class MainActivity extends Activity {
             JSONObject doc;
             try { doc = readSavedDocument(target); } catch (Exception e) { doc = null; }
             JSONObject saved = doc;
-            Map<String, ReaderDocument.Picture> pictures = doc == null ? null : pictures(doc, target, light);
+            Map<String, ReaderDocument.Picture> pictures = doc == null ? null : pictures(doc, target, light, resumes(target));
             runOnUiThread(() -> {
                 if (token != generation || isFinishing()) return;
                 if (saved == null) { showLibrary(); return; }
@@ -2392,14 +2470,16 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Each stored image's pixel size, the first frame of an animated one, and, when light is set, the factor that
-     * whitens its off-white paper, plus the address of each stored GIF clip. It decodes image files the first time, so it
-     * runs off the UI thread.
+     * Each stored image's pixel size, the address of an animated one's first frame, and, when light is set, the factor
+     * that whitens its off-white paper, plus the address of each stored GIF clip. It decodes image files the first time,
+     * so it runs off the UI thread. resumes draws the first frames now instead of when the page asks for them: the page
+     * goes to its place once it has every image, and would show its top until then.
      */
-    private Map<String, ReaderDocument.Picture> pictures(JSONObject doc, File file, boolean light) {
+    private Map<String, ReaderDocument.Picture> pictures(JSONObject doc, File file, boolean light, boolean resumes) {
         Map<String, ReaderDocument.Picture> pictures = new HashMap<>();
         File images = DocumentFiles.images(file);
         ImageSizes sizes = new ImageSizes(new File(new File(getCacheDir(), "sizes"), file.getName()));
+        Stills stills = stills();
         JSONArray blocks = doc.optJSONArray("blocks");
         for (int i = 0; blocks != null && i < blocks.length(); ++i) {
             JSONObject block = blocks.optJSONObject(i);
@@ -2413,9 +2493,10 @@ public class MainActivity extends Activity {
             if (size == null) sizes.put(image, size = measure(image.getPath(), light));
             // BitmapFactory reads no SVG, and AVIF only on newer Android, so those keep the size the page gave them.
             boolean measured = size.width > 0 && size.height > 0;
-            String still = name.endsWith(".gif") || name.endsWith(".webp") ? stillFrame(image.getPath(), size.width) : null;
+            boolean animated = (name.endsWith(".gif") || name.endsWith(".webp")) && (stills.has(image) || animated(image));
+            if (animated && resumes) try { stills.open(image).close(); } catch (IOException ignored) { }
             pictures.put(name, new ReaderDocument.Picture("images/" + name, measured ? size.width : block.optInt("width"),
-                measured ? size.height : block.optInt("height"), Math.max(1, size.lift), still));
+                measured ? size.height : block.optInt("height"), Math.max(1, size.lift), animated ? "images/" + name + "?still" : null));
         }
         sizes.save();
         return pictures;
@@ -2447,22 +2528,28 @@ public class MainActivity extends Activity {
         return new ImageSizes.Size(size.outWidth, size.outHeight, lift);
     }
 
-    /** An animated image's first frame as a PNG address, at most about 1200 pixels wide, or null for a still image. */
-    private static String stillFrame(String path, int width) {
+    private Stills stills() { return new Stills(new File(getCacheDir(), "stills"), MainActivity::firstFrame); }
+
+    private static boolean animated(File image) {
+        try (InputStream in = new BufferedInputStream(new FileInputStream(image))) { return ReaderDocument.animated(in); }
+        catch (IOException e) { return false; }
+    }
+
+    /** An animated image's first frame as a PNG, at most about 1200 pixels wide, or null when it can't be decoded. */
+    private static byte[] firstFrame(File image) {
         Bitmap frame = null;
         // Without a frame the image shows as saved, moving, so a decode failure costs stillness, not the image.
         try {
-            try (InputStream in = new BufferedInputStream(new FileInputStream(path))) {
-                if (!ReaderDocument.animated(in)) return null;
-            }
             BitmapFactory.Options sample = new BitmapFactory.Options();
-            sample.inSampleSize = Integer.highestOneBit(Math.max(1, width / 1200));
-            frame = BitmapFactory.decodeFile(path, sample);
+            sample.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(image.getPath(), sample);
+            sample.inJustDecodeBounds = false;
+            sample.inSampleSize = Integer.highestOneBit(Math.max(1, sample.outWidth / 1200));
+            frame = BitmapFactory.decodeFile(image.getPath(), sample);
             if (frame == null) return null;
             ByteArrayOutputStream png = new ByteArrayOutputStream();
-            frame.compress(Bitmap.CompressFormat.PNG, 100, png);
-            return "data:image/png;base64," + Base64.getEncoder().encodeToString(png.toByteArray());
-        } catch (Exception | OutOfMemoryError e) {
+            return frame.compress(Bitmap.CompressFormat.PNG, 100, png) ? png.toByteArray() : null;
+        } catch (OutOfMemoryError e) {
             return null;
         } finally {
             if (frame != null) frame.recycle();
@@ -2490,7 +2577,7 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (token != generation || isFinishing()) return;
                 if (saved == null || saved.equals(currentFile)) { busy = false; askToOpen(link); return; }
-                load(saved, null, this::rememberVisit);
+                load(saved, null, this::rememberVisit, false);
             });
         });
     }
@@ -2524,7 +2611,7 @@ public class MainActivity extends Activity {
             trail.remove(trail.size() - 1);
             if (zoom == visit.getInt("zoom") && browser.getWidth() == visit.getInt("width"))
                 returnY = visit.getInt("offset");
-        });
+        }, true);
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
@@ -2626,6 +2713,7 @@ public class MainActivity extends Activity {
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 String name = storedFile(request.getUrl());
                 if (name == null) return null;
+                if ("still".equals(request.getUrl().getQuery())) return new WebResourceResponse("image/png", null, stills().openWhenRead(new File(images, name)));
                 try { return new WebResourceResponse(ReaderDocument.fileType(name), null, new FileInputStream(new File(images, name))); }
                 catch (Exception e) { return null; }
             }
@@ -2643,13 +2731,19 @@ public class MainActivity extends Activity {
                 followLink(link);
                 return true;
             }
-            @Override public void onPageFinished(WebView view, String url) {
-                if (view != browser) return;
+            @Override public void onPageCommitVisible(WebView view, String url) {
+                if (view != browser || earlierLoad(url)) return;
+                documentShown = documentLoads;
+                if (reloadOnceShown) { reloadOnceShown = false; loadDocument(); return; }
                 int load = documentLoads;
-                int restoreY = readerRestoreY;
-                readerRestoreY = -1;
-                String find = pendingFind;
-                pendingFind = null;
+                view.postVisualStateCallback(0, new WebView.VisualStateCallback() {
+                    @Override public void onComplete(long requestId) { returnOnceTallEnough(view, load, 40); }
+                });
+            }
+            @Override public void onPageFinished(WebView view, String url) {
+                // WebView also calls this for a load that a newer one cancelled, and can then name the earlier address for the newer.
+                if (view != browser || earlierLoad(url) && documentShown != documentLoads) return;
+                int load = documentLoads;
                 view.postVisualStateCallback(0, new WebView.VisualStateCallback() {
                     int waits;
                     @Override public void onComplete(long requestId) {
@@ -2657,7 +2751,11 @@ public class MainActivity extends Activity {
                         // Right after Xave is installed or updated, the page can be drawn before it has a height, and
                         // scrolling then lands at the top, which would be saved as where you are.
                         if (view.getContentHeight() == 0 && waits++ < 40) { view.postDelayed(() -> onComplete(requestId), 50); return; }
-                        if (restoreY >= 0) {
+                        int restoreY = readerRestoreY;
+                        readerRestoreY = -1;
+                        String find = pendingFind;
+                        pendingFind = null;
+                        if (restoreY >= 0 && !positioned) {
                             view.scrollTo(0, restoreY);
                             positioned = !foundOpen;
                             updateReadingProgress();
@@ -2665,11 +2763,11 @@ public class MainActivity extends Activity {
                         }
                         // Opened from a search, so it goes to the first match instead of where you left off.
                         if (find != null) {
-                            foundOpen = true;
+                            foundOpen = true; positioned = false;
                             startFind(find);
                             return;
                         }
-                        if (view.getScrollY() == 0) restoreScroll(file);
+                        if (!positioned && view.getScrollY() == 0) restoreScroll(file);
                         positioned = true;
                         updateReadingProgress();
                     }
@@ -2678,6 +2776,7 @@ public class MainActivity extends Activity {
         });
         browser.setOnScrollChangeListener((view,x,y,oldX,oldY) -> {
             if (y != oldY) saved.setText("");
+            if (y > 0 && !positioned && !foundOpen && pendingFind == null && documentShown == documentLoads) { readerRestoreY = -1; positioned = true; }
             if (foundOpen && foundFrom >= 0 && Math.abs(y - foundFrom) > dp(8)) { foundOpen = false; positioned = true; }
             updateReadingProgress();
         });
@@ -2717,6 +2816,7 @@ public class MainActivity extends Activity {
         highlightBar.setGravity(Gravity.CENTER_VERTICAL);
         highlightBar.setVisibility(View.GONE);
         footer.addView(highlightBar, new LinearLayout.LayoutParams(0, -2, 1));
+        documentShown = documentLoads; reloadOnceShown = false;
         loadDocument();
         // The images finished between reading the save and showing it, so nothing else will show them.
         if (documentSaving && !savingImages.contains(file.getName())) showSavedImages(file, null);
@@ -2746,9 +2846,12 @@ public class MainActivity extends Activity {
             if (paper != shown) return;
             paper = null;
             restoreScroll(file);
+            positioned = documentShown == documentLoads && !foundOpen;
         });
         paper.show();
     }
+
+    private boolean resumes(File file) { return getPreferences(0).getFloat("position:" + file.getName(), 0) > 0; }
 
     private void restoreScroll(File file) {
         if (!reading(file) || browser == null) return;
@@ -2759,13 +2862,28 @@ public class MainActivity extends Activity {
         restoredScroll = position > 0 ? browser.getScrollY() : -1;
     }
 
+    private void returnOnceTallEnough(WebView view, int load, int waits) {
+        if (view != browser || load != documentLoads || readerRestoreY < 0 || positioned || foundOpen) return;
+        if (view.getContentHeight() * view.getScale() - view.getHeight() < readerRestoreY && waits > 0) {
+            view.postDelayed(() -> returnOnceTallEnough(view, load, waits - 1), 50);
+            return;
+        }
+        view.scrollTo(0, readerRestoreY);
+        readerRestoreY = -1;
+        positioned = true;
+        updateReadingProgress();
+    }
+
+    private boolean earlierLoad(String url) { return url.startsWith(DOCUMENT) && !url.equals(DOCUMENT + documentLoads); }
+
     private void loadDocument() {
+        if (documentShown != documentLoads) { reloadOnceShown = true; return; }
         // Right after a capture the reader keeps the loaded page with WebView timers paused, which can hold back
         // onPageFinished. A new save has no position to go back to, so where you scroll counts from the start.
         positioned = sourceBrowser != null && readerRestoreY < 0 && !getPreferences(0).contains("position:" + currentFile.getName());
         documentLoads++;
         touchedAt = -1;
-        browser.loadDataWithBaseURL("https://offline.xave.invalid/", ReaderDocument.html(document, dark, documentSaving, documentPictures::get, documentMarks, documentFigures), "text/html", "UTF-8", null);
+        browser.loadDataWithBaseURL(DOCUMENT + documentLoads, ReaderDocument.html(document, dark, documentSaving, documentPictures::get, documentMarks, documentFigures), "text/html", "UTF-8", null);
     }
 
     /** Puts message in the reader bar, with the hint after it. fades clears it after 3 seconds when there is no hint. */
@@ -2805,7 +2923,7 @@ public class MainActivity extends Activity {
         io.execute(() -> {
             JSONObject doc;
             try { doc = finished != null ? finished : readSavedDocument(file); } catch (Exception e) { return; }
-            Map<String, ReaderDocument.Picture> pictures = pictures(doc, file, light);
+            Map<String, ReaderDocument.Picture> pictures = pictures(doc, file, light, true);
             runOnUiThread(() -> {
                 if (!documentSaving || !reading(file)) return;
                 documentSaving = false;
@@ -2996,7 +3114,7 @@ public class MainActivity extends Activity {
         // Measuring the images decodes them, so it runs on io, as opening a save does. That also queues it behind a reader
         // still opening this save, as after a theme change, so the check below runs once that reader shows.
         io.execute(() -> {
-            Map<String, ReaderDocument.Picture> pictures = pictures(doc, file, light);
+            Map<String, ReaderDocument.Picture> pictures = pictures(doc, file, light, true);
             runOnUiThread(() -> {
                 // The saved copy can also have gained images from its first save, which runs before this on captures.
                 if (isDestroyed() || !"reader".equals(mode) || !file.equals(currentFile)
@@ -3098,18 +3216,24 @@ public class MainActivity extends Activity {
         io.execute(() -> {
             Marked marked = marked(dir, doc, file.getName());
             runOnUiThread(() -> {
-                if (document != doc || !"reader".equals(mode)) return;
+                if (document != doc || !reading(file)) return;
                 if (same(marked.text, documentMarks) && marked.figures.equals(documentFigures)) return;
                 documentMarks = marked.text; documentFigures = marked.figures;
                 if (paper != null) paper.mark(documentMarks);
+                boolean light = !dark;
                 // Saved reading runs no JavaScript, so a mark appears by loading the page again where it was.
-                if (browser != null) {
-                    if (finding != null) clearFind();
-                    // Before the page reaches its saved place, or behind Flip pages, its scroll isn't where you are, so the
-                    // reload goes to the saved place instead.
-                    if (paper == null && (positioned || foundOpen)) readerRestoreY = browser.getScrollY();
-                    loadDocument();
-                }
+                io.execute(() -> {
+                    pictures(doc, file, light, true);
+                    runOnUiThread(() -> {
+                        if (document != doc || !reading(file) || browser == null) return;
+                        rememberPosition();
+                        if (finding != null) clearFind();
+                        // Before the page reaches its saved place, or behind Flip pages, its scroll isn't where you are, so the
+                        // reload goes to the saved place instead.
+                        if (paper == null && (positioned || foundOpen)) { readerRestoreY = browser.getScrollY(); foundOpen = false; }
+                        loadDocument();
+                    });
+                });
             });
         });
     }
@@ -3873,7 +3997,7 @@ public class MainActivity extends Activity {
                 Toast.makeText(this, "Preparing library…", Toast.LENGTH_SHORT).show();
                 files.execute(() -> {
                     File file = LibraryShare.create(this);
-                    try (OutputStream out = Files.newOutputStream(file.toPath())) {
+                    try (OutputStream out = new BufferedOutputStream(Files.newOutputStream(file.toPath()), 65536)) {
                         LibraryBackup.write(getFilesDir(), out, positions(Arrays.asList(newestFirst(library()))));
                     } catch (Exception e) {
                         file.delete();
@@ -3987,7 +4111,7 @@ public class MainActivity extends Activity {
                     File saved = new File(library(), filename);
                     JSONObject doc = new JSONObject(new String(Files.readAllBytes(saved.toPath()), StandardCharsets.UTF_8));
                     File images = DocumentFiles.images(saved);
-                    Map<String, ReaderDocument.Picture> sizes = pictures(doc, saved, false);
+                    Map<String, ReaderDocument.Picture> sizes = pictures(doc, saved, false, false);
                     // Random, so nothing in the article reads as one of its images.
                     String token = UUID.randomUUID() + "/";
                     String html = ReaderDocument.html(doc, name -> {
@@ -4049,9 +4173,11 @@ public class MainActivity extends Activity {
     private interface Writing { void to(OutputStream out) throws Exception; }
 
     private void writeTo(Uri target, Writing writing) throws Exception {
-        OutputStream opened = getContentResolver().openOutputStream(target);
+        // "wt", since "w" alone keeps the end of a longer file being replaced on Android 10 and later.
+        OutputStream opened = getContentResolver().openOutputStream(target, "wt");
         if (opened == null) throw new Exception("File picker returned no output stream");
-        try (OutputStream out = opened) {
+        // A ZIP is written 512 bytes at a time, each a system call without the buffer.
+        try (OutputStream out = new BufferedOutputStream(opened, 65536)) {
             writing.to(out);
         } catch (Exception e) {
             // Writing had begun, so the file the picker gave, new or one being replaced, holds part of an export, which is a broken one.
@@ -4072,7 +4198,7 @@ public class MainActivity extends Activity {
                 JSONObject doc;
                 try { doc = readSavedDocument(saved); } catch (java.nio.file.NoSuchFileException gone) { continue; }
                 File images = DocumentFiles.images(saved);
-                Map<String, ReaderDocument.Picture> sizes = pictures(doc, saved, false);
+                Map<String, ReaderDocument.Picture> sizes = pictures(doc, saved, false, false);
                 Map<String, File> used = new LinkedHashMap<>();
                 String chapter = ReaderDocument.xhtml(doc, file -> {
                     ReaderDocument.Picture size = sizes.get(file);

@@ -283,6 +283,41 @@ test('A tip in a list step without paragraphs stays', () => {
   const steps = f.capture().blocks.slice(1).map(b => [b.marker || '', b.text, !!b.aside].join('|')).join(); f.close();
   assert(steps === '1.|Install the tool.|false,|Use the beta.|true,2.|Run it.|false', 'Wrong steps: ' + steps);
 });
+const blogger = (body, url) => fixture(`${feed}<meta content="blogger" name="generator"><title>A blog: Moving house</title><h1><a href="/">A blog</a></h1>
+  <div class="post hentry"><h3 class="post-title">Moving house</h3><div class="post-body entry-content">${body}</div></div>
+  <div class="comments" id="comments"><ol>${`<li>Reader. ${paragraph}</li>`.repeat(12)}</ol></div>`, url);
+test('A Blogger post without paragraphs saves its text and not the longer comments under it', () => {
+  const f = blogger(`We packed the boxes on Friday.<br><br>${paragraph}<br><br>The new flat has a garden.`, 'https://ada.blogspot.com/2012/11/moving-house.html');
+  assert(f.summary().article, 'The page does not save by itself');
+  const doc = f.capture(), text = doc.blocks.map(b => b.text).join('\n');
+  assert(doc.title.includes('Moving house'), 'Wrong title: ' + doc.title);
+  assert(text.startsWith('We packed the boxes on Friday.') && text.endsWith('The new flat has a garden.'), 'Wrong text: ' + text);
+  f.close();
+});
+test('A Blogger post opened over the list of other posts is the one that saves', () => {
+  const post = (name, body) => `<div class="article hentry"><h1 class="title entry-title"><a href="/2012/11/${name}.html">${name}</a></h1><div class="article-content entry-content" itemprop="articleBody">${body}</div></div>`;
+  const f = fixture(`${feed}<meta content="blogger" name="generator"><title>Garden | A blog</title><div id="main">${post('Kitchen', `New tiles. ${paragraph}`)}${post('Garden', `Roses again. ${paragraph}`)}</div>
+    <div class="viewitem-content">${post('Garden', `Roses again. ${paragraph}`)}</div>`, 'https://ada.blogspot.com/2012/11/Garden.html');
+  const doc = f.capture();
+  assert(doc.title === 'Garden', 'Wrong title: ' + doc.title);
+  assert(doc.blocks?.length === 1 && doc.blocks[0].text.startsWith('Roses again.'), 'Wrong text: ' + JSON.stringify(doc));
+  f.close();
+});
+test('A Blogger post is not titled after another post its theme lists above it', () => {
+  const f = fixture(`${feed}<meta content="blogger" name="generator"><title>A blog: Moving house</title><h1><a href="/">A blog</a></h1>
+    <h2 class="post-title"><a href="/2012/10/old-flat.html">The old flat</a></h2>
+    <div class="post"><h3 class="post-title"><a href="/2012/11/moving-house.html">Moving house</a></h3><div class="post-body">Boxes. ${paragraph}</div></div>`, 'https://ada.blogspot.com/2012/11/moving-house.html?m=1');
+  const title = f.capture().title;
+  assert(title === 'Moving house', 'Wrong title: ' + title);
+  f.close();
+});
+test('A Blogger list that shows a single post is not that post', () => {
+  for (const path of ['', '2012/11/', 'search/label/moving']) {
+    const f = blogger(`We packed the boxes on Friday.<br><br>${paragraph}`, 'https://ada.blogspot.com/' + path);
+    assert(!(f.capture().blocks || []).some(b => b.text.includes('We packed the boxes')), 'Saved a list as a post: /' + path);
+    f.close();
+  }
+});
 test('A site box in a table cell does not break the table up', () => {
   const f = fixture(`${feed}<article><h1>Post</h1><p>${paragraph}</p><table><tr><td>Plan<aside class="related"><h4>Read next</h4></aside></td><td>Price</td></tr><tr><td>Pro</td><td>$20</td></tr></table></article>`, 'https://example.org/blog/prices');
   const table = f.capture().blocks.find(b => b.kind === 'table'); f.close();
@@ -1004,6 +1039,12 @@ test('Numbered and nested lists, heading levels, quotes, and code indentation su
   assert(blocks.some(b => b.kind === 'quote' && b.text === 'A useful quote.'), 'Lost quote');
   assert(blocks.some(b => b.kind === 'code' && b.text.startsWith('  indented')), 'Trimmed code indentation'); f.close();
 });
+test('A list placed straight inside another list, with no item around it, is kept one level down', () => {
+  const f = fixture(`${feed}<article><h1>Packing</h1><p>${paragraph}</p><ol><li>Tent</li><ul><li>Pegs</li></ul><li>Stove</li></ol></article>`);
+  const blocks = f.capture().blocks.slice(-3).map(b => [b.kind, b.text, b.marker, b.depth].join('|'));
+  assert(blocks.join('\n') === 'listItem|Tent|1.|1\nlistItem|Pegs|•|2\nlistItem|Stove|2.|1', 'Wrong list: ' + blocks.join('\n'));
+  f.close();
+});
 test('An X Article body wrapped in its own article element is still captured', () => {
   const f = fixture(`<main><article data-testid="twitterArticleReadView"><div data-testid="twitter-article-title">Wrapped</div><article><div data-testid="twitterArticleRichTextView"><p>${paragraph}</p></div></article></article></main>`, `https://x.com/alice/status/${root}`);
   const doc = f.capture();
@@ -1129,6 +1170,12 @@ test('A table keeps row spans and leaves out hidden captions, rows, cells, and b
   assert(table.rows[1][0].text === 'A' && table.rows[1][0].rowspan === 2, 'Lost the row span: ' + JSON.stringify(table.rows[1]));
   assert(table.text === 'Group\tName\tScore\nA\tAnn\t9\nBob\t7\nB\tCy\t5', 'Kept hidden parts: ' + JSON.stringify(table.text));
   assert(!('caption' in table), 'Kept the hidden caption');
+  f.close();
+});
+test('A table stays a table on a site that wraps every page in a form', () => {
+  const f = fixture(`${feed}<form><article><h1>Scores</h1><p>${paragraph}</p><table><tr><th>Name</th><th>Score</th></tr><tr><td>Ann</td><td>9</td></tr></table></article></form>`);
+  const table = f.capture().blocks.find(b => b.kind === 'table');
+  assert(table?.text === 'Name\tScore\nAnn\t9', 'Lost the rows and columns: ' + JSON.stringify(f.capture().blocks));
   f.close();
 });
 test('A row span counts only the shown rows of its own group', () => {
@@ -1524,6 +1571,7 @@ test('The line under a title is saved above the post', () => {
   assert(!loading.summary().article, 'Took the line under the title for the loaded post'); loading.close();
 });
 const essay = [1, 2, 3].map(n => `<p>Paragraph ${n}. ${paragraph}</p>`).join('');
+const longComments = count => `<div class="comments">${Array.from({length: count}, (_, i) => `<p class="comment-text">Comment ${i + 1}. ${paragraph}${paragraph}</p>`).join('')}</div>`;
 test('A page without a feed saves its one readable article and leaves out the page around it', () => {
   const f = fixture(`<header><nav><a href="/">Home</a></nav></header><main><h1>Why plain text lasts</h1><div class="byline">By Dana</div><div class="story">${essay}</div><aside><p>${'Sidebar promo text that should not count. '.repeat(3)}</p></aside></main><footer><p>${'Footer text about the site and its owners. '.repeat(3)}</p></footer>`, 'https://example.org/2026/plain-text');
   const summary = f.summary();
@@ -1610,6 +1658,28 @@ test('A list of posts with comments under some of them is refused', () => {
   assert(!!f.capture().error, 'Saved one post of a list');
   f.close();
 });
+test('A list whose first post shows more of its text than the others is refused', () => {
+  const list = (count, n) => `<div><h2><a href="/posts/${n}">Post ${n}</a></h2>${`<p>${paragraph}</p>`.repeat(count)}</div>`;
+  const boxed = (count, n) => `<div><h2><a href="/posts/${n}">Post ${n}</a></h2><div>${`<p>${paragraph}</p>`.repeat(count)}</div></div>`;
+  for (const entry of [list, boxed]) for (const counts of [[3, 1, 1], [3, 1], [5, 1, 1, 1, 1]]) {
+    const f = fixture(`<main><h1>Blog</h1><div class="posts">${counts.map(entry).join('')}</div></main>`, 'https://example.org/blog');
+    assert(!!f.capture().error && f.summary().refused, 'Saved one post of a list of ' + counts);
+    f.close();
+  }
+});
+test('An article under its site\'s linked name saves beside a list of recent posts', () => {
+  const f = fixture(`<div><h1><a href="/">The Weblog</a></h1><h2>Why plain text lasts</h2><div>${essay}</div></div><div><h3><a href="/posts/2">Post 2</a></h3><p>${paragraph}</p></div>`, 'https://example.org/2026/plain-text');
+  assert(JSON.stringify(f.capture().blocks || '').includes('Paragraph 3.'), 'Refused the article');
+  f.close();
+});
+test('A post Xave can\'t read is refused, not replaced by the comments under it', () => {
+  const f = fixture(`<main><h1>Why plain text lasts</h1><div>Opening. ${paragraph}</div><div>Ending. ${paragraph}</div>${longComments(5)}</main>`, 'https://example.org/2026/plain-text');
+  assert(!!f.capture().error && f.summary().refused, 'Saved the comments as the post');
+  f.close();
+  const unread = fixture(`<main><div class="story" aria-hidden="true">${essay}</div>${longComments(5)}</main>`, 'https://example.org/2026/plain-text');
+  assert(!!unread.capture().error, 'Saved the comments under a post it cannot read');
+  unread.close();
+});
 test('A story in a wrapper marked hidden but shown keeps its text', () => {
   const f = fixture(`<main><h1>Why plain text lasts</h1><div class="lead"><p>Lead. ${paragraph}</p></div><div hidden style="display:block"><div class="story">${essay}</div></div></main>`, 'https://example.org/2026/plain-text');
   assert(JSON.stringify(f.capture().blocks).includes('Paragraph 3.'), 'Lost the story');
@@ -1620,7 +1690,6 @@ test('A sectioned Substack post without a feed waits when a paywall sits beside 
   assert(f.summary().paywall === true, 'Did not wait for a tap');
   f.close();
 });
-const longComments = count => `<div class="comments">${Array.from({length: count}, (_, i) => `<p class="comment-text">Comment ${i + 1}. ${paragraph}${paragraph}</p>`).join('')}</div>`;
 test('A short closing section saves when longer comments follow the article', () => {
   const f = fixture(`<main><h1>Feature toggles</h1><div class="paper">${section('History', 6)}${section('Closing', 1)}${longComments(6)}</div></main>`, 'https://example.org/articles/toggles');
   const text = JSON.stringify(f.capture().blocks);
@@ -1831,6 +1900,18 @@ test('A GitHub issue leaves out the messages of commits that reference it', () =
     + `<ol><li><a href="/carol">carol</a> referenced this issue <a href="/carol/fork/commit/abc123"><div class="markdown-body">Stop the demo script asserting a count</div></a></li></ol>`, 'https://github.com/alice/tool/issues/7');
   const lines = f.capture().blocks.map(b => b.text);
   assert(JSON.stringify(lines) === JSON.stringify(['bob · 2026-11-02', paragraph.trim()]), 'Saved a commit message as a comment: ' + JSON.stringify(lines));
+  f.close();
+});
+test('A GitHub comment that holds another rendered body saves once, under its own author', () => {
+  const f = fixture(`<h1><bdi class="markdown-title">Crash on start</bdi></h1>` + ghComment('bob', '2026-11-02T10:00:00Z', `<p>${paragraph}</p><section><div class="markdown-body"><p>From the linked file.</p></div></section>`), 'https://github.com/alice/tool/issues/7');
+  const lines = f.capture().blocks.map(b => b.text);
+  assert(JSON.stringify(lines) === JSON.stringify(['bob · 2026-11-02', paragraph.trim(), 'From the linked file.']), 'Wrong comment: ' + JSON.stringify(lines));
+  f.close();
+});
+test('Relative links in a comment follow the page\'s base element', () => {
+  const f = fixture(`<base href="https://github.com/alice/tool/wiki/"><h1><bdi class="markdown-title">Crash on start</bdi></h1>` + ghComment('bob', '2026-11-02T10:00:00Z', `<p>${paragraph}<a href="setup">Setup</a></p>`), 'https://github.com/alice/tool/issues/7');
+  const link = f.capture().blocks.flatMap(b => b.runs || []).find(run => run.text === 'Setup');
+  assert(link?.url === 'https://github.com/alice/tool/wiki/setup', 'Wrong link: ' + JSON.stringify(link));
   f.close();
 });
 test('A GitHub pull request is titled by its heading, not the browser tab', () => {
@@ -2325,6 +2406,130 @@ testAsync('Capturing again draws a chart as the page shows it then', async () =>
   const figure = (await drawnCapture(f)).blocks.find(b => b.kind === 'image');
   assert(figure && await firstPixel(figure.url) === '0,0,200,255', 'Saved the chart as it was drawn before');
   f.close();
+});
+const beforeLoadEvent = (html, arrivedFiles = [], {state = 'interactive', parsed = true, styled = arrivedFiles} = {}) => {
+  const f = fixture(html);
+  const inline = f.doc.styleSheets, linked = [...f.doc.querySelectorAll('link')].filter(({href}) => styled.includes(href)).map(ownerNode => ({ownerNode, href: ownerNode.href}));
+  Object.defineProperty(f.doc, 'styleSheets', {get: () => [...[...inline].filter(({href}) => !href), ...linked]});
+  Object.defineProperty(f.doc, 'readyState', {value: state, configurable: true});
+  f.doc.defaultView.performance.getEntriesByType = type => type === 'resource' ? arrivedFiles.map(name => ({name}))
+    : [{name: 'https://example.org/post', responseStatus: 200, domContentLoadedEventStart: parsed ? 9 : 0, domContentLoadedEventEnd: parsed ? 10 : 0}];
+  return f;
+};
+const loadsLater = `${feed}<article><h1>Post</h1><p>${paragraph}</p></article>`;
+test('Before the load event a post counts once its text, scripts and styles are in', () => {
+  const cdn = 'https://cdn.example.org/';
+  const early = (html, arrivedFiles, options) => { const f = beforeLoadEvent(html, arrivedFiles, options); const script = f.doc.querySelector('script[src]'); if (script) script.type = script.dataset.type || ''; const {early} = f.summary(); f.close(); return early; };
+  assert(early(loadsLater) === false, 'Waited for the load event of a page whose post is there');
+  assert(early(`${feed}<main>Loading</main>`) === true, 'Counted a page before its post');
+  assert(early(loadsLater, [], {parsed: false}) === true, 'Counted a post while a module or its imports are on their way');
+  const files = {'a script': `<script async type="text/plain" src="${cdn}a"></script>`, ...Object.fromEntries(['application/ECMAScript', 'text/jscript', 'text/livescript'].map(type => ['a script of type ' + type, `<script async type="text/plain" data-type="${type}" src="${cdn}a"></script>`])), 'a stylesheet': `<link rel="stylesheet" media="print" href="${cdn}a">`,
+    'a stylesheet with more names': `<link rel="stylesheet preload" as="style" media="print" href="${cdn}a">`, 'a preloaded stylesheet': `<link rel="preload" as="style" href="${cdn}a">`,
+    'a preloaded module': `<link rel="modulepreload" href="${cdn}a">`};
+  for (const [name, tag] of Object.entries(files)) {
+    assert(early(tag + loadsLater) === true, 'Counted a post with ' + name + ' on its way');
+    assert(early(tag + loadsLater, [cdn + 'a']) === false, 'Waited though ' + name + ' is in');
+    assert(early(tag + loadsLater, [], {state: 'complete'}) === false, 'Waited past the load event for ' + name);
+  }
+  assert(early(files['a stylesheet'] + loadsLater, [cdn + 'a'], {styled: []}) === true, 'Counted a post before the stylesheets that its stylesheet imports');
+  for (const tag of ['<style>p{}</style>', `<script nomodule src="${cdn}a"></script>`, `<link rel="preload" as="font" href="${cdn}a">`, `<link rel="preload" as="image" href="${cdn}a">`])
+    assert(early(tag + loadsLater) === false, 'Waited for ' + tag);
+});
+test('Before the load event a post does not count until its Mermaid diagrams are drawn', () => {
+  for (const [drawn, expected] of [['', true], [' data-processed="true"', false]]) {
+    const f = beforeLoadEvent(`${feed}<article><h1>Post</h1><p>${paragraph}</p><div class="mermaid"${drawn}>graph TD; A--&gt;B</div></article>`);
+    assert(f.summary().early === expected, 'Wrong for a diagram with' + (drawn || ' no drawing'));
+    f.close();
+  }
+});
+test('Before the load event a post does not count while styles a script adds can still import more', () => {
+  const text = css => style => { style.textContent = css; }, rule = css => style => { style.sheet.insertRule(css); };
+  for (const [name, fill, expected] of [
+    ['an import', text("@import 'https://cdn.example.org/a.css';"), true],
+    ['an import in capitals', text("@IMPORT 'https://cdn.example.org/b.css';"), true],
+    ['an import added as a rule', rule("@import 'https://cdn.example.org/c.css';"), true],
+    ['no import', text('p {}'), false],
+    ['an import only in a comment', text("/* @import 'https://cdn.example.org/d.css'; */ p {}"), false],
+  ]) {
+    const f = beforeLoadEvent(loadsLater);
+    fill(f.doc.head.appendChild(f.doc.createElement('style')));
+    const {article, early} = f.summary();
+    assert(article && early === expected, 'Wrong for ' + name + ': ' + JSON.stringify({article, early})); f.close();
+  }
+});
+test('Before the load event a post does not count while an async module can still import more', () => {
+  const f = beforeLoadEvent(loadsLater);
+  f.doc.body.append(Object.assign(f.doc.createElement('script'), {type: 'module', textContent: ''}));
+  assert(f.summary().early === true, 'Counted it');
+  f.close();
+});
+test('Before the load event a post does not count on a page that handles that event', () => {
+  for (const [target, name] of [['defaultView', 'onload'], [null, 'onreadystatechange']]) {
+    const f = beforeLoadEvent(loadsLater);
+    (target ? f.doc[target] : f.doc)[name] = () => {};
+    assert(f.summary().early === true, 'Counted a page with ' + name);
+    f.close();
+  }
+});
+test('X and pages of comments count only after the load event', () => {
+  const comment = `<table class="fatitem"><tr><td><span class="titleline"><a href="https://example.org/a">Story</a></span><a class="hnuser">ann</a></td></tr></table>
+    <table><tr class="athing comtr"><td class="ind" indent="0"></td><td><a class="hnuser">bob</a><div class="commtext">${paragraph}</div></td></tr></table>`;
+  for (const [html, url] of [['<article data-testid="twitterArticleReadView"><div data-testid="twitterArticleRichTextView">' + paragraph + '</div></article>', 'https://x.com/ann/status/1'], [comment, 'https://news.ycombinator.com/item?id=1']]) {
+    const f = fixture(html, url);
+    f.doc.defaultView.performance.getEntriesByType = type => type === 'navigation' ? [{name: url, domContentLoadedEventEnd: 10}] : [];
+    Object.defineProperty(f.doc, 'readyState', {value: 'interactive', configurable: true});
+    assert(f.summary().article === true && f.summary().early === true, 'Counted it: ' + url);
+    Object.defineProperty(f.doc, 'readyState', {value: 'complete'});
+    assert(f.summary().early === false, 'Waited past the load event: ' + url);
+    f.close();
+  }
+});
+test('Before the load event a page with any sign of a paywall does not count, so its gate can still show or go', () => {
+  const text = `<h1>Post</h1><p>${paragraph}</p>`;
+  for (const html of [`<article>${text}<div class="paywall" hidden>Subscribe to read on</div></article>`, `<article>${text}</article><div class="regwall">Sign up to read on</div>`,
+    `<article>${text}</article><script type="application/ld+json">{"isAccessibleForFree": false}</script>`]) {
+    const f = beforeLoadEvent(feed + html);
+    assert(f.summary().early === true, 'Counted it: ' + html.slice(-80));
+    Object.defineProperty(f.doc, 'readyState', {value: 'complete'});
+    assert(f.summary().early === false, 'Waited past the load event');
+    f.close();
+  }
+});
+const withImage = (img, {complete, loadedWidth}) => {
+  const f = beforeLoadEvent(`${feed}<article><h1>Post</h1><p>${paragraph}</p>${img}</article>`), el = f.doc.querySelector('img');
+  for (const [name, value] of [['complete', complete], ['naturalWidth', loadedWidth], ['naturalHeight', loadedWidth]]) Object.defineProperty(el, name, {value});
+  const {early} = f.summary(), images = f.capture().blocks.filter(b => b.kind === 'image');
+  f.close();
+  return {early, images};
+};
+test('Before the load event a post waits for an image that can still turn out to be a picture', () => {
+  const pixel = 'data:image/gif;base64,R0lGODlhAQABAAAAACw=', coming = {complete: false, loadedWidth: 0}, there = loadedWidth => ({complete: true, loadedWidth});
+  for (const [name, img, state] of [['of unknown size', '<img src="a.png" style="width:0">', coming], ['with a border', '<img src="a.png" style="width:0;padding:5px">', coming],
+    ['loading lazily', '<img src="a.png" loading="lazy" style="width:0">', coming], ['replacing a pixel', '<img src="a.png" style="min-width:1px">', coming],
+    ['hidden until it loads', '<img src="a.png" style="display:none">', coming], ['a script will swap in', `<img src="${pixel}" data-src="a.png">`, there(1)],
+    ['a script will swap in for a drawing', `<img src="data:image/svg+xml,%3Csvg/%3E" data-lazy-src="a.png" style="width:300px">`, there(1024)],
+    ['blurred in its place', '<img src="a.png" style="width:300px">', there(40)], ['of no declared size', '<img src="a.png" width="0" height="0" sizes="100vw" style="width:auto;height:auto">', coming], ['without an address', '<img class="lazy">', there(0)]])
+    assert(withImage(img, state).early === true, 'Counted a post with an image ' + name);
+  for (const [name, img, state] of [['tracker pixel', '<img src="a.png" width="1" height="1">', coming], ['hidden tracker', '<img src="a.png" width="0" height="0">', coming],
+    ['styled tracker', '<img src="a.png" style="width:1px;height:1px">', coming], ['picture that loaded', '<img src="a.png" data-src="a.png" style="width:300px">', there(800)], ['small icon', '<img src="a.png" style="width:40px">', there(40)]])
+    assert(withImage(img, state).early === false, 'Waited for a ' + name);
+});
+test('Before the load event a post waits for an image whose address or place can still change', () => {
+  const sized = 'src="a.png" width="800" height="450"', coming = {complete: false, loadedWidth: 0};
+  for (const [name, img] of [['with other sizes', `<img ${sized} srcset="b.png 2x">`], ['with other formats', `<picture><source srcset="b.webp"><img ${sized}></picture>`],
+    ['with other formats and no size of its own', '<picture><source srcset="b.webp"><img src="a.png" width="0" height="0"></picture>'],
+    ['kept invisible until it loads', `<img ${sized} style="visibility:hidden">`], ['with a load handler', `<img ${sized} onload="0">`], ['with a fallback', `<img ${sized} onerror="0">`],
+    ['as small as a tracker, with a fallback', '<img src="a.png" width="1" height="1" onerror="0">'], ['declared small but stretched', '<img src="a.png" width="1" height="1" style="min-width:100px">'], ['declared small but fitted to its content', '<img src="a.png" width="1" height="1" style="width:fit-content">'], ['declared small but shown in its own size', '<img src="a.png" width="1" height="1" style="width:auto;height:auto">'], ['declared small but drawn wide, without its size', '<img src="a.png" width="1" height="1" style="width:100px">']])
+    assert(withImage(img, coming).early === true, 'Counted a post with an image ' + name);
+});
+test('An image still loading in its declared space does not hold the post, and is saved with that size', () => {
+  const {early, images} = withImage('<img src="a.png" width="800" height="450">', {complete: false, loadedWidth: 0});
+  assert(early === false, 'Waited for it');
+  assert(images.length === 1 && images[0].width === 800 && images[0].height === 450, 'Wrong image: ' + JSON.stringify(images));
+});
+test('An image still loading is not saved with a placeholder size of one pixel', () => {
+  const {images} = withImage('<img src="a.png" width="1" height="1" style="width:100%">', {complete: false, loadedWidth: 0});
+  assert(images.length === 1 && images[0].width === undefined && images[0].height === undefined, 'Wrong image: ' + JSON.stringify(images));
 });
 Promise.all(running).then(() => {
   document.getElementById('results').textContent = results.join('\n');

@@ -5,6 +5,7 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -33,15 +34,16 @@ final class ReaderDocument {
     static final Pattern THREAD_TITLE = Pattern.compile("@([A-Za-z0-9_]{1,15}) · (\\d+) posts?");
     // Raised when summary() changes what a library row shows, so rows cached by an older version are rebuilt.
     static final int SUMMARY_VERSION = 3;
-    // Chinese and Japanese write no spaces between words, so their characters count on their own.
-    private static final Pattern UNSPACED = Pattern.compile("[\\p{script=Han}\\p{script=Hiragana}\\p{script=Katakana}]");
-    private static final Pattern WORD = Pattern.compile("[\\p{L}\\p{N}&&[^\\p{script=Han}\\p{script=Hiragana}\\p{script=Katakana}]]");
     /** The image formats a save can hold, by file extension. */
     static final String IMAGE_TYPES = "png|jpg|gif|webp|avif|svg";
+    private static final Pattern IMAGE_FILE = Pattern.compile("\\d{1,3}\\.(" + IMAGE_TYPES + ")");
+    private static final Pattern CLIP_FILE = Pattern.compile("\\d{1,3}\\.mp4");
     private static final Pattern PLACEHOLDER = Pattern.compile("\\[(.+)\\]", Pattern.DOTALL);
     private static final Pattern STATUS_PATH = Pattern.compile("/(?:[^/]+|i/web)/status(?:es)?/(\\d+)");
     private static final Pattern ARTICLE_PATH = Pattern.compile("/(?:i|[^/]+)/article/(\\d+)");
-    private static final Pattern SHARED_LINK = Pattern.compile("https?://[^\\s<>]+", Pattern.CASE_INSENSITIVE);
+    private static final Pattern ADDRESS = Pattern.compile("([^:/?#]+://[^/?#]*)([^?#]*)(.*)");
+    private static final String BARE_PERCENT = "%(?![0-9A-Fa-f]{2})";
+    private static final Pattern SHARED_LINK = Pattern.compile("https?://(?:(?!\\]\\(|\\)\\[)[^\\s<>`])+", Pattern.CASE_INSENSITIVE);
     // Shares of one post carry different tracking values. Only names no site uses to pick a page are dropped.
     private static final Pattern TRACKING_PARAM = Pattern.compile("utm_.*|fbclid|gclid|dclid|gbraid|wbraid|msclkid|igshid|mc_cid|mc_eid|_hsenc|_hsmi|mkt_tok");
     // Ghost adds the linking site to every link that leaves it, as ref=example.org. Other values can name a page, such as a branch.
@@ -91,7 +93,7 @@ final class ReaderDocument {
 
     /**
      * A stored image as the page shows it. lift above 1 brightens it on screen, never in print. still, when set, is the
-     * first frame of an animated image, shown in its place so an e-ink screen stays still until the reader taps it.
+     * address of an animated image's first frame, shown in its place so an e-ink screen stays still until the reader taps it.
      */
     static final class Picture {
         final String src, still;
@@ -117,7 +119,7 @@ final class ReaderDocument {
      */
     static boolean article(String source) {
         URI uri;
-        try { uri = URI.create(source); } catch (IllegalArgumentException e) { return false; }
+        try { uri = uri(source); } catch (IllegalArgumentException e) { return false; }
         String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT).replaceFirst("^(www|old|m)\\.", "");
         String path = uri.getPath() == null ? "" : uri.getPath().toLowerCase(Locale.ROOT);
         return capturable(source) && !path.endsWith(".pdf") && !(host.equals("arxiv.org") && path.startsWith("/pdf/"))
@@ -174,7 +176,7 @@ final class ReaderDocument {
         JSONObject summary = new JSONObject().put("title", document.optString("title")).put("detail", detail).put("source", document.optString("source"))
             .put("version", SUMMARY_VERSION);
         String link = document.optString("linkedFrom");
-        if (capturable(link) && "t.co".equalsIgnoreCase(URI.create(link).getHost())) summary.put("linkedFrom", link);
+        if (capturable(link) && "t.co".equalsIgnoreCase(uri(link).getHost())) summary.put("linkedFrom", link);
         JSONArray posts = document.optJSONArray("fromPosts");
         if (posts != null) summary.put("fromPosts", posts);
         return summary;
@@ -229,9 +231,27 @@ final class ReaderDocument {
 
     private static double words(String text) {
         int words = 0, characters = 0;
-        for (String word : text.split("\\s+")) if (WORD.matcher(word).find()) words++;
-        for (Matcher unspaced = UNSPACED.matcher(text); unspaced.find();) characters++;
+        boolean counted = false;
+        // One pass over the characters, since a pattern run on every word took most of the time of saving a long article.
+        for (int i = 0, c; i < text.length(); i += Character.charCount(c)) {
+            c = text.codePointAt(i);
+            if (Character.isWhitespace(c) || Character.isSpaceChar(c)) counted = false;
+            else if (unspaced(c)) characters++;
+            else if (!counted && (Character.isLetterOrDigit(c) || Character.getType(c) == Character.LETTER_NUMBER
+                || Character.getType(c) == Character.OTHER_NUMBER)) {
+                counted = true;
+                words++;
+            }
+        }
         return words + characters / 2.5;
+    }
+
+    /** Chinese and Japanese write no spaces between words, so their characters count on their own. */
+    private static boolean unspaced(int c) {
+        // The first Han character. Looking up a script is slow, and most text is below it.
+        if (c < 0x2E80) return false;
+        Character.UnicodeScript script = Character.UnicodeScript.of(c);
+        return script == Character.UnicodeScript.HAN || script == Character.UnicodeScript.HIRAGANA || script == Character.UnicodeScript.KATAKANA;
     }
 
     /**
@@ -323,12 +343,18 @@ final class ReaderDocument {
     static String findText(List<String> texts, String query) {
         String q = query.trim();
         if (q.isEmpty()) return null;
-        Pattern words = Pattern.compile(Pattern.quote(q), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+        String ascii = q.chars().allMatch(c -> c < 0x80) ? q.toLowerCase(Locale.ROOT) : null;
+        Pattern words = null;
         for (String text : texts) {
-            Matcher found = words.matcher(text);
-            if (!found.find()) continue;
+            int at = ascii == null ? UNSURE : indexOf(text, ascii), after = at + q.length();
+            if (at == UNSURE) {
+                if (words == null) words = Pattern.compile(Pattern.quote(q), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+                Matcher found = words.matcher(text);
+                at = found.find() ? found.start() : -1;
+                after = at < 0 ? -1 : found.end();
+            }
+            if (at < 0) continue;
             if (text.length() <= 120) return text;
-            int at = found.start(), after = found.end();
             int start = Math.max(0, at - 40), end = Math.min(text.length(), after + 70);
             int space = text.indexOf(' ', start);
             if (start > 0 && space >= 0 && space < at) start = space + 1;
@@ -338,6 +364,32 @@ final class ReaderDocument {
         }
         return null;
     }
+
+    private static final int UNSURE = -2;
+    // The only characters that ignoring case can match to ASCII ones, such as ß to ss, the Kelvin sign to k, and ﬁ to fi.
+    private static final String LIKE_ASCII = "\u00DF\u0130\u0131\u0149\u017F\u01F0\u1E96\u1E97\u1E98\u1E99\u1E9A\u1E9E\u212A"
+        + "\uFB00\uFB01\uFB02\uFB03\uFB04\uFB05\uFB06";
+
+    /**
+     * Where text first holds query, lower-case ASCII, in either case, or -1. UNSURE when a character before that could
+     * match ASCII, since what it matches is up to the regex. A regex alone takes ten times as long over a whole library.
+     */
+    private static int indexOf(String text, String query) {
+        char first = query.charAt(0);
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c >= 0x80) {
+                if (LIKE_ASCII.indexOf(c) >= 0) return UNSURE;
+            } else if (lower(c) == first && i + query.length() <= text.length()) {
+                int n = 1;
+                while (n < query.length() && lower(text.charAt(i + n)) == query.charAt(n)) n++;
+                if (n == query.length()) return i;
+            }
+        }
+        return -1;
+    }
+
+    private static char lower(char c) { return c >= 'A' && c <= 'Z' ? (char) (c + 32) : c; }
 
     static String plainText(JSONObject block) {
         JSONArray runs = block.optJSONArray("runs");
@@ -394,7 +446,7 @@ final class ReaderDocument {
             for (int j = 0; runs != null && j < runs.length(); ++j) {
                 JSONObject run = runs.optJSONObject(j);
                 String url = run == null ? "" : run.optString("url"), text = run == null ? "" : run.optString("text").trim();
-                if (!capturable(url) || xHost(URI.create(url).getHost())) continue;
+                if (!capturable(url) || xHost(uri(url).getHost())) continue;
                 if (!pages.containsKey(url) || text.length() > pages.get(url).length()) pages.put(url, text);
             }
         }
@@ -485,7 +537,7 @@ final class ReaderDocument {
     /** The account in an x.com/handle/status/... link, or empty for share links. */
     private static String handle(String source) {
         try {
-            URI uri = new URI(source);
+            URI uri = uri(source);
             String[] path = uri.getPath().split("/");
             if (xHost(uri.getHost()) && path.length > 1 && path[1].matches("[A-Za-z0-9_]{1,15}") && !path[1].equals("i")) {
                 return path[1];
@@ -498,7 +550,7 @@ final class ReaderDocument {
     /** A non-X link's host without www, or empty for X and links that don't parse. */
     private static String site(String source) {
         try {
-            String host = new URI(source).getHost();
+            String host = uri(source).getHost();
             return host == null || xHost(host) ? "" : host.toLowerCase(Locale.ROOT).replaceFirst("^www\\.", "");
         } catch (Exception ignored) {
             return "";
@@ -524,9 +576,26 @@ final class ReaderDocument {
         return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;");
     }
 
+    static URI uri(String url) {
+        try {
+            return new URI(url);
+        } catch (URISyntaxException refused) {
+            Matcher parts = ADDRESS.matcher(url);
+            if (!parts.matches()) throw new IllegalArgumentException(refused);
+            return URI.create(parts.group(1) + escaped(parts.group(2), "[|^`{}\\[\\]]|" + BARE_PERCENT) + escaped(parts.group(3), "[|^`{}]|" + BARE_PERCENT));
+        }
+    }
+
+    private static String escaped(String part, String refused) {
+        Matcher match = Pattern.compile(refused).matcher(part);
+        StringBuffer out = new StringBuffer();
+        while (match.find()) match.appendReplacement(out, String.format("%%%02X", (int)match.group().charAt(0)));
+        return match.appendTail(out).toString();
+    }
+
     static boolean webUrl(String url) {
         try {
-            URI uri = new URI(url);
+            URI uri = uri(url);
             return ("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme())) && uri.getHost() != null && uri.getUserInfo() == null;
         } catch (Exception ignored) {
             return false;
@@ -535,7 +604,7 @@ final class ReaderDocument {
 
     static String youtubeVideo(String url) {
         if (!webUrl(url)) return null;
-        return youtubeVideo(URI.create(url));
+        return youtubeVideo(uri(url));
     }
 
     private static String youtubeVideo(URI uri) {
@@ -554,7 +623,7 @@ final class ReaderDocument {
     static String postKey(String url) {
         if (!webUrl(url)) return null;
         try {
-            URI uri = new URI(url);
+            URI uri = uri(url);
             String path = uri.getPath();
             if (xHost(uri.getHost())) {
                 Matcher status = STATUS_PATH.matcher(path);
@@ -600,7 +669,7 @@ final class ReaderDocument {
     /** The link to load: Substack shows a subscribe page in place of the post when a share link asks it to welcome you. */
     static String loadable(String url) {
         try {
-            URI uri = new URI(url);
+            URI uri = uri(url);
             String raw = uri.getRawQuery();
             if (raw == null) return url;
             List<String> kept = new ArrayList<>();
@@ -619,7 +688,7 @@ final class ReaderDocument {
     static boolean capturable(String url) {
         if (!webUrl(url)) return false;
         try {
-            return "https".equalsIgnoreCase(new URI(url).getScheme());
+            return "https".equalsIgnoreCase(uri(url).getScheme());
         } catch (Exception ignored) {
             return false;
         }
@@ -629,7 +698,7 @@ final class ReaderDocument {
     static boolean capturedFrom(String page, String source) {
         String key = postKey(page);
         if (key == null || !key.equals(postKey(source))) return false;
-        return "https".equalsIgnoreCase(URI.create(page).getScheme()) && "https".equalsIgnoreCase(URI.create(source).getScheme());
+        return "https".equalsIgnoreCase(uri(page).getScheme()) && "https".equalsIgnoreCase(uri(source).getScheme());
     }
 
     /**
@@ -641,17 +710,34 @@ final class ReaderDocument {
         if (text == null) return null;
         List<String> links = new ArrayList<>();
         Matcher match = SHARED_LINK.matcher(text);
-        while (match.find()) links.add(match.group().replaceAll("[)\\],.]+$", ""));
+        while (match.find()) links.add(withoutTrailingPunctuation(match.group()));
         for (String link : links) {
-            if (capturable(link) && xHost(URI.create(link).getHost())) return link;
+            if (capturable(link) && xHost(uri(link).getHost())) return link;
         }
         for (String link : links) {
-            if (capturable(link) && "t.co".equalsIgnoreCase(URI.create(link).getHost())) return link;
+            if (capturable(link) && "t.co".equalsIgnoreCase(uri(link).getHost())) return link;
         }
         for (String link : links) {
             if (capturable(link)) return link;
         }
         return links.isEmpty() ? null : links.get(0);
+    }
+
+    private static String withoutTrailingPunctuation(String link) {
+        int end = link.length();
+        while (end > 0 && (".,".indexOf(link.charAt(end - 1)) >= 0 || unopened(link.substring(0, end), '(', ')') || unopened(link.substring(0, end), '[', ']')
+            || unopened(link.substring(0, end), '{', '}'))) end--;
+        return link.substring(0, end);
+    }
+
+    private static boolean unopened(String link, char open, char close) {
+        return link.charAt(link.length() - 1) == close
+            && link.chars().filter(c -> c == close).count() > link.chars().filter(c -> c == open).count();
+    }
+
+    static void keepLinks(JSONObject old, JSONObject copy) throws JSONException {
+        if (old.has("linkedFrom")) copy.put("linkedFrom", old.getString("linkedFrom"));
+        if (old.has("fromPosts")) copy.put("fromPosts", old.optJSONArray("fromPosts"));
     }
 
     private static String inline(JSONObject block) {
@@ -719,8 +805,8 @@ final class ReaderDocument {
     /** Site cookies go only to images on the captured page's own host, never to hosts a page names. */
     static boolean sameHost(String page, String image) {
         try {
-            String host = new URI(page).getHost();
-            return host != null && host.equalsIgnoreCase(new URI(image).getHost());
+            String host = uri(page).getHost();
+            return host != null && host.equalsIgnoreCase(uri(image).getHost());
         } catch (Exception ignored) {
             return false;
         }
@@ -803,12 +889,12 @@ final class ReaderDocument {
 
     /** Stored image names are generated by the app, so anything else in a document is ignored. */
     static boolean imageFile(String name) {
-        return name != null && name.matches("\\d{1,3}\\.(" + IMAGE_TYPES + ")");
+        return name != null && IMAGE_FILE.matcher(name).matches();
     }
 
     /** A GIF's clip is stored beside the images, named the same way. */
     static boolean clipFile(String name) {
-        return name != null && name.matches("\\d{1,3}\\.mp4");
+        return name != null && CLIP_FILE.matcher(name).matches();
     }
 
     /** Exported HTML files show the save date and source on screen. */
