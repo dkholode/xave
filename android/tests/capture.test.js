@@ -637,11 +637,51 @@ test('A thread opens the rest of itself after X swaps every post on screen for l
   f.doc.body.innerHTML = cell(post('alice', third, 'Third')) + cell(post('alice', fourth, 'Fourth')) + showReplies;
   assert(f.summary().opening && pressed(f) === 1, 'Lost track of the thread'); f.close();
 });
-test("A thread opens the rest of itself when X first shows only the replies below it, then swaps in the hidden posts", () => {
+test("A thread keeps waiting when one of two replies below it goes before the hidden posts show", () => {
+  const f = fixture(cell(post('alice', root, 'First')) + showReplies + cell(post('bob', fifth, 'Nice')) + cell(post('carol', '20000000000000000006', 'Agreed')), `https://x.com/alice/status/${root}`);
+  f.summary();
+  const sign = f.doc.querySelector('[role="progressbar"]').parentElement;
+  sign.nextElementSibling.remove();
+  sign.innerHTML = '';
+  assert(f.summary().opening, 'Took the other reply for the hidden posts');
+  sign.outerHTML = cell(post('alice', reply, 'Second'));
+  assert(!f.summary().opening, 'Kept waiting after the posts showed');
+  f.doc.body.innerHTML = cell(post('carol', '20000000000000000006', 'Agreed'));
+  assert(!f.summary().opening, 'Waited again once the thread was behind it'); f.close();
+});
+test("A commenter's conversation stays hidden right after the thread opened", () => {
   const f = fixture(cell(post('alice', root, 'First')) + showReplies, `https://x.com/alice/status/${root}`);
   f.summary();
-  f.doc.body.innerHTML = cell(post('alice', root, 'First')) + cell(post('alice', fifth, 'Thanks, all')) + cell(post('bob', '20000000000000000006', 'Nice'));
+  f.doc.body.innerHTML = cell(post('alice', root, 'First')) + cell(post('alice', reply, 'Second')) + cell('') + cell(post('bob', third, 'Why?'));
+  assert(!f.summary().opening, 'Kept waiting after the posts showed');
+  f.doc.body.innerHTML = cell(post('alice', fourth, 'Because')) + showReplies;
+  assert(!f.summary().opening && pressed(f) === 1, "Opened a commenter's conversation"); f.close();
+});
+test("Someone else's conversation stays hidden when X swaps the whole thread for it", () => {
+  const f = fixture(cell(post('alice', root, 'First')) + cell(post('alice', reply, 'Second')), `https://x.com/alice/status/${root}`);
   f.summary();
+  f.doc.body.innerHTML = cell(post('bob', third, 'Why?')) + showReplies;
+  assert(!f.summary().opening && pressed(f) === 0, "Opened someone else's conversation"); f.close();
+});
+test("A conversation the author starts below the thread stays hidden", () => {
+  const f = fixture(cell(post('alice', root, 'First')) + cell('') + cell(post('alice', reply, 'Second')) + cell('') + cell(post('alice', third, 'One more thing')) + showReplies, `https://x.com/alice/status/${root}`);
+  assert(!f.summary().opening && pressed(f) === 0, 'Opened another conversation'); f.close();
+});
+test('A thread opens the next part when X shows it from the bottom up', () => {
+  const f = fixture(cell(post('alice', root, 'First')) + showReplies, `https://x.com/alice/status/${root}`), below = cell('') + cell(post('bob', '20000000000000000006', 'Nice'));
+  f.summary();
+  f.doc.body.innerHTML = cell(post('alice', fourth, 'Fourth')) + below;
+  f.summary();
+  f.doc.body.innerHTML = cell(post('alice', reply, 'Second')) + cell(post('alice', third, 'Third')) + showReplies + cell(post('alice', fourth, 'Fourth')) + below;
+  f.summary();
+  assert(pressed(f) === 2, 'Left the next part of the thread hidden'); f.close();
+});
+test("A thread opens the rest of itself when X first shows only the replies below it, then swaps in the hidden posts", () => {
+  const start = cell(post('alice', root, 'First')) + cell('') + cell(post('alice', reply, 'Second'));
+  const f = fixture(start + showReplies, `https://x.com/alice/status/${root}`);
+  f.summary();
+  f.doc.body.innerHTML = start + cell('') + cell(post('alice', fifth, 'Thanks, all')) + cell('') + cell(post('bob', '20000000000000000006', 'Nice'));
+  assert(f.summary().opening, "Took the author's later reply for the hidden posts");
   f.doc.body.innerHTML = cell(post('alice', third, 'Third')) + cell(post('alice', fourth, 'Fourth')) + showReplies;
   assert(f.summary().opening && pressed(f) === 2, 'Lost track of the thread'); f.close();
 });

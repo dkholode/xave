@@ -880,15 +880,24 @@
   }
 
   function openThread(found) {
-    const lately = ({at}) => Date.now() - at < 10000;
-    const jumped = (run.has(shown.at(-1)) || [...opened.values()].some(lately)) && shown.some(id => run.has(id)) && !shown.includes(found[0]?.match[2]);
-    found.forEach(({match}, i) => {
-      if (match[2] === status[2] || match[1].toLowerCase() === author && (i ? run.has(found[i - 1].match[2]) : jumped)) run.add(match[2]);
+    const cells = [...document.querySelectorAll('[data-testid="cellInnerDiv"]')];
+    const rowsBetweenConversations = cells.filter(cell => !cell.querySelector('article, button, [role="progressbar"]') && !clean(cell.innerText));
+    const follows = (a, b) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING;
+    const own = post => post.match[1].toLowerCase() === author;
+    const apart = (a, b) => a.match[2] !== status[2] && rowsBetweenConversations.some(row => follows(a.card, row) && follows(row, b.card));
+    const jumped = (opening || run.has(shown.at(-1))) && shown.some(id => run.has(id)) && !shown.includes(found[0]?.match[2]);
+    const groups = [];
+    found.forEach((post, i) => {
+      if (!i || !own(post) || !own(found[i - 1]) || apart(found[i - 1], post)) groups.push([]);
+      groups.at(-1).push(post.match[2]);
+    });
+    groups.forEach((ids, i) => {
+      if (ids.some(id => id === status[2] || run.has(id)) || !i && jumped && own(found[0])) ids.forEach(id => run.add(id));
     });
     if (found.length) shown = found.map(({match}) => match[2]);
     const after = id => found[found.findIndex(({match}) => match[2] === id) + 1]?.match[2];
-    document.querySelectorAll('[data-testid="cellInnerDiv"]:not(:has(article))').forEach(cell => {
-      const above = found.findLast(({card}) => card.compareDocumentPosition(cell) & Node.DOCUMENT_POSITION_FOLLOWING);
+    cells.filter(cell => !cell.querySelector('article')).forEach(cell => {
+      const above = found.findLast(({card}) => follows(card, cell));
       const id = above?.match[2];
       if (!run.has(id)) return;
       const buttons = cell.querySelectorAll('button');
@@ -900,7 +909,8 @@
         buttons[0].click();
       }
     });
-    opening = [...opened].some(([id, press]) => lately(press) && (!after(id) || after(id) === press.next || !press.next && !run.has(after(id))));
+    opened.forEach((press, id) => { press.came ||= run.has(after(id)) && after(id) !== press.next; });
+    opening = [...opened.values()].some(({at, came}) => !came && Date.now() - at < 10000);
   }
 
   // A part, such as a comment, is read as it is: no title, no X post rules, and nothing cut after a body.
