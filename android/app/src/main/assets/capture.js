@@ -1152,7 +1152,7 @@
     if (!deferredScriptsRan || asyncModuleMayImport || undrawnDiagram) return true;
     if (typeof window.onload === 'function' || typeof document.onreadystatechange === 'function') return true;
     if (document.querySelector(paywall + ', ' + meteredGate) || declaredPaid()) return true;
-    if ([...document.querySelectorAll('style')].some(style => /@import/i.test(style.textContent))) return true;
+    if ([...document.styleSheets].some(sheet => !sheet.href && [...sheet.cssRules].some(rule => 'styleSheet' in rule))) return true;
     const styled = new Set([...document.styleSheets].map(sheet => sheet.ownerNode));
     const answered = new Set(window.performance.getEntriesByType('resource').map(entry => entry.name));
     return [...post.querySelectorAll('img')].some(pictureMayStillCome) || [...document.querySelectorAll('script[src]:not([nomodule]), '

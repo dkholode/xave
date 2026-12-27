@@ -2164,7 +2164,8 @@ testAsync('Capturing again draws a chart as the page shows it then', async () =>
 });
 const beforeLoadEvent = (html, arrivedFiles = [], {state = 'interactive', parsed = true, styled = arrivedFiles} = {}) => {
   const f = fixture(html);
-  Object.defineProperty(f.doc, 'styleSheets', {value: [...f.doc.querySelectorAll('link, style')].filter(el => !el.href || styled.includes(el.href)).map(ownerNode => ({ownerNode}))});
+  const inline = f.doc.styleSheets, linked = [...f.doc.querySelectorAll('link')].filter(({href}) => styled.includes(href)).map(ownerNode => ({ownerNode, href: ownerNode.href}));
+  Object.defineProperty(f.doc, 'styleSheets', {get: () => [...[...inline].filter(({href}) => !href), ...linked]});
   Object.defineProperty(f.doc, 'readyState', {value: state, configurable: true});
   f.doc.defaultView.performance.getEntriesByType = type => type === 'resource' ? arrivedFiles.map(name => ({name}))
     : [{name: 'https://example.org/post', responseStatus: 200, domContentLoadedEventStart: parsed ? 9 : 0, domContentLoadedEventEnd: parsed ? 10 : 0}];
@@ -2197,11 +2198,18 @@ test('Before the load event a post does not count until its Mermaid diagrams are
   }
 });
 test('Before the load event a post does not count while styles a script adds can still import more', () => {
-  for (const [css, expected] of [["@import 'https://cdn.example.org/a.css';", true], ["@IMPORT 'https://cdn.example.org/b.css';", true], ['p {}', false]]) {
+  const text = css => style => { style.textContent = css; }, rule = css => style => { style.sheet.insertRule(css); };
+  for (const [name, fill, expected] of [
+    ['an import', text("@import 'https://cdn.example.org/a.css';"), true],
+    ['an import in capitals', text("@IMPORT 'https://cdn.example.org/b.css';"), true],
+    ['an import added as a rule', rule("@import 'https://cdn.example.org/c.css';"), true],
+    ['no import', text('p {}'), false],
+    ['an import only in a comment', text("/* @import 'https://cdn.example.org/d.css'; */ p {}"), false],
+  ]) {
     const f = beforeLoadEvent(loadsLater);
-    f.doc.head.append(Object.assign(f.doc.createElement('style'), {textContent: css}));
+    fill(f.doc.head.appendChild(f.doc.createElement('style')));
     const {article, early} = f.summary();
-    assert(article && early === expected, 'Wrong for ' + css + ': ' + JSON.stringify({article, early})); f.close();
+    assert(article && early === expected, 'Wrong for ' + name + ': ' + JSON.stringify({article, early})); f.close();
   }
 });
 test('Before the load event a post does not count while an async module can still import more', () => {
