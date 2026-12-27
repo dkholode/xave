@@ -571,7 +571,9 @@ test('A thread X cuts short opens the rest of itself once, and says it is openin
   assert(!done.opening && done.posts === 4 && pressed(f) === 2, 'Kept waiting after the thread opened: ' + JSON.stringify(done)); f.close();
 });
 test('A thread keeps waiting between X removing its loading sign and showing the posts', () => {
-  const f = fixture(cell(post('alice', root, 'First')) + showReplies + cell(post('bob', fifth, 'Nice')), `https://x.com/alice/status/${root}`);
+  const f = fixture(cell(post('alice', root, 'First')) + showReplies, `https://x.com/alice/status/${root}`);
+  f.summary();
+  f.doc.body.insertAdjacentHTML('beforeend', cell(post('bob', fifth, 'Nice')));
   f.summary();
   const sign = f.doc.querySelector('[role="progressbar"]').parentElement;
   sign.innerHTML = '';
@@ -597,7 +599,9 @@ test("A commenter's conversation stays hidden once X removes the commenter's pos
   f.summary();
   f.doc.body.firstElementChild.remove();
   f.doc.body.firstElementChild.remove();
-  assert(!f.summary().opening && pressed(f) === 0, "Opened a commenter's conversation"); f.close();
+  assert(!f.summary().opening && pressed(f) === 0, "Opened a commenter's conversation");
+  f.doc.body.innerHTML = cell(post('alice', fifth, 'Agreed')) + showReplies;
+  assert(!f.summary().opening && pressed(f) === 0, "Opened a later commenter's conversation"); f.close();
 });
 test("Hidden replies in someone else's conversation stay hidden, even after the author answers there", () => {
   const f = fixture(cell(post('alice', root, 'First')) + cell(post('alice', reply, 'Second')) + cell(post('bob', third, 'Why?')) + cell(post('alice', fourth, 'Because')) + showReplies,
