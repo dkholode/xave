@@ -39,7 +39,7 @@ import org.json.JSONObject;
 /**
  * Saves links shared with "Xave later" while Xave is closed, as the library does when it opens: each loads in a page no
  * one sees and saves once capture.js finds it ready, and the Substack and blog posts an X post links to follow it and take
- * its place. It runs only with a network and never while Xave is on screen. A link it can't save waits for the library,
+ * a short one's place. It runs only with a network and never while Xave is on screen. A link it can't save waits for the library,
  * which lists why.
  */
 public final class CaptureJob extends JobService {
@@ -318,7 +318,7 @@ public final class CaptureJob extends JobService {
 
         /**
          * The shared link leaves the queue once it and the pages it links to are done, or stays for a later run if one didn't
-         * load. Once they're all tried, the post it stored gives way to an article among them.
+         * load. Once they're all tried, a short post it stored gives way to an article among them.
          */
         private void linkDone() {
             File replaced = refreshing == null && !unloaded ? post : null;
