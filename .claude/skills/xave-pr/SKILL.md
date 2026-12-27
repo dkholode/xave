@@ -17,7 +17,7 @@ Done when each shot has a screen name (`library`, `reader-menu`, `capture`) and 
 
 ## 2. Capture on the device
 
-Use the connected Android device or emulator in portrait, and take every shot of one PR on that same device. If `adb devices` lists more than one, ask which to use and pass `-s <serial>` to each `adb` command. Write every device `rm` with literal paths.
+Use a connected Android device in portrait, or an emulator only when no device is free, and take every shot of one PR on that same device. If `adb devices` lists more than one, ask which to use and pass `-s <serial>` to each `adb` command. Write every device `rm` with literal paths.
 
 Drive the app with the `agent-device` command that `device_open` returns, and wait for what the next step needs:
 
