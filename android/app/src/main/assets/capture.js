@@ -822,7 +822,8 @@
       const reached = card.getBoundingClientRect().top < window.innerHeight;
       if (!drawnAt.has(card)) drawnAt.set(card, Date.now());
       filling ||= reached && (Date.now() - drawnAt.get(card) < 600 || [...card.querySelectorAll('img')].some(img => !img.complete || !img.currentSrc)
-        || !!card.querySelector('[role="progressbar"], [data-testid="tweetPhoto"]:not(:has(img, video)), [data-testid="videoPlayer"]:not(:has(video)), video:not([poster])'));
+        || !!card.querySelector('[role="progressbar"], [data-testid="tweetPhoto"]:not(:has(img, video)), [data-testid="videoPlayer"]:not(:has(video)), video:not([poster])')
+        || [...card.querySelectorAll('video[poster*="/tweet_video_thumb/"]')].some(video => !media(video).video));
       const text = own('[data-testid="tweetText"], [dir="auto"].whitespace-pre-wrap')[0];
       const blocks = [];
       let body = null;
@@ -846,7 +847,7 @@
       const photo = 'a[href*="/status/' + match[2] + '/photo/"]';
       const videos = own('video').filter(visible);
       own('[data-testid="tweetPhoto"] img, ' + photo + ' img, :has(> ' + photo + ') img[src^="https://pbs.twimg.com/media/"]').forEach(img => {
-        if (visible(img) && !videos.some(video => video.poster === img.src)) blocks.push(image(img));
+        if (visible(img) && !videos.some(video => video.poster && video.poster === (img.currentSrc || img.src))) blocks.push(image(img));
       });
       const original = 'https://x.com/' + match[1] + '/status/' + match[2];
       videos.forEach(video => blocks.push(media(video, original)));
@@ -873,7 +874,7 @@
       // X can draw the button anew while it loads the text, so a post's button isn't clicked each time it's drawn, but
       // again if the first click came before any text, or after a while, as X can redraw the post cut before its text comes.
       const {at, times, bare} = clicked.get(match[2]) ?? {at: 0, times: 0};
-      if (cut && more && times < 3 && (bare && body || Date.now() - at >= 1500)) {
+      if (cut && more && (bare && body || times < 3 && Date.now() - at >= 1500)) {
         clicked.set(match[2], {at: Date.now(), times: times + 1, bare: !body});
         more.click();
       }

@@ -596,6 +596,19 @@ test('A post that stays cut has its button pressed again after a while, three ti
   assert(presses(1600) === 2 && presses(3200) === 3, 'Did not press again: ' + button.value);
   assert(presses(60000) === 3, 'Kept pressing: ' + button.value); f.close();
 }));
+test('A post whose text comes after three presses of its button is opened once more', () => clocked(at => {
+  const f = fixture(post('alice', root, '</div><button data-testid="tweet-text-show-more-link" onclick="this.value++">Show more</button><div>'), `https://x.com/alice/status/${root}`);
+  const button = f.doc.querySelector('button'), presses = ms => { at(ms); f.summary(); return Number(button.value); };
+  presses(0); presses(1600); assert(presses(3200) === 3, 'Pressed ' + button.value + ' times before the text');
+  f.doc.querySelector('[data-testid="tweetText"]').textContent = 'It rose from';
+  assert(presses(3500) === 4, 'Left the post cut');
+  assert(presses(60000) === 4, 'Kept pressing: ' + button.value); f.close();
+}));
+test('A photo without a plain address is kept beside a video without a picture', () => {
+  const f = fixture(post('alice', root, 'Text'), `https://x.com/alice/status/${root}`);
+  f.doc.querySelector('article').insertAdjacentHTML('beforeend', '<div data-testid="tweetPhoto"><img srcset="data:image/svg+xml,%3Csvg/%3E" width="20" height="20"></div><video width="20" height="20"></video>');
+  assert(f.capture().blocks.filter(b => b.kind === 'image').length === 1, 'Dropped the photo'); f.close();
+});
 test('Loading status says when X shows more of a thread on its way', () => {
   const bar = '<div role="progressbar">Loading</div>';
   const under = html => { const f = fixture(html, `https://x.com/alice/status/${root}`), {loading} = f.summary(); f.close(); return loading; };
@@ -639,7 +652,11 @@ testAsync('Loading status lets a thread scroll on only once all it shows has loa
   still.replaceWith(video);
   assert(!onward(gif), 'Scrolled past a video without its picture');
   video.poster = 'https://pbs.twimg.com/tweet_video_thumb/GIF.jpg';
-  assert(onward(gif), 'Held back after the video came'); gif.close();
+  assert(!onward(gif), 'Scrolled past a GIF without its clip');
+  video.src = 'https://video.twimg.com/tweet_video/GIF.mp4';
+  assert(onward(gif), 'Held back after the clip came');
+  video.removeAttribute('src'); video.poster = 'https://pbs.twimg.com/ext_tw_video_thumb/VIDEO.jpg';
+  assert(onward(gif), 'Held back for a video, which has no clip to save'); gif.close();
   const blank = fixture(post('alice', root, 'First') + '<div style="height:150px"></div>' + post('alice', reply, '<div style="height:600px">Third</div>'), `https://x.com/alice/status/${root}`);
   blank.doc.defaultView.frameElement.style.height = '300px';
   assert(!onward(blank), 'Scrolled past a post not drawn yet'); blank.close();

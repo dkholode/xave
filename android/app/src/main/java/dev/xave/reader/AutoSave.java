@@ -50,6 +50,7 @@ final class AutoSave {
             grown = now;
             if (thread && found.optBoolean("below")) progress = now;
         }
+        if (found.optBoolean("below")) grown = now;
         // A page that capture would refuse is captured once it stays that way as long as a post must stay loaded, so its
         // error shows without waiting for the deadline. A thread isn't still while its last loaded post runs past the
         // screen, since the next post loads only once reached, or while X shows that more is loading.

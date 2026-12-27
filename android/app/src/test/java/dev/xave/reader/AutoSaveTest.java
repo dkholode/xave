@@ -69,6 +69,15 @@ public final class AutoSaveTest {
         assertEquals(AutoSave.Step.SAVE, stuck.next(post(4, true).put("loading", true), 16000));
     }
 
+    @Test public void aThreadWaitsForMorePostsFromWhenItReachesTheEndOfThoseLoaded() throws Exception {
+        AutoSave auto = new AutoSave(0);
+        for (int second = 1; second <= 9; second++)
+            assertEquals(AutoSave.Step.SCROLL, auto.next(post(20, true).put("below", true).put("loading", true), second * 1000));
+        for (int second = 10; second < 24; second++)
+            assertEquals(AutoSave.Step.SCROLL, auto.next(post(20, true).put("loading", true), second * 1000));
+        assertEquals(AutoSave.Step.SAVE, auto.next(post(20, true).put("loading", true), 24000));
+    }
+
     @Test public void aThreadsStillSecondsStartOnceItsLastScreensHadTheirTime() throws Exception {
         AutoSave auto = new AutoSave(0);
         assertEquals(AutoSave.Step.SCROLL, auto.next(post(4, true).put("hold", true), 1000));
