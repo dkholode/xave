@@ -922,7 +922,7 @@ public class MainActivity extends Activity {
                 });
             } else {
                 box = null;
-                row.setOnClickListener(v -> openSaved(file, query));
+                row.setOnClickListener(v -> openSaved(file, query == null ? null : MainActivity.this.filter));
                 row.setOnLongClickListener(v -> { startSelection(file); return true; });
             }
             LinearLayout text = new LinearLayout(MainActivity.this);
