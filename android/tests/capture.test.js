@@ -590,7 +590,7 @@ test('A thread opens its next part when a reply below it stays on screen', () =>
 test('A thread keeps waiting between X removing its loading sign and showing the posts', () => {
   const f = fixture(cell(post('alice', root, 'First')) + showReplies, `https://x.com/alice/status/${root}`);
   f.summary();
-  f.doc.body.insertAdjacentHTML('beforeend', cell(post('bob', fifth, 'Nice')));
+  f.doc.body.insertAdjacentHTML('beforeend', cell(post('alice', fifth, 'Thanks, all')));
   f.summary();
   const sign = f.doc.querySelector('[role="progressbar"]').parentElement;
   sign.innerHTML = '';
