@@ -589,6 +589,13 @@ test('A thread scrolled past its button opens the hidden posts below the last on
   f.summary();
   assert(pressed(f) === 1 && Math.abs(shared.getBoundingClientRect().top) < 1, 'Left the hidden posts to open out of sight'); f.close();
 });
+test('Opening a thread leaves you where you are in a post taller than the screen', () => {
+  const f = fixture(cell(post('alice', root, '<div style="height: 2000px">First</div>')) + '<div style="height: 3000px"></div>', `https://x.com/alice/status/${root}`);
+  f.doc.defaultView.scrollTo(0, 1000);
+  f.doc.body.firstElementChild.insertAdjacentHTML('afterend', showReplies);
+  f.summary();
+  assert(pressed(f) === 1 && f.doc.defaultView.scrollY === 1000, 'Moved you to ' + f.doc.defaultView.scrollY); f.close();
+});
 test('A thread opens its next part when a reply below it stays on screen', () => {
   const f = fixture(cell(post('alice', root, 'First')) + showReplies + cell(post('bob', fifth, 'Nice')), `https://x.com/alice/status/${root}`);
   f.summary();

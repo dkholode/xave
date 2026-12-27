@@ -895,7 +895,7 @@
       if (press) opened.set(id, {at: Date.now()});
       if (opened.has(id) && (buttons.length || cell.querySelector('[role="progressbar"]'))) opened.get(id).next = after(id);
       if (press) {
-        if (above.card.getBoundingClientRect().top < 0) above.card.scrollIntoView();
+        if (above.card.getBoundingClientRect().top < 0) above.card.scrollIntoView({block: 'nearest'});
         buttons[0].click();
       }
     });
