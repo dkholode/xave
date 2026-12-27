@@ -39,7 +39,9 @@ To review pages before saving, turn on **⋮ > Settings > Review before saving**
 
 ### Linked articles
 
-When a post links to a Substack or blog post, Xave opens each link and saves the ones that are Substack or blog posts in place of the post, and shows you the first. If your library already has one of them, Xave shows you that one instead of saving the post. When none of the links is a Substack or blog post, Xave keeps the post. Saving the post's link again later finds the article.
+When a short post links to a Substack or blog post, Xave opens each link and saves the ones that are Substack or blog posts in place of the post, and shows you the first. If your library already has one of them, Xave shows you that one instead of saving the post. When none of the links is a Substack or blog post, Xave keeps the post. Saving the post's link again later finds the article.
+
+A post or thread that takes more than a minute to read stays in your library beside the articles it links to. It opens when they're saved, and its link finds it again later.
 
 ## Save links for later
 
@@ -58,7 +60,7 @@ During the import:
 
 - Bookmarks already in your library are marked and can't be checked.
 - Xave saves the rest one at a time and scrolls each thread to load its posts.
-- When a bookmark links to a Substack or blog post, Xave saves that post in place of the bookmark, or skips the bookmark when your library already has the post. Links to other pages are skipped, and a bookmark with no such link saves as itself.
+- When a short bookmark links to a Substack or blog post, Xave saves that post in place of the bookmark, or skips the bookmark when your library already has the post. A bookmark that takes more than a minute to read is saved beside it. Links to other pages are skipped, and a bookmark with no such link saves as itself.
 - Keep Xave open until it finishes. The screen stays on meanwhile.
 - Anything that didn't save is listed with the reason. Tap it to open it and capture it yourself.
 
@@ -139,6 +141,7 @@ Open **⋮ > Settings** from the library or reader to change text size, theme, p
 
 - X threads contain the loaded posts by the linked post's author. Xave does not verify reply relationships or guarantee a complete thread. Check each capture.
 - Replies from other accounts aren't saved.
+- When you're signed in, X shows only the start of a long thread. Xave opens the rest while it scrolls. It stops after a minute without new posts, or after three minutes in all, so a very long thread, or a long one on a slow connection, can still be cut short.
 - X shows only the start of a long post. Xave opens the rest, and if it doesn't load, marks the post as cut off with a link to the original. When you're signed out, this works only when X shows in English.
 - Open the full reading view before capturing an X Article. Unusual Article layouts may capture incompletely.
 

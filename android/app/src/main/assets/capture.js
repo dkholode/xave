@@ -529,6 +529,11 @@
   const status = isX && location.pathname.match(/^\/(?:([^/]+)|i\/web)\/status(?:es)?\/(\d+)/);
   const posts = new Map();
   const clicked = new Map();
+  const run = new Set();
+  let shown = [];
+  const opened = new Map();
+  let opening = false;
+  let threadEnd = null;
   let last = null;
   const drawnAt = new WeakMap();
   const loadingSigns = () => [...document.querySelectorAll('[role="progressbar"]')].filter(bar => visible(bar) && !bar.closest('article'));
@@ -903,6 +908,41 @@
       end = Math.max(end, bottom);
     });
     filling ||= loadingSigns().some(bar => { const {top, bottom} = bar.getBoundingClientRect(); return bottom > 0 && top < 2 * window.innerHeight; });
+    openThread(found);
+  }
+
+  function openThread(found) {
+    const cells = [...document.querySelectorAll('[data-testid="cellInnerDiv"]')];
+    const rowsBetweenConversations = cells.filter(cell => !cell.querySelector('article, button, [role="progressbar"]') && !clean(cell.innerText));
+    const follows = (a, b) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING;
+    const own = post => post.match[1].toLowerCase() === author;
+    const apart = (a, b) => a.match[2] !== status[2] && rowsBetweenConversations.some(row => follows(a.card, row) && follows(row, b.card));
+    const jumped = (opening || run.has(shown.at(-1))) && shown.some(id => run.has(id)) && !shown.includes(found[0]?.match[2]);
+    const groups = [];
+    found.forEach((post, i) => {
+      if (!i || !own(post) || !own(found[i - 1]) || apart(found[i - 1], post)) groups.push([]);
+      groups.at(-1).push(post.match[2]);
+    });
+    groups.forEach((ids, i) => {
+      if (ids.some(id => id === status[2] || run.has(id)) || !i && jumped && own(found[0])) ids.forEach(id => run.add(id));
+    });
+    if (found.length) shown = found.map(({match}) => match[2]);
+    threadEnd = found.findLast(({match}) => run.has(match[2]))?.card;
+    const newer = id => [...run].filter(other => BigInt(other) > BigInt(id)).length;
+    cells.filter(cell => !cell.querySelector('article')).forEach(cell => {
+      const above = found.findLast(({card}) => follows(card, cell));
+      const id = above?.match[2];
+      if (!run.has(id)) return;
+      const buttons = cell.querySelectorAll('button');
+      const press = buttons.length === 1 && !opened.has(id);
+      if (press) opened.set(id, {at: Date.now()});
+      if (opened.has(id) && (buttons.length || cell.querySelector('[role="progressbar"]'))) opened.get(id).seen = newer(id);
+      if (press) {
+        if (above.card.getBoundingClientRect().top < 0) above.card.scrollIntoView({block: 'nearest'});
+        buttons[0].click();
+      }
+    });
+    opening = [...opened].some(([id, {at, seen}]) => newer(id) === seen && Date.now() - at < 10000);
   }
 
   // A part, such as a comment, is read as it is: no title, no X post rules, and nothing cut after a body.
@@ -1212,8 +1252,9 @@
     const found = site?.blocks ? site : post ? article(post, {final: true}) : null;
     const blogText = found ? readable(found) : 0;
     // A post taller than the screen can hide the start of the next one, which X loads only once it scrolls into view.
-    const below = !!last && last.isConnected && last.getBoundingClientRect().bottom > window.innerHeight;
-    const onward = below && !filling;
+    const pastScreen = card => !!card && card.isConnected && card.getBoundingClientRect().bottom > window.innerHeight;
+    const below = pastScreen(last);
+    const onward = pastScreen(threadEnd) && !filling;
     polled = Math.max(asked, Date.now() - 600);
     const due = onward ? 0 : Math.max(0, ...steps.map((at, i) => at > Date.now() ? 0 : at + 1000 * (steps.length - i)));
     const hold = due - polled > 100;
@@ -1229,7 +1270,7 @@
       // Even a 404 can carry the site's feed and article markup. Only wait for a post on a successful page.
       refused: !isX && loaded && !waiting
         && (response >= 400 || site === undefined && !post && ((!hasFeed() && !declaresArticle()) || severalPosts())),
-      paywall: !!post && !waiting && response < 400 && paid(post), httpStatus: response, below, loading, hold, again: onward ? 250 : hold ? Math.min(250, Math.max(0, due - Date.now())) : 1000};
+      paywall: !!post && !waiting && response < 400 && paid(post), httpStatus: response, below, opening, loading, hold, again: onward ? 250 : hold ? Math.min(250, Math.max(0, due - Date.now())) : 1000};
   }
 
   function step() {

@@ -478,6 +478,20 @@ public final class ReaderDocumentTest {
         assertEquals(new HashSet<>(Arrays.asList("writer.substack.com/p/friction", "status:1", "t.co/abc")), ReaderDocument.keys(row, true));
     }
 
+    @Test public void aThreadThatTakesOverAMinuteToReadStaysBesideTheArticlesItLinksTo() throws Exception {
+        JSONObject article = linkedArticle();
+        ReaderDocument.addFromPost(article, "https://x.com/alice/status/1");
+        JSONObject row = ReaderDocument.summary(article);
+        JSONObject brief = linkingPost().put("title", "@alice · 2 posts");
+        brief.getJSONArray("blocks").put(text(String.join(" ", Collections.nCopies(250, "word"))));
+        JSONObject lengthy = linkingPost().put("title", "@alice · 40 posts");
+        lengthy.getJSONArray("blocks").put(text(String.join(" ", Collections.nCopies(400, "word"))));
+        assertEquals("@alice · 2 posts", ReaderDocument.summary(brief).getString("detail"));
+        assertEquals("@alice · 40 posts · 2 min", ReaderDocument.summary(lengthy).getString("detail"));
+        assertTrue(ReaderDocument.replacedByArticles(brief, Collections.singletonList(row)));
+        assertFalse(ReaderDocument.replacedByArticles(lengthy, Collections.singletonList(row)));
+    }
+
     @Test public void aPostStaysUnlessAnItemStandsInForIt() throws Exception {
         JSONObject unrelated = ReaderDocument.summary(new JSONObject().put("title", "Other").put("source", "https://example.org/other"));
         JSONObject sameThread = ReaderDocument.summary(linkingPost());

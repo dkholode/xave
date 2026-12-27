@@ -39,8 +39,8 @@ import org.json.JSONObject;
 /**
  * Saves links shared with "Xave later" while Xave is closed, as the library does when it opens: each loads in a page no
  * one sees and saves once capture.js finds it ready, and the Substack and blog posts an X post links to follow it and take
- * its place. It runs only with a network and never while Xave is on screen. A link it can't save waits for the library,
- * which lists why.
+ * a short one's place. It runs only with a network and never while Xave is on screen. A link it can't save waits for the
+ * library, which lists why.
  */
 public final class CaptureJob extends JobService {
     private static final int ID = 1;
@@ -129,7 +129,7 @@ public final class CaptureJob extends JobService {
         private String shared;
         private File refreshing;
         // The post this run's link stored, which gives way to an article among its linked pages once they're tried, and
-        // its link, which those articles keep. Null while refreshing or when the post was in the library before.
+        // its link, which those articles keep. Null while refreshing, or when the post was in the library before or stays.
         private File post;
         private String postUrl;
         // The saved items this run's links led to, the only ones that can stand in for its post.
@@ -273,7 +273,7 @@ public final class CaptureJob extends JobService {
                 JSONObject found = doc;
                 ui.post(() -> {
                     if (stopped) return;
-                    if (found != null && ours) { post = saved; postUrl = found.optString("source"); }
+                    if (found != null && ours && ReaderDocument.givesWay(found)) { post = saved; postUrl = found.optString("source"); }
                     items = found == null ? new ArrayList<>() : linkedItems(found);
                     load();
                 });
@@ -318,7 +318,7 @@ public final class CaptureJob extends JobService {
 
         /**
          * The shared link leaves the queue once it and the pages it links to are done, or stays for a later run if one didn't
-         * load. Once they're all tried, the post it stored gives way to an article among them.
+         * load. Once they're all tried, a short post it stored gives way to an article among them.
          */
         private void linkDone() {
             File replaced = refreshing == null && !unloaded ? post : null;
@@ -447,11 +447,11 @@ public final class CaptureJob extends JobService {
             boolean update = refreshing != null && !item.linked;
             File file = update ? refreshing : new File(library(CaptureJob.this), UUID.randomUUID() + ".json");
             File staging = new File(staging(CaptureJob.this), UUID.randomUUID().toString());
-            boolean replaceable = !item.linked && !update && !ReaderDocument.linkedPages(doc).isEmpty();
+            boolean links = !item.linked && !update && !ReaderDocument.linkedPages(doc).isEmpty();
             CapturePage.saves.execute(() -> {
                 if (stopped) return;
                 // Noted before the post is written, since the job can stop before the note below would run.
-                if (replaceable) try { queue.stored(shared, file); } catch (Exception ignored) { }
+                if (links) try { queue.stored(shared, file); } catch (Exception ignored) { }
                 boolean saved = store(doc, cookies, userAgent, file, staging, update);
                 ui.post(() -> {
                     if (stopped) return;
@@ -463,7 +463,7 @@ public final class CaptureJob extends JobService {
                         linked.add(file);
                     }
                     if (!item.linked) {
-                        if (replaceable) {
+                        if (links && ReaderDocument.givesWay(doc)) {
                             post = file;
                             postUrl = doc.optString("source");
                         }

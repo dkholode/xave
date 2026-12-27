@@ -715,6 +715,209 @@ test('A GIF saves once while X still shows its picture beside it', () => {
   assert(saved === JSON.stringify([['https://pbs.twimg.com/media/PHOTO.jpg', 'no clip'],
     ['https://pbs.twimg.com/tweet_video_thumb/LOOP.jpg', 'https://video.twimg.com/tweet_video/LOOP.mp4']]), 'Saved ' + saved); f.close();
 });
+const cell = html => `<div data-testid="cellInnerDiv">${html}</div>`;
+const showReplies = cell(`<button onclick="this.closest('body').dataset.pressed = (+this.closest('body').dataset.pressed || 0) + 1; this.parentElement.innerHTML = '<div role=progressbar>Loading</div>'">Mostrar respuestas</button>`);
+const fourth = '20000000000000000004', fifth = '20000000000000000005';
+test('A thread slows down where it ends, though its author replies again further down', () => {
+  for (const [tallPost, expected] of [[root, true], [fifth, false]]) clocked(at => {
+    const height = id => tall(id === tallPost ? 900 : 100);
+    const f = scrolling(cell(post('alice', root, height(root))) + cell(post('alice', reply, height(reply))) + cell('') + cell(post('bob', fourth, tall(100))) + cell(post('alice', fifth, height(fifth))));
+    f.summary(); at(5000);
+    const {below, again} = f.summary(); f.close();
+    assert(below && again < 1000 === expected, 'Wrong pace with post ' + tallPost + ' past the screen: ' + JSON.stringify({below, again}));
+  });
+});
+const pressed = f => +f.doc.body.dataset.pressed || 0;
+test('A thread X cuts short opens the rest of itself once, and says it is opening until the posts come', () => {
+  const f = fixture(cell(post('alice', root, 'First')) + cell('') + cell(post('alice', reply, 'Second')) + showReplies + cell(post('bob', fifth, 'Nice')), `https://x.com/alice/status/${root}`);
+  assert(f.summary().opening && pressed(f) === 1, 'Left the rest of the thread hidden');
+  assert(f.summary().opening && pressed(f) === 1, 'Stopped waiting while the posts were loading');
+  f.doc.querySelector('[role="progressbar"]').parentElement.outerHTML = cell(post('alice', third, 'Third')) + showReplies;
+  assert(f.summary().opening && pressed(f) === 2, 'Left the next part of the thread hidden');
+  f.doc.querySelector('[role="progressbar"]').parentElement.outerHTML = cell(post('alice', fourth, 'Fourth'));
+  const done = f.summary();
+  assert(!done.opening && done.posts === 4 && pressed(f) === 2, 'Kept waiting after the thread opened: ' + JSON.stringify(done)); f.close();
+});
+test("A thread keeps waiting when someone else's reply shows before the hidden posts do", () => {
+  const f = fixture(cell(post('alice', root, 'First')) + showReplies, `https://x.com/alice/status/${root}`);
+  f.summary();
+  const sign = f.doc.querySelector('[role="progressbar"]').parentElement;
+  sign.innerHTML = '';
+  sign.insertAdjacentHTML('afterend', cell(post('bob', fifth, 'Nice')));
+  assert(f.summary().opening, 'Took the reply for the hidden posts');
+  sign.outerHTML = cell(post('alice', reply, 'Second'));
+  assert(!f.summary().opening, 'Kept waiting after the posts showed'); f.close();
+});
+test("A thread keeps waiting when X removes someone else's reply before showing the hidden posts", () => {
+  const f = fixture(cell(post('alice', root, 'First')) + showReplies + cell(post('bob', fifth, 'Nice')), `https://x.com/alice/status/${root}`);
+  f.summary();
+  const sign = f.doc.querySelector('[role="progressbar"]').parentElement;
+  sign.nextElementSibling.remove();
+  sign.innerHTML = '';
+  assert(f.summary().opening, 'Took the missing reply for the hidden posts');
+  sign.outerHTML = cell(post('alice', reply, 'Second'));
+  assert(!f.summary().opening, 'Kept waiting after the posts showed'); f.close();
+});
+test('A thread scrolled past its button opens the hidden posts below the last one, not above the screen', () => {
+  const f = fixture(cell(post('alice', root, 'First')) + '<div style="height: 3000px"></div>', `https://x.com/alice/status/${root}`);
+  const shared = f.doc.querySelector('article');
+  f.doc.defaultView.scrollTo(0, 1000);
+  assert(shared.getBoundingClientRect().bottom < 0, 'The post was still on screen');
+  f.doc.body.firstElementChild.insertAdjacentHTML('afterend', showReplies);
+  f.summary();
+  assert(pressed(f) === 1 && Math.abs(shared.getBoundingClientRect().top) < 1, 'Left the hidden posts to open out of sight'); f.close();
+});
+test('Opening a thread leaves you where you are in a post taller than the screen', () => {
+  const f = fixture(cell(post('alice', root, '<div style="height: 2000px">First</div>')) + '<div style="height: 3000px"></div>', `https://x.com/alice/status/${root}`);
+  f.doc.defaultView.scrollTo(0, 1000);
+  f.doc.body.firstElementChild.insertAdjacentHTML('afterend', showReplies);
+  f.summary();
+  assert(pressed(f) === 1 && f.doc.defaultView.scrollY === 1000, 'Moved you to ' + f.doc.defaultView.scrollY); f.close();
+});
+test('A thread opens its next part when a reply below it stays on screen', () => {
+  const f = fixture(cell(post('alice', root, 'First')) + showReplies + cell(post('bob', fifth, 'Nice')), `https://x.com/alice/status/${root}`);
+  f.summary();
+  f.doc.body.innerHTML = cell(post('alice', third, 'Third')) + cell(post('alice', fourth, 'Fourth')) + showReplies + cell(post('bob', fifth, 'Nice'));
+  f.summary();
+  assert(pressed(f) === 2, 'Left the next part of the thread hidden'); f.close();
+});
+test('A thread keeps waiting between X removing its loading sign and showing the posts', () => {
+  const f = fixture(cell(post('alice', root, 'First')) + showReplies, `https://x.com/alice/status/${root}`);
+  f.summary();
+  f.doc.body.insertAdjacentHTML('beforeend', cell(post('alice', fifth, 'Thanks, all')));
+  f.summary();
+  const sign = f.doc.querySelector('[role="progressbar"]').parentElement;
+  sign.innerHTML = '';
+  assert(f.summary().opening, 'Went on before the posts showed');
+  sign.outerHTML = cell(post('alice', reply, 'Second'));
+  assert(!f.summary().opening, 'Kept waiting after the posts showed'); f.close();
+});
+test('A thread opens the rest of itself after X removes its first posts', () => {
+  const f = fixture(cell(post('Alice', root, 'First')) + cell(post('Alice', reply, 'Second')), `https://x.com/alice/status/${root}`);
+  f.summary();
+  f.doc.body.firstElementChild.remove();
+  f.doc.body.insertAdjacentHTML('beforeend', cell(post('Alice', third, 'Third')) + showReplies);
+  assert(f.summary().opening && pressed(f) === 1, 'Lost track of the thread'); f.close();
+});
+test('A thread opens the rest of itself after X swaps every post on screen for later ones', () => {
+  const f = fixture(cell(post('alice', root, 'First')) + cell(post('alice', reply, 'Second')), `https://x.com/alice/status/${root}`);
+  f.summary();
+  f.doc.body.innerHTML = cell(post('alice', third, 'Third')) + cell(post('alice', fourth, 'Fourth')) + showReplies;
+  assert(f.summary().opening && pressed(f) === 1, 'Lost track of the thread'); f.close();
+});
+test('A thread keeps waiting when X removes the post above its button before showing the hidden posts', () => {
+  const start = cell(post('alice', root, 'First')) + cell('') + cell(post('alice', reply, 'Second'));
+  const f = fixture(start + cell(post('alice', third, 'Third')) + showReplies, `https://x.com/alice/status/${root}`);
+  f.summary();
+  f.doc.body.innerHTML = start;
+  assert(f.summary().opening, 'Took the posts already there for the hidden ones');
+  f.doc.body.innerHTML = cell(post('alice', third, 'Third')) + cell(post('alice', fourth, 'Fourth'));
+  assert(!f.summary().opening, 'Kept waiting after the posts showed'); f.close();
+});
+test('A thread keeps waiting when X fills in an earlier post before showing the hidden posts', () => {
+  const first = cell(post('alice', root, 'First')) + cell(''), last = cell(post('alice', third, 'Third'));
+  const f = fixture(first + last + showReplies, `https://x.com/alice/status/${root}`);
+  f.summary();
+  f.doc.body.innerHTML = first + cell(post('alice', reply, 'Second')) + last;
+  assert(f.summary().opening, 'Took the earlier post for the hidden ones');
+  f.doc.body.insertAdjacentHTML('beforeend', cell(post('alice', fourth, 'Fourth')));
+  assert(!f.summary().opening, 'Kept waiting after the posts showed'); f.close();
+});
+test("A thread keeps waiting when one of two replies below it goes before the hidden posts show", () => {
+  const f = fixture(cell(post('alice', root, 'First')) + showReplies + cell(post('bob', fifth, 'Nice')) + cell(post('carol', '20000000000000000006', 'Agreed')), `https://x.com/alice/status/${root}`);
+  f.summary();
+  const sign = f.doc.querySelector('[role="progressbar"]').parentElement;
+  sign.nextElementSibling.remove();
+  sign.innerHTML = '';
+  assert(f.summary().opening, 'Took the other reply for the hidden posts');
+  sign.outerHTML = cell(post('alice', reply, 'Second'));
+  assert(!f.summary().opening, 'Kept waiting after the posts showed');
+  f.doc.body.innerHTML = cell(post('carol', '20000000000000000006', 'Agreed'));
+  assert(!f.summary().opening, 'Waited again once the thread was behind it'); f.close();
+});
+test("A commenter's conversation stays hidden right after the thread opened", () => {
+  const f = fixture(cell(post('alice', root, 'First')) + showReplies, `https://x.com/alice/status/${root}`);
+  f.summary();
+  f.doc.body.innerHTML = cell(post('alice', root, 'First')) + cell(post('alice', reply, 'Second')) + cell('') + cell(post('bob', third, 'Why?'));
+  assert(!f.summary().opening, 'Kept waiting after the posts showed');
+  f.doc.body.innerHTML = cell(post('alice', fourth, 'Because')) + showReplies;
+  assert(!f.summary().opening && pressed(f) === 1, "Opened a commenter's conversation"); f.close();
+});
+test("Someone else's conversation stays hidden when X swaps the whole thread for it", () => {
+  const f = fixture(cell(post('alice', root, 'First')) + cell(post('alice', reply, 'Second')), `https://x.com/alice/status/${root}`);
+  f.summary();
+  f.doc.body.innerHTML = cell(post('bob', third, 'Why?')) + showReplies;
+  assert(!f.summary().opening && pressed(f) === 0, "Opened someone else's conversation"); f.close();
+});
+test("A conversation the author starts below the thread stays hidden", () => {
+  const f = fixture(cell(post('alice', root, 'First')) + cell('') + cell(post('alice', reply, 'Second')) + cell('') + cell(post('alice', third, 'One more thing')) + showReplies, `https://x.com/alice/status/${root}`);
+  assert(!f.summary().opening && pressed(f) === 0, 'Opened another conversation'); f.close();
+});
+test('A thread opens the next part when X shows it from the bottom up', () => {
+  const f = fixture(cell(post('alice', root, 'First')) + showReplies, `https://x.com/alice/status/${root}`), below = cell('') + cell(post('bob', '20000000000000000006', 'Nice'));
+  f.summary();
+  f.doc.body.innerHTML = cell(post('alice', fourth, 'Fourth')) + below;
+  f.summary();
+  f.doc.body.innerHTML = cell(post('alice', reply, 'Second')) + cell(post('alice', third, 'Third')) + showReplies + cell(post('alice', fourth, 'Fourth')) + below;
+  f.summary();
+  assert(pressed(f) === 2, 'Left the next part of the thread hidden'); f.close();
+});
+test("A thread opens the rest of itself when X first shows only the replies below it, then swaps in the hidden posts", () => {
+  const start = cell(post('alice', root, 'First')) + cell('') + cell(post('alice', reply, 'Second'));
+  const f = fixture(start + showReplies, `https://x.com/alice/status/${root}`);
+  f.summary();
+  f.doc.body.innerHTML = start + cell('') + cell(post('alice', fifth, 'Thanks, all')) + cell('') + cell(post('bob', '20000000000000000006', 'Nice'));
+  assert(f.summary().opening, "Took the author's later reply for the hidden posts");
+  f.doc.body.innerHTML = cell(post('alice', third, 'Third')) + cell(post('alice', fourth, 'Fourth')) + showReplies;
+  assert(f.summary().opening && pressed(f) === 2, 'Lost track of the thread'); f.close();
+});
+test("A commenter's conversation stays hidden once X removes the commenter's post", () => {
+  const f = fixture(cell(post('alice', root, 'First')) + cell(post('bob', third, 'Why?')) + cell(post('alice', fourth, 'Because')) + showReplies, `https://x.com/alice/status/${root}`);
+  f.summary();
+  f.doc.body.firstElementChild.remove();
+  f.doc.body.firstElementChild.remove();
+  assert(!f.summary().opening && pressed(f) === 0, "Opened a commenter's conversation");
+  f.doc.body.innerHTML = cell(post('alice', fifth, 'Agreed')) + showReplies;
+  assert(!f.summary().opening && pressed(f) === 0, "Opened a later commenter's conversation"); f.close();
+});
+test("A commenter's conversation stays hidden when X swaps the thread and the comment for the author's answer", () => {
+  const f = fixture(cell(post('alice', root, 'First')) + cell(post('bob', third, 'Why?')), `https://x.com/alice/status/${root}`);
+  f.summary();
+  f.doc.body.innerHTML = cell(post('alice', fourth, 'Because')) + showReplies;
+  assert(!f.summary().opening && pressed(f) === 0, "Opened a commenter's conversation"); f.close();
+});
+test("Hidden replies in someone else's conversation stay hidden, even after the author answers there", () => {
+  const f = fixture(cell(post('alice', root, 'First')) + cell(post('alice', reply, 'Second')) + cell(post('bob', third, 'Why?')) + cell(post('alice', fourth, 'Because')) + showReplies,
+    `https://x.com/alice/status/${root}`);
+  assert(!f.summary().opening && pressed(f) === 0, "Opened a commenter's conversation"); f.close();
+});
+test('Opening a thread presses nothing else on the page', () => {
+  const press = `<button onclick="this.closest('body').dataset.pressed = 1">Press</button>`;
+  for (const [where, next] of [["the thread's own post", post('alice', reply, 'Second').replace('</article>', press + '</article>')], ['an account to follow', press + press]]) {
+    const f = fixture(cell(post('alice', root, 'First')) + cell(next), `https://x.com/alice/status/${root}`);
+    assert(!f.summary().opening && pressed(f) === 0, 'Pressed a button in ' + where); f.close();
+  }
+});
+test('A thread scrolls on while X loads its next posts by itself', () => {
+  const f = fixture(cell(post('alice', root, 'First')) + cell(post('alice', reply, 'Second')) + cell('<div role="progressbar">Loading</div>'), `https://x.com/alice/status/${root}`);
+  assert(!f.summary().opening, 'Waited for posts that only scrolling loads'); f.close();
+});
+test('A thread presses a button X never answers once, then stops waiting', () => {
+  const ignored = cell(`<button onclick="this.closest('body').dataset.pressed = (+this.closest('body').dataset.pressed || 0) + 1">Show replies</button>`);
+  for (const button of [showReplies, ignored]) {
+    const f = fixture(cell(post('alice', root, 'First')) + button, `https://x.com/alice/status/${root}`);
+    const now = Date.now;
+    try {
+      const start = now();
+      assert(f.summary().opening, 'Did not wait at all');
+      Date.now = () => start + 9000;
+      assert(f.summary().opening, 'Gave up on a slow connection');
+      Date.now = () => start + 11000;
+      assert(!f.summary().opening, 'Still waiting');
+      assert(pressed(f) === 1, 'Pressed ' + pressed(f) + ' times');
+    } finally { Date.now = now; f.close(); }
+  }
+});
 test('Loading status says when the linked post has loaded and how much Article text there is', () => {
   const f = fixture(post('alice', reply, 'A later post'), `https://x.com/alice/status/${root}`);
   assert(f.summary().linked === false, 'Counted another post as the linked one');

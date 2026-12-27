@@ -41,6 +41,32 @@ public final class AutoSaveTest {
         assertEquals(AutoSave.Step.SAVE, auto.next(post(1, true), 5000));
     }
 
+    @Test public void aThreadStaysPutWhileItsHiddenPostsOpenThenScrollsOn() throws Exception {
+        AutoSave auto = new AutoSave(0);
+        assertEquals(AutoSave.Step.SCROLL, auto.next(post(30, true), 1000));
+        assertEquals(AutoSave.Step.SCROLL, auto.next(post(30, true), 2000));
+        for (int second = 3; second <= 8; second++)
+            assertEquals(AutoSave.Step.WAIT, auto.next(post(30, true).put("opening", true), second * 1000));
+        assertEquals(AutoSave.Step.SCROLL, auto.next(post(60, true), 9000));
+        assertEquals(AutoSave.Step.SCROLL, auto.next(post(60, true), 10000));
+        assertEquals(AutoSave.Step.SCROLL, auto.next(post(60, true), 11000));
+        assertEquals(AutoSave.Step.SAVE, auto.next(post(60, true), 12000));
+    }
+
+    @Test public void aFirstPostWhoseThreadIsHiddenWaitsForItAsAThread() throws Exception {
+        AutoSave auto = new AutoSave(0);
+        for (int second = 1; second <= 9; second++)
+            assertEquals(AutoSave.Step.WAIT, auto.next(post(1, true).put("opening", true), second * 1000));
+        assertEquals(AutoSave.Step.SCROLL, auto.next(post(1, true), 10000));
+        assertEquals(AutoSave.Step.SCROLL, auto.next(post(31, true), 11000));
+    }
+
+    @Test public void hiddenPostsStillOpeningSaveAtTheThreadDeadline() throws Exception {
+        AutoSave auto = new AutoSave(0);
+        assertEquals(AutoSave.Step.WAIT, auto.next(post(30, true).put("opening", true), 59000));
+        assertEquals(AutoSave.Step.SAVE, auto.next(post(30, true).put("opening", true), 60000));
+    }
+
     @Test public void aSharedThreadStillLoadingSavesAtTheThreadDeadline() throws Exception {
         AutoSave auto = new AutoSave(0);
         for (int second = 1; second < 60; second++)

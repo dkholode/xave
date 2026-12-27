@@ -1630,7 +1630,7 @@ public class MainActivity extends Activity {
         JSONObject post;
         try { post = file == null ? null : readSavedDocument(file); } catch (Exception e) { post = null; }
         if (post == null) return new ArrayList<>();
-        boolean replaceable = file.equals(ours);
+        boolean replaceable = file.equals(ours) && ReaderDocument.givesWay(post);
         String author = post.optString("title").replaceFirst("^@(\\S+).*", "$1");
         List<JSONObject> items = linkedItems(post, author, known, replaceable ? post.optString("source") : null);
         if (items.isEmpty()) {
@@ -1820,7 +1820,7 @@ public class MainActivity extends Activity {
 
     /**
      * Saves each chosen bookmark in turn, the way a link saves on load, scrolling a thread to load its posts. After a post
-     * saves, the pages it links to load in turn, and those that are Substack or blog posts save in its place.
+     * saves, the pages it links to load in turn, and those that are Substack or blog posts save in place of a short one.
      */
     private void startImport() {
         List<JSONObject> queue = new ArrayList<>();
@@ -1832,8 +1832,8 @@ public class MainActivity extends Activity {
 
     /**
      * Saves a post that links off X, then opens each link in turn, as an import does, and saves the Substack and blog
-     * posts among them. The first article among them opens at the end in place of the post, or the post when none is
-     * one.
+     * posts among them. The first article among them opens at the end in place of a post that gives way to it, or else
+     * the post.
      */
     private void followLinks(JSONObject post, Map<String, String> cookies, String userAgent, int token) {
         status.setText("Saving…");
@@ -1852,21 +1852,23 @@ public class MainActivity extends Activity {
 
     /**
      * The import items for a saved post's links that known doesn't have, each marked "linked". With fromPost, the link of
-     * a post this capture saved, the articles among them stand in for it: those the library has now, and each one saved.
+     * a post this capture saved, the articles among them stand in for one that gives way: those the library has now, and
+     * each one saved.
      */
     private List<JSONObject> linkedItems(JSONObject doc, String author, Set<String> known, String fromPost) {
         List<JSONObject> items = new ArrayList<>();
         List<String> found = new ArrayList<>();
+        boolean standsIn = fromPost != null && ReaderDocument.givesWay(doc);
         for (Map.Entry<String, String> link : ReaderDocument.linkedPages(doc).entrySet()) {
             String key = ReaderDocument.postKey(link.getKey());
             if (known.contains(key)) { found.add(key); continue; }
             try {
                 JSONObject item = new JSONObject().put("url", link.getKey()).put("author", author).put("text", link.getValue()).put("linked", true);
-                if (fromPost != null) item.put("post", fromPost);
+                if (standsIn) item.put("post", fromPost);
                 items.add(item);
             } catch (Exception ignored) { }
         }
-        if (fromPost != null) standIn(found, fromPost);
+        if (standsIn) standIn(found, fromPost);
         return items;
     }
 
@@ -2170,13 +2172,13 @@ public class MainActivity extends Activity {
                         if (bookmark.has("post") && ReaderDocument.article(source)) ReaderDocument.addFromPost(doc, bookmark.optString("post"));
                     } catch (org.json.JSONException ignored) { }
                 }
-                // The pages a post links to load right after it, and those that are Substack or blog posts save in its place.
+                // The pages a post links to load right after it, and those that are Substack or blog posts save in a short one's place.
                 String author = bookmark.optString("author");
                 if (author.isEmpty()) author = doc.optString("title").replaceFirst("^@(\\S+).*", "$1");
                 List<JSONObject> pages = linked ? new ArrayList<>() : linkedItems(doc, author, importKnown, source);
                 boolean links = !linked && !ReaderDocument.linkedPages(doc).isEmpty();
                 if (links) {
-                    try { bookmark.put("found", ReaderDocument.linkedPages(doc).size() > pages.size()); } catch (Exception ignored) { }
+                    try { bookmark.put("found", ReaderDocument.givesWay(doc) && ReaderDocument.linkedPages(doc).size() > pages.size()); } catch (Exception ignored) { }
                 }
                 boolean shared = bookmark.optBoolean("shared");
                 importWriting++;
@@ -2196,7 +2198,7 @@ public class MainActivity extends Activity {
                     if (stored != null && linked) {
                         importedLinked++;
                         if (ReaderDocument.article(source)) {
-                            try { bookmark.put("article", key); } catch (Exception ignored) { }
+                            if (bookmark.has("post")) try { bookmark.put("article", key); } catch (Exception ignored) { }
                             if (importArticle == null) importArticle = stored;
                         }
                     } else if (stored != null) imported++;
@@ -2233,8 +2235,8 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Ends a post's links by opening the first article among them in place of the post, which then leaves the library, or
-     * the post when none is one, once its images are stored.
+     * Ends a post's links by opening the first article among them in place of a post that gives way to it, which then
+     * leaves the library, or else the post, once its images are stored.
      */
     private void land() {
         importLanding = true;
@@ -2257,10 +2259,12 @@ public class MainActivity extends Activity {
         tip.setText("");
         int token = generation;
         boolean light = !dark;
+        JSONObject post = following;
         // Every save's text is stored by now, so the reader opens while their images still download, after waiting up to
         // READER_WAIT_MS for them as a single save does.
         io.execute(() -> {
-            File found = null;
+            boolean stays = postFile != null && !ReaderDocument.givesWay(post);
+            File found = stays ? postFile : null;
             for (int i = 0; found == null && i < articles.size(); i++) {
                 File saved = findSaved(articles.get(i), true);
                 try { if (saved != null && ReaderDocument.article(DocumentFiles.summary(saved).optString("source"))) found = saved; } catch (Exception ignored) { }
