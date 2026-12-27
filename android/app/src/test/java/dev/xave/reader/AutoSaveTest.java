@@ -92,6 +92,45 @@ public final class AutoSaveTest {
         assertEquals(AutoSave.Step.SAVE, auto.next(article(2600), 5000));
     }
 
+    @Test public void beforeTheLoadEventAnArticleMustStayStillForFourMorePolls() throws Exception {
+        AutoSave auto = new AutoSave(0);
+        for (int second = 1; second <= 4; second++)
+            assertEquals(AutoSave.Step.WAIT, auto.next(article(400).put("loaded", false), second * 1000));
+        assertEquals(AutoSave.Step.SAVE, auto.next(article(400).put("loaded", false), 5000));
+    }
+
+    @Test public void theLoadEventStartsTheCountAgainForTwoMorePolls() throws Exception {
+        AutoSave auto = new AutoSave(0);
+        for (int second = 1; second <= 4; second++)
+            assertEquals(AutoSave.Step.WAIT, auto.next(article(400).put("loaded", false), second * 1000));
+        assertEquals(AutoSave.Step.WAIT, auto.next(article(400).put("loaded", true), 5000));
+        assertEquals(AutoSave.Step.WAIT, auto.next(article(400).put("loaded", true), 6000));
+        assertEquals(AutoSave.Step.SAVE, auto.next(article(400).put("loaded", true), 7000));
+    }
+
+    @Test public void theDeadlineNeverSavesAPageThatIsStillLoading() throws Exception {
+        AutoSave auto = new AutoSave(0);
+        assertEquals(AutoSave.Step.WAIT, auto.next(article(400).put("loaded", false), 20000));
+        assertEquals(AutoSave.Step.SAVE, auto.next(article(400).put("loaded", true), 21000));
+    }
+
+    @Test public void stillPollsBeforeAndAfterAnUnsettledOneDoNotAddUp() throws Exception {
+        AutoSave auto = new AutoSave(0);
+        assertEquals(AutoSave.Step.WAIT, auto.next(article(400), 1000));
+        assertEquals(AutoSave.Step.WAIT, auto.next(article(400), 2000));
+        auto.restartCount();
+        assertEquals(AutoSave.Step.WAIT, auto.next(article(400), 4000));
+        assertEquals(AutoSave.Step.WAIT, auto.next(article(400), 5000));
+        assertEquals(AutoSave.Step.SAVE, auto.next(article(400), 6000));
+    }
+
+    @Test public void anImportSavesAfterItsUsualPollsWhetherOrNotThePageHasLoaded() throws Exception {
+        AutoSave auto = new AutoSave(0, true);
+        assertEquals(AutoSave.Step.WAIT, auto.next(article(400).put("loaded", false), 1000));
+        assertEquals(AutoSave.Step.WAIT, auto.next(article(400).put("loaded", false), 2000));
+        assertEquals(AutoSave.Step.SAVE, auto.next(article(400).put("loaded", true), 3000));
+    }
+
     @Test public void aPostOtherThanTheLinkedOneNeverCountsAsLoaded() throws Exception {
         AutoSave auto = new AutoSave(0);
         for (int second = 1; second < 20; second++)

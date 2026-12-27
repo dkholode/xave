@@ -2243,6 +2243,130 @@ testAsync('Capturing again draws a chart as the page shows it then', async () =>
   assert(figure && await firstPixel(figure.url) === '0,0,200,255', 'Saved the chart as it was drawn before');
   f.close();
 });
+const beforeLoadEvent = (html, arrivedFiles = [], {state = 'interactive', parsed = true, styled = arrivedFiles} = {}) => {
+  const f = fixture(html);
+  const inline = f.doc.styleSheets, linked = [...f.doc.querySelectorAll('link')].filter(({href}) => styled.includes(href)).map(ownerNode => ({ownerNode, href: ownerNode.href}));
+  Object.defineProperty(f.doc, 'styleSheets', {get: () => [...[...inline].filter(({href}) => !href), ...linked]});
+  Object.defineProperty(f.doc, 'readyState', {value: state, configurable: true});
+  f.doc.defaultView.performance.getEntriesByType = type => type === 'resource' ? arrivedFiles.map(name => ({name}))
+    : [{name: 'https://example.org/post', responseStatus: 200, domContentLoadedEventStart: parsed ? 9 : 0, domContentLoadedEventEnd: parsed ? 10 : 0}];
+  return f;
+};
+const loadsLater = `${feed}<article><h1>Post</h1><p>${paragraph}</p></article>`;
+test('Before the load event a post counts once its text, scripts and styles are in', () => {
+  const cdn = 'https://cdn.example.org/';
+  const early = (html, arrivedFiles, options) => { const f = beforeLoadEvent(html, arrivedFiles, options); const script = f.doc.querySelector('script[src]'); if (script) script.type = script.dataset.type || ''; const {early} = f.summary(); f.close(); return early; };
+  assert(early(loadsLater) === false, 'Waited for the load event of a page whose post is there');
+  assert(early(`${feed}<main>Loading</main>`) === true, 'Counted a page before its post');
+  assert(early(loadsLater, [], {parsed: false}) === true, 'Counted a post while a module or its imports are on their way');
+  const files = {'a script': `<script async type="text/plain" src="${cdn}a"></script>`, ...Object.fromEntries(['application/ECMAScript', 'text/jscript', 'text/livescript'].map(type => ['a script of type ' + type, `<script async type="text/plain" data-type="${type}" src="${cdn}a"></script>`])), 'a stylesheet': `<link rel="stylesheet" media="print" href="${cdn}a">`,
+    'a stylesheet with more names': `<link rel="stylesheet preload" as="style" media="print" href="${cdn}a">`, 'a preloaded stylesheet': `<link rel="preload" as="style" href="${cdn}a">`,
+    'a preloaded module': `<link rel="modulepreload" href="${cdn}a">`};
+  for (const [name, tag] of Object.entries(files)) {
+    assert(early(tag + loadsLater) === true, 'Counted a post with ' + name + ' on its way');
+    assert(early(tag + loadsLater, [cdn + 'a']) === false, 'Waited though ' + name + ' is in');
+    assert(early(tag + loadsLater, [], {state: 'complete'}) === false, 'Waited past the load event for ' + name);
+  }
+  assert(early(files['a stylesheet'] + loadsLater, [cdn + 'a'], {styled: []}) === true, 'Counted a post before the stylesheets that its stylesheet imports');
+  for (const tag of ['<style>p{}</style>', `<script nomodule src="${cdn}a"></script>`, `<link rel="preload" as="font" href="${cdn}a">`, `<link rel="preload" as="image" href="${cdn}a">`])
+    assert(early(tag + loadsLater) === false, 'Waited for ' + tag);
+});
+test('Before the load event a post does not count until its Mermaid diagrams are drawn', () => {
+  for (const [drawn, expected] of [['', true], [' data-processed="true"', false]]) {
+    const f = beforeLoadEvent(`${feed}<article><h1>Post</h1><p>${paragraph}</p><div class="mermaid"${drawn}>graph TD; A--&gt;B</div></article>`);
+    assert(f.summary().early === expected, 'Wrong for a diagram with' + (drawn || ' no drawing'));
+    f.close();
+  }
+});
+test('Before the load event a post does not count while styles a script adds can still import more', () => {
+  const text = css => style => { style.textContent = css; }, rule = css => style => { style.sheet.insertRule(css); };
+  for (const [name, fill, expected] of [
+    ['an import', text("@import 'https://cdn.example.org/a.css';"), true],
+    ['an import in capitals', text("@IMPORT 'https://cdn.example.org/b.css';"), true],
+    ['an import added as a rule', rule("@import 'https://cdn.example.org/c.css';"), true],
+    ['no import', text('p {}'), false],
+    ['an import only in a comment', text("/* @import 'https://cdn.example.org/d.css'; */ p {}"), false],
+  ]) {
+    const f = beforeLoadEvent(loadsLater);
+    fill(f.doc.head.appendChild(f.doc.createElement('style')));
+    const {article, early} = f.summary();
+    assert(article && early === expected, 'Wrong for ' + name + ': ' + JSON.stringify({article, early})); f.close();
+  }
+});
+test('Before the load event a post does not count while an async module can still import more', () => {
+  const f = beforeLoadEvent(loadsLater);
+  f.doc.body.append(Object.assign(f.doc.createElement('script'), {type: 'module', textContent: ''}));
+  assert(f.summary().early === true, 'Counted it');
+  f.close();
+});
+test('Before the load event a post does not count on a page that handles that event', () => {
+  for (const [target, name] of [['defaultView', 'onload'], [null, 'onreadystatechange']]) {
+    const f = beforeLoadEvent(loadsLater);
+    (target ? f.doc[target] : f.doc)[name] = () => {};
+    assert(f.summary().early === true, 'Counted a page with ' + name);
+    f.close();
+  }
+});
+test('X and pages of comments count only after the load event', () => {
+  const comment = `<table class="fatitem"><tr><td><span class="titleline"><a href="https://example.org/a">Story</a></span><a class="hnuser">ann</a></td></tr></table>
+    <table><tr class="athing comtr"><td class="ind" indent="0"></td><td><a class="hnuser">bob</a><div class="commtext">${paragraph}</div></td></tr></table>`;
+  for (const [html, url] of [['<article data-testid="twitterArticleReadView"><div data-testid="twitterArticleRichTextView">' + paragraph + '</div></article>', 'https://x.com/ann/status/1'], [comment, 'https://news.ycombinator.com/item?id=1']]) {
+    const f = fixture(html, url);
+    f.doc.defaultView.performance.getEntriesByType = type => type === 'navigation' ? [{name: url, domContentLoadedEventEnd: 10}] : [];
+    Object.defineProperty(f.doc, 'readyState', {value: 'interactive', configurable: true});
+    assert(f.summary().article === true && f.summary().early === true, 'Counted it: ' + url);
+    Object.defineProperty(f.doc, 'readyState', {value: 'complete'});
+    assert(f.summary().early === false, 'Waited past the load event: ' + url);
+    f.close();
+  }
+});
+test('Before the load event a page with any sign of a paywall does not count, so its gate can still show or go', () => {
+  const text = `<h1>Post</h1><p>${paragraph}</p>`;
+  for (const html of [`<article>${text}<div class="paywall" hidden>Subscribe to read on</div></article>`, `<article>${text}</article><div class="regwall">Sign up to read on</div>`,
+    `<article>${text}</article><script type="application/ld+json">{"isAccessibleForFree": false}</script>`]) {
+    const f = beforeLoadEvent(feed + html);
+    assert(f.summary().early === true, 'Counted it: ' + html.slice(-80));
+    Object.defineProperty(f.doc, 'readyState', {value: 'complete'});
+    assert(f.summary().early === false, 'Waited past the load event');
+    f.close();
+  }
+});
+const withImage = (img, {complete, loadedWidth}) => {
+  const f = beforeLoadEvent(`${feed}<article><h1>Post</h1><p>${paragraph}</p>${img}</article>`), el = f.doc.querySelector('img');
+  for (const [name, value] of [['complete', complete], ['naturalWidth', loadedWidth], ['naturalHeight', loadedWidth]]) Object.defineProperty(el, name, {value});
+  const {early} = f.summary(), images = f.capture().blocks.filter(b => b.kind === 'image');
+  f.close();
+  return {early, images};
+};
+test('Before the load event a post waits for an image that can still turn out to be a picture', () => {
+  const pixel = 'data:image/gif;base64,R0lGODlhAQABAAAAACw=', coming = {complete: false, loadedWidth: 0}, there = loadedWidth => ({complete: true, loadedWidth});
+  for (const [name, img, state] of [['of unknown size', '<img src="a.png" style="width:0">', coming], ['with a border', '<img src="a.png" style="width:0;padding:5px">', coming],
+    ['loading lazily', '<img src="a.png" loading="lazy" style="width:0">', coming], ['replacing a pixel', '<img src="a.png" style="min-width:1px">', coming],
+    ['hidden until it loads', '<img src="a.png" style="display:none">', coming], ['a script will swap in', `<img src="${pixel}" data-src="a.png">`, there(1)],
+    ['a script will swap in for a drawing', `<img src="data:image/svg+xml,%3Csvg/%3E" data-lazy-src="a.png" style="width:300px">`, there(1024)],
+    ['blurred in its place', '<img src="a.png" style="width:300px">', there(40)], ['of no declared size', '<img src="a.png" width="0" height="0" sizes="100vw" style="width:auto;height:auto">', coming], ['without an address', '<img class="lazy">', there(0)]])
+    assert(withImage(img, state).early === true, 'Counted a post with an image ' + name);
+  for (const [name, img, state] of [['tracker pixel', '<img src="a.png" width="1" height="1">', coming], ['hidden tracker', '<img src="a.png" width="0" height="0">', coming],
+    ['styled tracker', '<img src="a.png" style="width:1px;height:1px">', coming], ['picture that loaded', '<img src="a.png" data-src="a.png" style="width:300px">', there(800)], ['small icon', '<img src="a.png" style="width:40px">', there(40)]])
+    assert(withImage(img, state).early === false, 'Waited for a ' + name);
+});
+test('Before the load event a post waits for an image whose address or place can still change', () => {
+  const sized = 'src="a.png" width="800" height="450"', coming = {complete: false, loadedWidth: 0};
+  for (const [name, img] of [['with other sizes', `<img ${sized} srcset="b.png 2x">`], ['with other formats', `<picture><source srcset="b.webp"><img ${sized}></picture>`],
+    ['with other formats and no size of its own', '<picture><source srcset="b.webp"><img src="a.png" width="0" height="0"></picture>'],
+    ['kept invisible until it loads', `<img ${sized} style="visibility:hidden">`], ['with a load handler', `<img ${sized} onload="0">`], ['with a fallback', `<img ${sized} onerror="0">`],
+    ['as small as a tracker, with a fallback', '<img src="a.png" width="1" height="1" onerror="0">'], ['declared small but stretched', '<img src="a.png" width="1" height="1" style="min-width:100px">'], ['declared small but fitted to its content', '<img src="a.png" width="1" height="1" style="width:fit-content">'], ['declared small but shown in its own size', '<img src="a.png" width="1" height="1" style="width:auto;height:auto">'], ['declared small but drawn wide, without its size', '<img src="a.png" width="1" height="1" style="width:100px">']])
+    assert(withImage(img, coming).early === true, 'Counted a post with an image ' + name);
+});
+test('An image still loading in its declared space does not hold the post, and is saved with that size', () => {
+  const {early, images} = withImage('<img src="a.png" width="800" height="450">', {complete: false, loadedWidth: 0});
+  assert(early === false, 'Waited for it');
+  assert(images.length === 1 && images[0].width === 800 && images[0].height === 450, 'Wrong image: ' + JSON.stringify(images));
+});
+test('An image still loading is not saved with a placeholder size of one pixel', () => {
+  const {images} = withImage('<img src="a.png" width="1" height="1" style="width:100%">', {complete: false, loadedWidth: 0});
+  assert(images.length === 1 && images[0].width === undefined && images[0].height === undefined, 'Wrong image: ' + JSON.stringify(images));
+});
 Promise.all(running).then(() => {
   document.getElementById('results').textContent = results.join('\n');
   document.title = 'Xave capture: ' + results.filter(x => x.startsWith('PASS')).length + '/' + results.length + ' passed' + (results.some(x => x.startsWith('FAIL')) ? ' FAILED' : '');
