@@ -1225,6 +1225,7 @@ public class MainActivity extends Activity {
             @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 if (view != browser) return;
                 pageFailed = false;
+                if (!anyPageFinished) ui.removeCallbacks(poll);
                 if (autoSave != null) autoSave.restartCount();
                 if ("online".equals(mode)) status.setText("Loading…");
             }
