@@ -2172,11 +2172,11 @@ const beforeLoadEvent = (html, arrivedFiles = [], {state = 'interactive', parsed
 const loadsLater = `${feed}<article><h1>Post</h1><p>${paragraph}</p></article>`;
 test('Before the load event a post counts once its text, scripts and styles are in', () => {
   const cdn = 'https://cdn.example.org/';
-  const early = (html, arrivedFiles, options) => { const f = beforeLoadEvent(html, arrivedFiles, options); f.doc.querySelector('script[src]')?.removeAttribute('type'); const {early} = f.summary(); f.close(); return early; };
+  const early = (html, arrivedFiles, options) => { const f = beforeLoadEvent(html, arrivedFiles, options); const script = f.doc.querySelector('script[src]'); if (script) script.type = script.dataset.type || ''; const {early} = f.summary(); f.close(); return early; };
   assert(early(loadsLater) === false, 'Waited for the load event of a page whose post is there');
   assert(early(`${feed}<main>Loading</main>`) === true, 'Counted a page before its post');
   assert(early(loadsLater, [], {parsed: false}) === true, 'Counted a post while a module or its imports are on their way');
-  const files = {'a script': `<script async type="text/plain" src="${cdn}a"></script>`, 'a stylesheet': `<link rel="stylesheet" media="print" href="${cdn}a">`,
+  const files = {'a script': `<script async type="text/plain" src="${cdn}a"></script>`, 'an older kind of script': `<script async type="text/plain" data-type="application/ECMAScript" src="${cdn}a"></script>`, 'a stylesheet': `<link rel="stylesheet" media="print" href="${cdn}a">`,
     'a stylesheet with more names': `<link rel="stylesheet preload" as="style" media="print" href="${cdn}a">`, 'a preloaded stylesheet': `<link rel="preload" as="style" href="${cdn}a">`,
     'a preloaded module': `<link rel="modulepreload" href="${cdn}a">`};
   for (const [name, tag] of Object.entries(files)) {
@@ -2250,6 +2250,13 @@ test('Before the load event a post waits for an image that can still turn out to
   for (const [name, img, state] of [['tracker pixel', '<img src="a.png" width="1" height="1">', coming], ['hidden tracker', '<img src="a.png" width="0" height="0">', coming],
     ['styled tracker', '<img src="a.png" style="width:1px;height:1px">', coming], ['picture that loaded', '<img src="a.png" data-src="a.png" style="width:300px">', there(800)], ['small icon', '<img src="a.png" style="width:40px">', there(40)]])
     assert(withImage(img, state).early === false, 'Waited for a ' + name);
+});
+test('Before the load event a post waits for an image whose address or place can still change', () => {
+  const sized = 'src="a.png" width="800" height="450"', coming = {complete: false, loadedWidth: 0};
+  for (const [name, img] of [['with other sizes', `<img ${sized} srcset="b.png 2x">`], ['with other formats', `<picture><source srcset="b.webp"><img ${sized}></picture>`],
+    ['with other formats and no size of its own', '<picture><source srcset="b.webp"><img src="a.png" width="0" height="0"></picture>'],
+    ['kept invisible until it loads', `<img ${sized} style="visibility:hidden">`], ['with a load handler', `<img ${sized} onload="0">`], ['with a fallback', `<img ${sized} onerror="0">`]])
+    assert(withImage(img, coming).early === true, 'Counted a post with an image ' + name);
 });
 test('An image still loading in its declared space does not hold the post, and is saved with that size', () => {
   const {early, images} = withImage('<img src="a.png" width="800" height="450">', {complete: false, loadedWidth: 0});

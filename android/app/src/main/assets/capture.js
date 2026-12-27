@@ -1135,9 +1135,10 @@
   // A quote counts as much as the page shows of it.
   const readable = result => result.blocks.filter(b => isX ? b.kind !== 'image' : !b.aside && (b.kind === 'code' || b.kind === 'table' || b.runs))
     .reduce((sum, b) => sum + Math.max(quoteSizes.get(b) || 0, (b.kind === 'table' ? b.rows.flat().map(cell => cell.text).join('') : b.text || '').length), 0);
-  const tracker = img => !img.matches('[srcset], [sizes]') && (/^\s*[01](px)?\s*$/.test(img.getAttribute('width') || '') || img.style.width === '1px');
+  const tracker = img => !img.matches('[srcset], [sizes], picture img') && (/^\s*[01](px)?\s*$/.test(img.getAttribute('width') || '') || img.style.width === '1px');
   const pictureMayStillCome = img => {
     if (tracker(img)) return false;
+    if (!img.complete && (img.matches('[srcset], picture img') || !visible(img) || img.onload || img.onerror)) return true;
     const natural = img.naturalWidth, width = img.getBoundingClientRect().width;
     return !img.complete && width < 120 || !img.matches('[src], [srcset]') || natural > 0 && natural < 120 && width >= 120
       || (natural < 120 || /^data:/.test(img.currentSrc || img.src)) && [...img.attributes].some(({name}) => /^data-.*(src|original)/.test(name));
@@ -1152,7 +1153,7 @@
     const answered = new Set(window.performance.getEntriesByType('resource').map(entry => entry.name));
     return [...post.querySelectorAll('img')].some(pictureMayStillCome) || [...document.querySelectorAll('script[src]:not([nomodule]), '
       + 'link[href]:is([rel~="stylesheet"], [rel~="modulepreload"], [rel~="preload"]:not([as="image"], [as="font"]))')]
-      .some(el => (!el.src || /^$|javascript|^module$/.test(el.type)) && !answered.has(el.src || el.href));
+      .some(el => (!el.src || /^$|javascript|ecmascript|^module$/i.test(el.type)) && !answered.has(el.src || el.href));
   };
   // Polled by the app so the capture screen can say how much of the thread has loaded, and so it can
   // save without a tap once the linked post or the Article's text stops changing.

@@ -130,7 +130,7 @@ public class MainActivity extends Activity {
     private boolean pageFailed;
     private boolean foreground;
     private boolean pollHeld;
-    private boolean pageFinished;
+    private boolean anyPageFinished;
     // Orphaned images come only from a process that died mid-capture, so one check per process is enough.
     private static boolean orphansChecked;
     private volatile int generation;
@@ -1225,13 +1225,14 @@ public class MainActivity extends Activity {
             @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 if (view != browser) return;
                 pageFailed = false;
-                pageFinished = false;
                 if (autoSave != null) autoSave.restartCount();
                 if ("online".equals(mode)) status.setText("Loading…");
             }
-            @Override public void onPageCommitVisible(WebView view, String shown) { if (!pageFinished) ready(view, view.getUrl()); }
+            @Override public void onPageCommitVisible(WebView view, String shown) {
+                if (!anyPageFinished && !ReaderDocument.xHost(Uri.parse(shown).getHost())) ready(view, view.getUrl());
+            }
             @Override public void onPageFinished(WebView view, String loaded) {
-                if (view == browser) pageFinished = true;
+                if (view == browser) anyPageFinished = true;
                 ready(view, loaded);
             }
             private void ready(WebView view, String loaded) {
@@ -1275,10 +1276,10 @@ public class MainActivity extends Activity {
             }
         });
         screen.addView(browser, new LinearLayout.LayoutParams(-1, 0, 1));
+        anyPageFinished = resumed != null;
         if (resumed == null) browser.loadUrl(video == null ? url : "https://www.youtube.com/watch?v=" + video);
         else {
             browser.onResume();
-            pageFinished = true;
             browser.evaluateJavascript(collector, null);
             pollStatus();
         }
@@ -1292,14 +1293,14 @@ public class MainActivity extends Activity {
         if ("import".equals(mode) && browser != null) { pollImport(); return; }
         if (!"online".equals(mode) || browser == null) return;
         WebView page = browser;
-        boolean finished = pageFinished;
+        boolean finished = anyPageFinished;
         // Injected on every poll so the count follows you to another post; on the same post the collector keeps its posts.
         if (!busy && !pageFailed) page.evaluateJavascript(collector + "\nwindow.__xaveCollector.summary()", result -> {
             if (page != browser || busy || pageFailed) return;
             try {
                 JSONObject found = new JSONObject(result);
-                boolean redirecting = found.optBoolean("loaded") && !finished;
-                if (found.optBoolean("early") || redirecting) {
+                if (finished) found.put("loaded", true);
+                else if (found.optBoolean("early") || found.optBoolean("loaded")) {
                     if (autoSave != null) autoSave.restartCount();
                     return;
                 }
