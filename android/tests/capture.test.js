@@ -2162,8 +2162,9 @@ testAsync('Capturing again draws a chart as the page shows it then', async () =>
   assert(figure && await firstPixel(figure.url) === '0,0,200,255', 'Saved the chart as it was drawn before');
   f.close();
 });
-const beforeLoadEvent = (html, arrivedFiles = [], {state = 'interactive', parsed = true} = {}) => {
+const beforeLoadEvent = (html, arrivedFiles = [], {state = 'interactive', parsed = true, styled = arrivedFiles} = {}) => {
   const f = fixture(html);
+  Object.defineProperty(f.doc, 'styleSheets', {value: [...f.doc.querySelectorAll('link')].filter(link => styled.includes(link.href)).map(ownerNode => ({ownerNode}))});
   Object.defineProperty(f.doc, 'readyState', {value: state, configurable: true});
   f.doc.defaultView.performance.getEntriesByType = type => type === 'resource' ? arrivedFiles.map(name => ({name}))
     : [{name: 'https://example.org/post', responseStatus: 200, domContentLoadedEventStart: parsed ? 9 : 0, domContentLoadedEventEnd: parsed ? 10 : 0}];
@@ -2184,7 +2185,7 @@ test('Before the load event a post counts once its text, scripts and styles are 
     assert(early(tag + loadsLater, [cdn + 'a']) === false, 'Waited though ' + name + ' is in');
     assert(early(tag + loadsLater, [], {state: 'complete'}) === false, 'Waited past the load event for ' + name);
   }
-  assert(early(`<link rel="stylesheet" media="print" href="${cdn}a" onload="0">` + loadsLater, [cdn + 'a']) === true, 'Counted a post before a stylesheet that a page turns on once it loads');
+  assert(early(files['a stylesheet'] + loadsLater, [cdn + 'a'], {styled: []}) === true, 'Counted a post before the stylesheets that its stylesheet imports');
   for (const tag of [`<script nomodule src="${cdn}a"></script>`, `<link rel="preload" as="font" href="${cdn}a">`, `<link rel="preload" as="image" href="${cdn}a">`])
     assert(early(tag + loadsLater) === false, 'Waited for ' + tag);
 });
@@ -2257,7 +2258,7 @@ test('Before the load event a post waits for an image whose address or place can
   for (const [name, img] of [['with other sizes', `<img ${sized} srcset="b.png 2x">`], ['with other formats', `<picture><source srcset="b.webp"><img ${sized}></picture>`],
     ['with other formats and no size of its own', '<picture><source srcset="b.webp"><img src="a.png" width="0" height="0"></picture>'],
     ['kept invisible until it loads', `<img ${sized} style="visibility:hidden">`], ['with a load handler', `<img ${sized} onload="0">`], ['with a fallback', `<img ${sized} onerror="0">`],
-    ['as small as a tracker, with a fallback', '<img src="a.png" width="1" height="1" onerror="0">'], ['declared small but drawn wide, without its size', '<img src="a.png" width="1" height="1" style="width:100px">']])
+    ['as small as a tracker, with a fallback', '<img src="a.png" width="1" height="1" onerror="0">'], ['declared small but shown in its own size', '<img src="a.png" width="1" height="1" style="width:auto;height:auto">'], ['declared small but drawn wide, without its size', '<img src="a.png" width="1" height="1" style="width:100px">']])
     assert(withImage(img, coming).early === true, 'Counted a post with an image ' + name);
 });
 test('An image still loading in its declared space does not hold the post, and is saved with that size', () => {
