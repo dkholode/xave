@@ -580,6 +580,16 @@ test("A thread keeps waiting when someone else's reply shows before the hidden p
   sign.outerHTML = cell(post('alice', reply, 'Second'));
   assert(!f.summary().opening, 'Kept waiting after the posts showed'); f.close();
 });
+test("A thread keeps waiting when X removes someone else's reply before showing the hidden posts", () => {
+  const f = fixture(cell(post('alice', root, 'First')) + showReplies + cell(post('bob', fifth, 'Nice')), `https://x.com/alice/status/${root}`);
+  f.summary();
+  const sign = f.doc.querySelector('[role="progressbar"]').parentElement;
+  sign.nextElementSibling.remove();
+  sign.innerHTML = '';
+  assert(f.summary().opening, 'Took the missing reply for the hidden posts');
+  sign.outerHTML = cell(post('alice', reply, 'Second'));
+  assert(!f.summary().opening, 'Kept waiting after the posts showed'); f.close();
+});
 test('A thread scrolled past its button opens the hidden posts below the last one, not above the screen', () => {
   const f = fixture(cell(post('alice', root, 'First')) + '<div style="height: 3000px"></div>', `https://x.com/alice/status/${root}`);
   const shared = f.doc.querySelector('article');
@@ -627,6 +637,14 @@ test('A thread opens the rest of itself after X swaps every post on screen for l
   f.doc.body.innerHTML = cell(post('alice', third, 'Third')) + cell(post('alice', fourth, 'Fourth')) + showReplies;
   assert(f.summary().opening && pressed(f) === 1, 'Lost track of the thread'); f.close();
 });
+test("A thread opens the rest of itself when X first shows only the replies below it, then swaps in the hidden posts", () => {
+  const f = fixture(cell(post('alice', root, 'First')) + showReplies, `https://x.com/alice/status/${root}`);
+  f.summary();
+  f.doc.body.innerHTML = cell(post('alice', root, 'First')) + cell(post('alice', fifth, 'Thanks, all')) + cell(post('bob', '20000000000000000006', 'Nice'));
+  f.summary();
+  f.doc.body.innerHTML = cell(post('alice', third, 'Third')) + cell(post('alice', fourth, 'Fourth')) + showReplies;
+  assert(f.summary().opening && pressed(f) === 2, 'Lost track of the thread'); f.close();
+});
 test("A commenter's conversation stays hidden once X removes the commenter's post", () => {
   const f = fixture(cell(post('alice', root, 'First')) + cell(post('bob', third, 'Why?')) + cell(post('alice', fourth, 'Because')) + showReplies, `https://x.com/alice/status/${root}`);
   f.summary();
@@ -635,6 +653,12 @@ test("A commenter's conversation stays hidden once X removes the commenter's pos
   assert(!f.summary().opening && pressed(f) === 0, "Opened a commenter's conversation");
   f.doc.body.innerHTML = cell(post('alice', fifth, 'Agreed')) + showReplies;
   assert(!f.summary().opening && pressed(f) === 0, "Opened a later commenter's conversation"); f.close();
+});
+test("A commenter's conversation stays hidden when X swaps the thread and the comment for the author's answer", () => {
+  const f = fixture(cell(post('alice', root, 'First')) + cell(post('bob', third, 'Why?')), `https://x.com/alice/status/${root}`);
+  f.summary();
+  f.doc.body.innerHTML = cell(post('alice', fourth, 'Because')) + showReplies;
+  assert(!f.summary().opening && pressed(f) === 0, "Opened a commenter's conversation"); f.close();
 });
 test("Hidden replies in someone else's conversation stay hidden, even after the author answers there", () => {
   const f = fixture(cell(post('alice', root, 'First')) + cell(post('alice', reply, 'Second')) + cell(post('bob', third, 'Why?')) + cell(post('alice', fourth, 'Because')) + showReplies,
