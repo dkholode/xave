@@ -646,6 +646,15 @@ test('A thread keeps waiting when X removes the post above its button before sho
   f.doc.body.innerHTML = cell(post('alice', third, 'Third')) + cell(post('alice', fourth, 'Fourth'));
   assert(!f.summary().opening, 'Kept waiting after the posts showed'); f.close();
 });
+test('A thread keeps waiting when X fills in an earlier post before showing the hidden posts', () => {
+  const first = cell(post('alice', root, 'First')) + cell(''), last = cell(post('alice', third, 'Third'));
+  const f = fixture(first + last + showReplies, `https://x.com/alice/status/${root}`);
+  f.summary();
+  f.doc.body.innerHTML = first + cell(post('alice', reply, 'Second')) + last;
+  assert(f.summary().opening, 'Took the earlier post for the hidden ones');
+  f.doc.body.insertAdjacentHTML('beforeend', cell(post('alice', fourth, 'Fourth')));
+  assert(!f.summary().opening, 'Kept waiting after the posts showed'); f.close();
+});
 test("A thread keeps waiting when one of two replies below it goes before the hidden posts show", () => {
   const f = fixture(cell(post('alice', root, 'First')) + showReplies + cell(post('bob', fifth, 'Nice')) + cell(post('carol', '20000000000000000006', 'Agreed')), `https://x.com/alice/status/${root}`);
   f.summary();

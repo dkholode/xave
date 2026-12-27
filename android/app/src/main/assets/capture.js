@@ -895,6 +895,7 @@
       if (ids.some(id => id === status[2] || run.has(id)) || !i && jumped && own(found[0])) ids.forEach(id => run.add(id));
     });
     if (found.length) shown = found.map(({match}) => match[2]);
+    const newer = id => [...run].filter(other => BigInt(other) > BigInt(id)).length;
     cells.filter(cell => !cell.querySelector('article')).forEach(cell => {
       const above = found.findLast(({card}) => follows(card, cell));
       const id = above?.match[2];
@@ -902,13 +903,13 @@
       const buttons = cell.querySelectorAll('button');
       const press = buttons.length === 1 && !opened.has(id);
       if (press) opened.set(id, {at: Date.now()});
-      if (opened.has(id) && (buttons.length || cell.querySelector('[role="progressbar"]'))) opened.get(id).seen = run.size;
+      if (opened.has(id) && (buttons.length || cell.querySelector('[role="progressbar"]'))) opened.get(id).seen = newer(id);
       if (press) {
         if (above.card.getBoundingClientRect().top < 0) above.card.scrollIntoView({block: 'nearest'});
         buttons[0].click();
       }
     });
-    opening = [...opened.values()].some(({at, seen}) => run.size === seen && Date.now() - at < 10000);
+    opening = [...opened].some(([id, {at, seen}]) => newer(id) === seen && Date.now() - at < 10000);
   }
 
   // A part, such as a comment, is read as it is: no title, no X post rules, and nothing cut after a body.
