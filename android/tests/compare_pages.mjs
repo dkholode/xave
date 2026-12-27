@@ -23,7 +23,9 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function openChrome(flags) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'xave-compare-'));
   const child = spawn(chromePath, ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + profile, '--no-first-run',
-    '--mute-audio', '--user-agent=' + userAgent, ...flags, 'about:blank'], {stdio: 'ignore'});
+    '--mute-audio', '--disable-component-update', '--disable-background-networking',
+    '--disable-features=OptimizationGuideModelDownloading,OptimizationHints,OptimizationHintsFetching,OptimizationTargetPrediction',
+    '--user-agent=' + userAgent, ...flags, 'about:blank'], {stdio: 'ignore'});
   process.on('exit', () => child.kill());
   const portFile = path.join(profile, 'DevToolsActivePort');
   let address = [];

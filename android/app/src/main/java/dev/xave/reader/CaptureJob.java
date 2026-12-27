@@ -44,7 +44,7 @@ import org.json.JSONObject;
  */
 public final class CaptureJob extends JobService {
     private static final int ID = 1;
-    // Past AutoSave's own deadlines, for a page that never answers its polls.
+    // For a page that stops answering its polls. One that answers meets AutoSave's own deadlines.
     private static final long ITEM_LIMIT_MS = 90000;
     private static boolean onScreen;
     private static final Object publishing = new Object();
@@ -147,7 +147,7 @@ public final class CaptureJob extends JobService {
         private String left;
         private int httpStatus;
         private AutoSave step;
-        private long itemStart;
+        private long lastAnswer;
 
         boolean start(JobParameters params) {
             try (InputStream in = getAssets().open("capture.js")) {
@@ -310,8 +310,8 @@ public final class CaptureJob extends JobService {
             }
             httpStatus = 0;
             left = page.getUrl();
-            itemStart = SystemClock.uptimeMillis();
-            step = new AutoSave(itemStart, true);
+            lastAnswer = SystemClock.uptimeMillis();
+            step = new AutoSave(lastAnswer, true);
             page.loadUrl(ReaderDocument.loadable(items.get(at).url));
             ui.postDelayed(poll, 1000);
         }
@@ -352,12 +352,13 @@ public final class CaptureJob extends JobService {
             WebView view = page;
             int load = loads;
             Item item = items.get(at);
-            if (SystemClock.uptimeMillis() > itemStart + ITEM_LIMIT_MS) { forNow(); return; }
+            if (SystemClock.uptimeMillis() > lastAnswer + ITEM_LIMIT_MS) { forNow(); return; }
             // A link to another X post isn't an article. Xave saves the posts you share, not the ones they link to.
             String url = view.getUrl();
             if (item.linked && !busy && opened(url) && ReaderDocument.xHost(Uri.parse(url).getHost())) { at++; load(); return; }
-            if (!busy) view.evaluateJavascript(collector + "\nwindow.__xaveCollector.summary()", result -> {
+            if (!busy) view.evaluateJavascript(collector + "\nwindow.__xaveCollector.summary(" + System.currentTimeMillis() + ")", result -> {
                 if (stopped || load != loads || busy) return;
+                lastAnswer = SystemClock.uptimeMillis();
                 JSONObject found;
                 try { found = new JSONObject(result); } catch (Exception | StackOverflowError e) { found = new JSONObject(); }
                 // Until the item's own page loads, the summary describes the page before it.
@@ -365,7 +366,7 @@ public final class CaptureJob extends JobService {
                     : Objects.equals(ReaderDocument.postKey(item.url), ReaderDocument.postKey(view.getUrl()));
                 if (!opened) found = new JSONObject();
                 AutoSave.Step next = step.next(found, SystemClock.uptimeMillis());
-                if (next == AutoSave.Step.SCROLL) view.evaluateJavascript("window.scrollBy(0, innerHeight)", null);
+                if (next == AutoSave.Step.SCROLL) CapturePage.scroll(view, found, ui, poll);
                 else if (next == AutoSave.Step.SAVE) capture(found, opened);
                 // No one is there to sign in, so a paid post waits for the library, which says so.
                 else if (next == AutoSave.Step.PAYWALL) giveUp();

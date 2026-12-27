@@ -306,6 +306,7 @@
   // free, which it does even for a subscriber, who then decides whether to save. A news post beside others may have both a
   // feed and such a gate or declaration.
   const meteredGate = '[class*="paywall" i], [id*="paywall" i], [class*="regwall" i], [id*="registration-wall" i], [class*="access-wall" i]';
+  const declaredPaid = () => [...document.querySelectorAll('script[type="application/ld+json"]')].some(s => /"isAccessibleForFree"\s*:\s*"?false/i.test(s.textContent));
   const paid = post => {
     const marked = post === blogPost();
     // Widening a post doesn't change whether it is paid.
@@ -314,7 +315,7 @@
     if (marked && !beside) return false;
     // A site can also name the box around a whole article for its paywall, or a listed story's label.
     const other = gate => beside && (gate.closest('a, li') || gate.innerText.length * 2 >= post.innerText.length);
-    return [...document.querySelectorAll('script[type="application/ld+json"]')].some(s => /"isAccessibleForFree"\s*:\s*"?false/i.test(s.textContent))
+    return declaredPaid()
       || [...document.querySelectorAll(meteredGate)].some(gate => !gate.closest(pageChrome) && !gate.parentElement?.closest('aside') && shownGate(gate) && !other(gate));
   };
   // Comments and related posts beside a post found by its text. A highlighted comment in code is neither, nor is a section
@@ -527,12 +528,20 @@
   }
   const status = isX && location.pathname.match(/^\/(?:([^/]+)|i\/web)\/status(?:es)?\/(\d+)/);
   const posts = new Map();
-  const clicked = new Set();
+  const clicked = new Map();
   const run = new Set();
   let shown = [];
   const opened = new Map();
   let opening = false;
+  let threadEnd = null;
   let last = null;
+  const drawnAt = new WeakMap();
+  const loadingSigns = () => [...document.querySelectorAll('[role="progressbar"]')].filter(bar => visible(bar) && !bar.closest('article'));
+  let filling = false;
+  let lastShown = null;
+  const steps = [];
+  let canStep = false;
+  let polled = 0;
   let author = status && status[1] && !['i', 'web'].includes(status[1]) ? status[1].toLowerCase() : '';
   const clean = s => (s || '').replace(/\u00a0/g, ' ').trim();
   // display:contents wrappers have no boxes of their own but still show their children.
@@ -561,9 +570,13 @@
   };
   // X shows a post's pictures small and names the size in their address, which also serves a larger one.
   const large = src => /^https:\/\/pbs\.twimg\.com\/media\//.test(src) ? src.replace(/([?&]name=)[^&#]*/, '$1large') : src;
-  // A loaded image's pixel size lets the reader hold its space while the saved copy downloads.
-  const image = el => ({kind: 'image', url: large(el.currentSrc || el.src),
-    text: el.alt || 'Image', ...(el.naturalWidth > 0 && el.naturalHeight > 0 ? {width: el.naturalWidth, height: el.naturalHeight} : {})});
+  const loadingEagerly = img => !img.complete && !img.naturalWidth && img.loading !== 'lazy';
+  // A loaded image's pixel size lets the reader hold its space while the saved copy downloads. One still on its way has the
+  // size its page declares.
+  const image = el => {
+    const [width, height] = loadingEagerly(el) ? ['width', 'height'].map(side => Number(el.getAttribute(side))).map(size => size > 1 ? size : 0) : [el.naturalWidth, el.naturalHeight];
+    return {kind: 'image', url: large(el.currentSrc || el.src), text: el.alt || 'Image', ...(width > 0 && height > 0 ? {width, height} : {})};
+  };
   // X plays a GIF from one mp4 file, which is kept. A video streams from a blob: URL, so only its poster frame is kept,
   // linked to the original. A video without a poster stays a linked note.
   function media(video, link) {
@@ -823,9 +836,16 @@
     const found = [...document.querySelectorAll('article')].map(identify).filter(Boolean);
     // Right after navigating to another post, X still shows the previous one, so wait until this post is on the page.
     if (!posts.has(status[2]) && !found.some(post => post.match[2] === status[2])) return;
+    filling = false;
+    lastShown = found.at(-1)?.card;
     found.forEach(({card, own, time, timestamp, match}) => {
       if (match[2] === status[2]) author = match[1].toLowerCase();
       if (!author || match[1].toLowerCase() !== author) return;
+      const reached = card.getBoundingClientRect().top < window.innerHeight;
+      if (!drawnAt.has(card)) drawnAt.set(card, Date.now());
+      filling ||= reached && (Date.now() - drawnAt.get(card) < 600 || [...card.querySelectorAll('img')].some(img => !img.complete || !img.currentSrc)
+        || !!card.querySelector('[role="progressbar"], [data-testid="tweetPhoto"]:not(:has(img, video)), [data-testid="videoPlayer"]:not(:has(video)), video:not([poster])')
+        || [...card.querySelectorAll('video[poster*="/tweet_video_thumb/"]')].some(video => !media(video).video));
       const text = own('[data-testid="tweetText"], [dir="auto"].whitespace-pre-wrap')[0];
       const blocks = [];
       let body = null;
@@ -847,16 +867,17 @@
       // Photos inside a quoted post belong to the quote. Anonymous X on a desktop shows a photo beside its
       // link instead of inside it.
       const photo = 'a[href*="/status/' + match[2] + '/photo/"]';
+      const videos = own('video').filter(visible);
       own('[data-testid="tweetPhoto"] img, ' + photo + ' img, :has(> ' + photo + ') img[src^="https://pbs.twimg.com/media/"]').forEach(img => {
-        if (visible(img)) blocks.push(image(img));
+        if (visible(img) && !videos.some(video => video.poster && video.poster === (img.currentSrc || img.src))) blocks.push(image(img));
       });
       const original = 'https://x.com/' + match[1] + '/status/' + match[2];
-      own('video').forEach(video => { if (visible(video)) blocks.push(media(video, original)); });
+      videos.forEach(video => blocks.push(media(video, original)));
       blocks.push(...cards(own, text));
       const quote = card.querySelector(quoteBox + ', article');
       if (quote) blocks.push(...quoteBlocks(quote, original));
       // A post can show its button before its words, or lose it as they load.
-      if (!blocks.length && !more && !posts.get(match[2])?.cut) return;
+      if (!blocks.length && !more && !posts.get(match[2])?.cut) { filling ||= reached; return; }
       blocks.push({kind: 'link', text: time?.dateTime || clean(timestamp.innerText) || 'Original post', url: original});
       // X re-renders a post scrolled out of view collapsed behind "Show more", so the longer text already captured
       // takes the place of the newer render's.
@@ -870,12 +891,23 @@
       // A button without any text means the words are still to come, even once the click takes the button away.
       const cut = cutAt !== null ? body.text.length <= cutAt : !body && (!!before?.cut || !!more);
       posts.set(match[2], {id: match[2], blocks, body, original, cutAt, cut});
+      filling ||= reached && cut;
       last = card;
-      // X can draw the button anew while it loads the text, so a post's button is clicked once per capture, not each one drawn,
-      // and once more if the first click came before any text.
-      const press = match[2] + (body ? '' : ' without text');
-      if (cut && more && !clicked.has(press)) { clicked.add(press); more.click(); }
+      // X can draw the button anew while it loads the text, so a post's button isn't clicked each time it's drawn, but
+      // again if the first click came before any text, or after a while, as X can redraw the post cut before its text comes.
+      const {at, times, bare} = clicked.get(match[2]) ?? {at: 0, times: 0};
+      if (cut && more && (bare && body || times < 3 && Date.now() - at >= 1500)) {
+        clicked.set(match[2], {at: Date.now(), times: times + 1, bare: !body});
+        more.click();
+      }
     });
+    const boxes = found.map(post => post.card.getBoundingClientRect()).sort((a, b) => a.top - b.top);
+    let end = Math.min(boxes[0]?.top ?? 0, steps.length ? 0 : Infinity);
+    boxes.forEach(({top, bottom}) => {
+      filling ||= end < window.innerHeight && top - end > 60;
+      end = Math.max(end, bottom);
+    });
+    filling ||= loadingSigns().some(bar => { const {top, bottom} = bar.getBoundingClientRect(); return bottom > 0 && top < 2 * window.innerHeight; });
     openThread(found);
   }
 
@@ -895,6 +927,7 @@
       if (ids.some(id => id === status[2] || run.has(id)) || !i && jumped && own(found[0])) ids.forEach(id => run.add(id));
     });
     if (found.length) shown = found.map(({match}) => match[2]);
+    threadEnd = found.findLast(({match}) => run.has(match[2]))?.card;
     const newer = id => [...run].filter(other => BigInt(other) > BigInt(id)).length;
     cells.filter(cell => !cell.querySelector('article')).forEach(cell => {
       const above = found.findLast(({card}) => follows(card, cell));
@@ -1183,9 +1216,33 @@
   // A quote counts as much as the page shows of it.
   const readable = result => result.blocks.filter(b => isX ? b.kind !== 'image' : !b.aside && (b.kind === 'code' || b.kind === 'table' || b.runs))
     .reduce((sum, b) => sum + Math.max(quoteSizes.get(b) || 0, (b.kind === 'table' ? b.rows.flat().map(cell => cell.text).join('') : b.text || '').length), 0);
+  const tracker = img => !img.matches('[srcset], [sizes], picture img') && img.getBoundingClientRect().width < 2 && /^[01]px$/.test(img.computedStyleMap().get('width'))
+    && (/^\s*[01](px)?\s*$/.test(img.getAttribute('width') || '') || img.style.width === '1px');
+  const pictureMayStillCome = img => {
+    if (!img.complete && (img.onload || img.onerror)) return true;
+    if (tracker(img)) return false;
+    if (!img.complete && (img.matches('[srcset], picture img') || !visible(img))) return true;
+    const natural = img.naturalWidth, width = img.getBoundingClientRect().width;
+    return !img.complete && width < 120 || !img.matches('[src], [srcset]') || natural > 0 && natural < 120 && width >= 120
+      || (natural < 120 || /^data:/.test(img.currentSrc || img.src)) && [...img.attributes].some(({name}) => /^data-.*(src|original)/.test(name));
+  };
+  const postMayStillChange = post => {
+    const deferredScriptsRan = !!window.performance.getEntriesByType('navigation')[0]?.domContentLoadedEventEnd;
+    const asyncModuleMayImport = [...document.querySelectorAll('script[type="module"]')].some(script => script.async);
+    const undrawnDiagram = post.querySelector('.mermaid:not([data-processed])');
+    if (!deferredScriptsRan || asyncModuleMayImport || undrawnDiagram) return true;
+    if (typeof window.onload === 'function' || typeof document.onreadystatechange === 'function') return true;
+    if (document.querySelector(paywall + ', ' + meteredGate) || declaredPaid()) return true;
+    if ([...document.styleSheets].some(sheet => !sheet.href && [...sheet.cssRules].some(rule => 'styleSheet' in rule))) return true;
+    const styled = new Set([...document.styleSheets].map(sheet => sheet.ownerNode));
+    const answered = new Set(window.performance.getEntriesByType('resource').map(entry => entry.name));
+    return [...post.querySelectorAll('img')].some(pictureMayStillCome) || [...document.querySelectorAll('script[src]:not([nomodule]), '
+      + 'link[href]:is([rel~="stylesheet"], [rel~="modulepreload"], [rel~="preload"]:not([as="image"], [as="font"]))')]
+      .some(el => el.matches('[rel~="stylesheet"]') ? !styled.has(el) : (!el.src || /^$|(java|ecma|live|j)script|^module$/i.test(el.type)) && !answered.has(el.src || el.href));
+  };
   // Polled by the app so the capture screen can say how much of the thread has loaded, and so it can
   // save without a tap once the linked post or the Article's text stops changing.
-  function summary() {
+  function summary(asked = Date.now()) {
     if (pageKey(location.href) !== key) return {article: false, status: false, posts: 0, linked: false, articleLength: 0, below: false};
     scan();
     const view = isX && document.querySelector(articleView);
@@ -1195,15 +1252,33 @@
     const found = site?.blocks ? site : post ? article(post, {final: true}) : null;
     const blogText = found ? readable(found) : 0;
     // A post taller than the screen can hide the start of the next one, which X loads only once it scrolls into view.
-    const below = !!last && last.isConnected && last.getBoundingClientRect().bottom > window.innerHeight;
+    const pastScreen = card => !!card && card.isConnected && card.getBoundingClientRect().bottom > window.innerHeight;
+    const below = pastScreen(last);
+    const onward = pastScreen(threadEnd) && !filling;
+    polled = Math.max(asked, Date.now() - 600);
+    const due = onward ? 0 : Math.max(0, ...steps.map((at, i) => at > Date.now() ? 0 : at + 1000 * (steps.length - i)));
+    const hold = due - polled > 100;
+    canStep = !hold;
+    const loading = !!last && last === lastShown && loadingSigns().some(bar => last.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING);
     // A site's check can look like a post, so nothing saves or stops for a paywall until the page it loads arrives.
     const waiting = checking(), response = httpStatus();
-    return {article: (!!view || blogText >= 100) && !waiting && response < 400, status: !!status, posts: posts.size, linked: !!status && posts.has(status[2]) && !bare(posts.get(status[2])),
+    const shown = (!!view || blogText >= 100) && !waiting && response < 400;
+    const loaded = document.readyState === 'complete';
+    return {article: shown, status: !!status, posts: posts.size, linked: !!status && posts.has(status[2]) && !bare(posts.get(status[2])),
+      loaded, early: !loaded && (!post || !shown || postMayStillChange(post)),
       articleLength: view ? view.innerText.length : blogText,
       // Even a 404 can carry the site's feed and article markup. Only wait for a post on a successful page.
-      refused: !isX && document.readyState === 'complete' && !waiting
+      refused: !isX && loaded && !waiting
         && (response >= 400 || site === undefined && !post && ((!hasFeed() && !declaresArticle()) || severalPosts())),
-      paywall: !!post && !waiting && response < 400 && paid(post), httpStatus: response, below, opening};
+      paywall: !!post && !waiting && response < 400 && paid(post), httpStatus: response, below, opening, loading, hold, again: onward ? 250 : hold ? Math.min(250, Math.max(0, due - Date.now())) : 1000};
+  }
+
+  function step() {
+    if (!canStep) return;
+    canStep = false;
+    steps.push(polled);
+    if (steps.length > 3) steps.shift();
+    window.scrollBy(0, window.innerHeight);
   }
 
   // Figures still drawing hold a capture this long at most, then it saves without them. The app asks again while they
@@ -1265,5 +1340,5 @@
   const timer = setInterval(scan, 800);
   window.addEventListener('pagehide', () => clearInterval(timer), {once:true});
   const listed = () => { scan(); return JSON.stringify([...bookmarks.values()]); };
-  window.__xaveCollector = {capture, summary, bookmarks: listed, source, key, stop: () => clearInterval(timer)};
+  window.__xaveCollector = {capture, summary, step, bookmarks: listed, source, key, stop: () => clearInterval(timer)};
 })();

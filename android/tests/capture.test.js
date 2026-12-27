@@ -556,9 +556,177 @@ test('Loading status says when the last loaded post runs past the screen', () =>
   frame.style.height = '1000px';
   assert(f.summary().below === false, 'Counted a post that fits as running past the screen'); f.close();
 });
+function clocked(fn) {
+  const real = Date.now, start = real();
+  let at = 0;
+  Date.now = () => start + at;
+  try { fn(ms => { at = ms; }); } finally { Date.now = real; }
+}
+const third = '20000000000000000003';
+const scrolling = (html, height = 500) => {
+  const f = fixture(html, `https://x.com/alice/status/${root}`), win = f.doc.defaultView;
+  win.frameElement.style.height = height + 'px';
+  return {...f, win, screens: () => win.scrollY / win.innerHeight, poll: () => { const status = f.summary(); win.__xaveCollector.step(); return status; }};
+};
+const tall = (height, text = 'Post') => `<div style="height:${height}px">${text}</div>`;
+test('A thread scrolls one screen for each time its posts are read', () => clocked(at => {
+  const f = scrolling(post('alice', root, tall(2000)));
+  at(5000); f.summary(); f.win.__xaveCollector.step(); f.win.__xaveCollector.step();
+  assert(f.screens() === 1, 'Scrolled past posts not read yet: ' + f.screens());
+  f.poll();
+  assert(f.screens() === 2, 'Did not scroll on: ' + f.screens()); f.close();
+}));
+test('A thread passes a post that never loads once a second has gone by', () => clocked(at => {
+  const f = scrolling(post('alice', root, tall(600)) + post('alice', reply, '') + post('alice', third, tall(3000)));
+  at(5000); f.poll();
+  at(5300); f.poll();
+  assert(f.screens() === 1, 'Scrolled past a post still loading: ' + f.screens());
+  at(6000); f.poll();
+  assert(f.screens() === 2, 'Held a post that never loads: ' + f.screens()); f.close();
+}));
+test('A thread scrolls on when the device clock is set back', () => clocked(at => {
+  const f = scrolling(post('alice', root, tall(600)) + post('alice', reply, '') + post('alice', third, tall(3000)));
+  at(5000); f.poll();
+  at(-85000);
+  assert(f.poll().hold === false && f.screens() === 2, 'Held until the clock caught up: ' + f.screens()); f.close();
+}));
+test('A screen is timed from when the app asked, not from a late answer', () => clocked(at => {
+  const f = scrolling(post('alice', root, tall(600)) + post('alice', reply, '') + post('alice', third, tall(3000))), app = f.win.__xaveCollector;
+  at(5500); app.summary(Date.now() - 500); app.step();
+  at(6000); f.poll();
+  assert(f.screens() === 2, 'Held the thread for its late answer: ' + f.screens()); f.close();
+}));
+test('An answer that comes late does not cut short the second a loading screen gets', () => clocked(at => {
+  const f = scrolling(post('alice', root, tall(600)) + post('alice', reply, '') + post('alice', third, tall(3000))), app = f.win.__xaveCollector;
+  const poll = (now, asked) => { at(now); app.summary(Date.now() - now + asked); app.step(); return f.screens(); };
+  assert(poll(9000, 4000) === 1, 'Did not scroll a loaded post');
+  assert(poll(9100, 9100) === 1, 'Took an old question as time the screen had');
+  assert(poll(9500, 9000) === 1, 'Counted the wait for this answer');
+  assert(poll(9500, 9500) === 2, 'Held it longer than a second'); f.close();
+}));
+test('A screen still loading gets back the seconds the screens before it did not take', () => clocked(at => {
+  const f = scrolling(post('alice', root, tall(1600)) + post('alice', reply, '') + post('alice', third, tall(3000)));
+  at(5000); f.poll(); at(5250); f.poll(); at(5500); f.poll();
+  assert(f.screens() === 3, 'Held a thread that had loaded: ' + f.screens());
+  at(7700);
+  assert(f.poll().again < 1000, 'Waited longer than the time left');
+  assert(f.screens() === 3, 'Gave the post less than its share of three seconds: ' + f.screens());
+  at(7950); f.poll();
+  assert(f.screens() === 4, 'Held it longer than a second a screen: ' + f.screens()); f.close();
+}));
+test('A thread does not wait for a post it has not scrolled to', () => clocked(at => {
+  const f = scrolling(post('alice', root, tall(900)) + post('alice', reply, 'Second <div data-testid="tweetPhoto"></div>') + post('alice', third, tall(3000)));
+  at(5000);
+  assert(f.poll().again < 1000, 'Waited for a photo below the screen'); f.close();
+}));
+test('A thread gives posts just drawn a moment for what they do not show yet', () => clocked(at => {
+  const f = scrolling(post('alice', root, tall(3000)));
+  at(300); assert(f.summary().again === 1000, 'Went on right after the post was drawn');
+  at(700); assert(f.summary().again < 1000, 'Held a post drawn a while ago'); f.close();
+}));
+test('A post that stays cut has its button pressed again after a while, three times at most', () => clocked(at => {
+  const f = fixture(post('alice', root, 'It rose from</div><button data-testid="tweet-text-show-more-link" onclick="this.value++">Show more</button><div>'), `https://x.com/alice/status/${root}`);
+  const button = f.doc.querySelector('button'), presses = ms => { at(ms); f.summary(); return Number(button.value); };
+  assert(presses(0) === 1 && presses(1000) === 1, 'Pressed again at once: ' + button.value);
+  assert(presses(1600) === 2 && presses(3200) === 3, 'Did not press again: ' + button.value);
+  assert(presses(60000) === 3, 'Kept pressing: ' + button.value); f.close();
+}));
+test('A post whose text comes after three presses of its button is opened once more', () => clocked(at => {
+  const f = fixture(post('alice', root, '</div><button data-testid="tweet-text-show-more-link" onclick="this.value++">Show more</button><div>'), `https://x.com/alice/status/${root}`);
+  const button = f.doc.querySelector('button'), presses = ms => { at(ms); f.summary(); return Number(button.value); };
+  presses(0); presses(1600); assert(presses(3200) === 3, 'Pressed ' + button.value + ' times before the text');
+  f.doc.querySelector('[data-testid="tweetText"]').textContent = 'It rose from';
+  assert(presses(3500) === 4, 'Left the post cut');
+  assert(presses(60000) === 4, 'Kept pressing: ' + button.value); f.close();
+}));
+test('A photo without a plain address is kept beside a video without a picture', () => {
+  const f = fixture(post('alice', root, 'Text'), `https://x.com/alice/status/${root}`);
+  f.doc.querySelector('article').insertAdjacentHTML('beforeend', '<div data-testid="tweetPhoto"><img srcset="data:image/svg+xml,%3Csvg/%3E" width="20" height="20"></div><video width="20" height="20"></video>');
+  assert(f.capture().blocks.filter(b => b.kind === 'image').length === 1, 'Dropped the photo'); f.close();
+});
+test('Loading status says when X shows more of a thread on its way', () => {
+  const bar = '<div role="progressbar">Loading</div>';
+  const under = html => { const f = fixture(html, `https://x.com/alice/status/${root}`), {loading} = f.summary(); f.close(); return loading; };
+  assert(under(post('alice', root, 'First') + bar) === true, 'Missed the sign after the last post');
+  assert(under(post('alice', root, 'First')) === false, 'Saw a sign on a page without one');
+  assert(under(post('alice', root, 'First') + bar.replace('<div', '<div hidden')) === false, 'Counted a hidden sign');
+  assert(under(bar + post('alice', root, 'First')) === false, 'Counted a bar above the thread');
+  assert(under(post('alice', root, 'First' + bar)) === false, "Counted a post's own bar");
+  assert(under(post('alice', root, 'First') + post('bob', reply, 'Reply') + bar) === false, 'Counted more replies as more of the thread');
+});
+testAsync('Loading status lets a thread scroll on only once all it shows has loaded', async () => {
+  const onward = f => { let again; clocked(at => { at(5000); ({again} = f.summary()); }); return again < 1000; };
+  const thread = shown => {
+    const f = fixture(post('alice', root, 'First') + post('alice', reply, `Second</div>${shown}<div style="height:600px">`), `https://x.com/alice/status/${root}`);
+    f.doc.defaultView.frameElement.style.height = '300px';
+    return f;
+  };
+  const whole = thread('');
+  assert(onward(whole), 'Held a loaded thread back');
+  whole.doc.defaultView.frameElement.style.height = '1000px';
+  assert(!onward(whole), 'Scrolled on with nothing loaded below'); whole.close();
+  const cut = thread('<button data-testid="tweet-text-show-more-link">Show more</button>');
+  assert(!onward(cut), 'Scrolled past a post still cut');
+  const words = cut.doc.querySelectorAll('[data-testid="tweetText"]')[1];
+  words.textContent = 'Second and the rest'; cut.doc.querySelector('button').remove();
+  assert(onward(cut), 'Held back after the rest of the post came'); cut.close();
+  const pictured = thread('<div data-testid="tweetPhoto"></div>'), photo = pictured.doc.querySelector('[data-testid="tweetPhoto"]');
+  assert(!onward(pictured), 'Scrolled past a photo not on the page yet');
+  const img = pictured.doc.createElement('img');
+  photo.append(img);
+  assert(!onward(pictured), 'Scrolled past a photo without an address yet');
+  const loaded = new Promise(resolve => { img.onload = resolve; });
+  img.src = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"/>';
+  assert(!onward(pictured), 'Scrolled past a photo still loading');
+  await loaded;
+  assert(onward(pictured), 'Held back after the photo loaded'); pictured.close();
+  const gif = thread('<div data-testid="videoPlayer"><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></div>'), still = gif.doc.querySelector('img');
+  await still.decode().catch(() => {});
+  assert(!onward(gif), "Scrolled past a video's still before its video");
+  const video = gif.doc.createElement('video');
+  still.replaceWith(video);
+  assert(!onward(gif), 'Scrolled past a video without its picture');
+  video.poster = 'https://pbs.twimg.com/tweet_video_thumb/GIF.jpg';
+  assert(!onward(gif), 'Scrolled past a GIF without its clip');
+  video.src = 'https://video.twimg.com/tweet_video/GIF.mp4';
+  assert(onward(gif), 'Held back after the clip came');
+  video.removeAttribute('src'); video.poster = 'https://pbs.twimg.com/ext_tw_video_thumb/VIDEO.jpg';
+  assert(onward(gif), 'Held back for a video, which has no clip to save'); gif.close();
+  const blank = fixture(post('alice', root, 'First') + '<div style="height:150px"></div>' + post('alice', reply, '<div style="height:600px">Third</div>'), `https://x.com/alice/status/${root}`);
+  blank.doc.defaultView.frameElement.style.height = '300px';
+  assert(!onward(blank), 'Scrolled past a post not drawn yet'); blank.close();
+  for (const [where, height] of [['on screen', 0], ['on the next screen', 350]]) {
+    const gap = fixture(post('alice', root, `<div style="height:${height}px">First</div>`) + '<div role="progressbar" style="height:40px"></div>' + post('alice', reply, '<div style="height:900px">Later</div>'), `https://x.com/alice/status/${root}`);
+    gap.doc.defaultView.frameElement.style.height = '300px';
+    assert(!onward(gap), 'Scrolled past a gap X is still loading posts into, ' + where);
+    gap.doc.querySelector('[role="progressbar"]').remove();
+    assert(onward(gap), 'Held back after the gap filled, ' + where); gap.close();
+  }
+  const empty = fixture(post('alice', root, 'First') + post('alice', reply, '') + post('alice', '20000000000000000003', '<div style="height:600px">Third</div>'), `https://x.com/alice/status/${root}`);
+  empty.doc.defaultView.frameElement.style.height = '300px';
+  assert(!onward(empty), 'Scrolled past a post with nothing in it yet'); empty.close();
+});
+test('A GIF saves once while X still shows its picture beside it', () => {
+  const f = fixture(post('alice', root, 'Text'), `https://x.com/alice/status/${root}`);
+  f.doc.querySelector('article').insertAdjacentHTML('beforeend', '<div data-testid="tweetPhoto"><img src="https://pbs.twimg.com/media/PHOTO.jpg" width="20" height="20"></div>'
+    + '<div data-testid="tweetPhoto"><img src="https://pbs.twimg.com/tweet_video_thumb/LOOP.jpg" width="20" height="20">'
+    + '<video src="https://video.twimg.com/tweet_video/LOOP.mp4" poster="https://pbs.twimg.com/tweet_video_thumb/LOOP.jpg"></video></div>');
+  const saved = JSON.stringify(f.capture().blocks.filter(b => b.kind === 'image').map(b => [b.url, b.video || 'no clip']));
+  assert(saved === JSON.stringify([['https://pbs.twimg.com/media/PHOTO.jpg', 'no clip'],
+    ['https://pbs.twimg.com/tweet_video_thumb/LOOP.jpg', 'https://video.twimg.com/tweet_video/LOOP.mp4']]), 'Saved ' + saved); f.close();
+});
 const cell = html => `<div data-testid="cellInnerDiv">${html}</div>`;
 const showReplies = cell(`<button onclick="this.closest('body').dataset.pressed = (+this.closest('body').dataset.pressed || 0) + 1; this.parentElement.innerHTML = '<div role=progressbar>Loading</div>'">Mostrar respuestas</button>`);
-const third = '20000000000000000003', fourth = '20000000000000000004', fifth = '20000000000000000005';
+const fourth = '20000000000000000004', fifth = '20000000000000000005';
+test('A thread slows down where it ends, though its author replies again further down', () => {
+  for (const [tallPost, expected] of [[root, true], [fifth, false]]) clocked(at => {
+    const height = id => tall(id === tallPost ? 900 : 100);
+    const f = scrolling(cell(post('alice', root, height(root))) + cell(post('alice', reply, height(reply))) + cell('') + cell(post('bob', fourth, tall(100))) + cell(post('alice', fifth, height(fifth))));
+    f.summary(); at(5000);
+    const {below, again} = f.summary(); f.close();
+    assert(below && again < 1000 === expected, 'Wrong pace with post ' + tallPost + ' past the screen: ' + JSON.stringify({below, again}));
+  });
+});
 const pressed = f => +f.doc.body.dataset.pressed || 0;
 test('A thread X cuts short opens the rest of itself once, and says it is opening until the posts come', () => {
   const f = fixture(cell(post('alice', root, 'First')) + cell('') + cell(post('alice', reply, 'Second')) + showReplies + cell(post('bob', fifth, 'Nice')), `https://x.com/alice/status/${root}`);
@@ -1508,6 +1676,11 @@ testAsync('A long post X cuts is opened and saved whole', async () => {
   const texts = (await settled(f)).blocks.map(b => b.text);
   assert(texts[0] === 'It rose from 7.5% to 30%.' && !texts.some(t => t.includes('cut off')), 'Saved a cut post: ' + JSON.stringify(texts));
 });
+testAsync('A long post X draws cut again is opened again', async () => {
+  const f = fixture(signedIn(root, 'It rose from 7.5% to', `<button data-testid="tweet-text-show-more-link" onclick="this.value++; if (this.value > 2) document.querySelector('[data-testid=tweetText]').textContent = 'It rose from 7.5% to 30%.'">Show more</button>`), threadUrl);
+  const doc = await settled(f);
+  assert(doc.blocks[0].text === 'It rose from 7.5% to 30%.' && !doc.cut, 'Left the post cut: ' + JSON.stringify(doc));
+});
 testAsync('A post that stays cut says so and leaves out the button on it', async () => {
   const f = fixture(`<article><div dir="auto" class="whitespace-pre-wrap"><span>It rose from 7.5% to</span><button>Show more</button></div><a href="/alice/status/${root}"><time datetime="2026-12-04">Today</time></a></article>`, threadUrl);
   const doc = await settled(f), blocks = doc.blocks;
@@ -2436,6 +2609,130 @@ testAsync('Capturing again draws a chart as the page shows it then', async () =>
   const figure = (await drawnCapture(f)).blocks.find(b => b.kind === 'image');
   assert(figure && await firstPixel(figure.url) === '0,0,200,255', 'Saved the chart as it was drawn before');
   f.close();
+});
+const beforeLoadEvent = (html, arrivedFiles = [], {state = 'interactive', parsed = true, styled = arrivedFiles} = {}) => {
+  const f = fixture(html);
+  const inline = f.doc.styleSheets, linked = [...f.doc.querySelectorAll('link')].filter(({href}) => styled.includes(href)).map(ownerNode => ({ownerNode, href: ownerNode.href}));
+  Object.defineProperty(f.doc, 'styleSheets', {get: () => [...[...inline].filter(({href}) => !href), ...linked]});
+  Object.defineProperty(f.doc, 'readyState', {value: state, configurable: true});
+  f.doc.defaultView.performance.getEntriesByType = type => type === 'resource' ? arrivedFiles.map(name => ({name}))
+    : [{name: 'https://example.org/post', responseStatus: 200, domContentLoadedEventStart: parsed ? 9 : 0, domContentLoadedEventEnd: parsed ? 10 : 0}];
+  return f;
+};
+const loadsLater = `${feed}<article><h1>Post</h1><p>${paragraph}</p></article>`;
+test('Before the load event a post counts once its text, scripts and styles are in', () => {
+  const cdn = 'https://cdn.example.org/';
+  const early = (html, arrivedFiles, options) => { const f = beforeLoadEvent(html, arrivedFiles, options); const script = f.doc.querySelector('script[src]'); if (script) script.type = script.dataset.type || ''; const {early} = f.summary(); f.close(); return early; };
+  assert(early(loadsLater) === false, 'Waited for the load event of a page whose post is there');
+  assert(early(`${feed}<main>Loading</main>`) === true, 'Counted a page before its post');
+  assert(early(loadsLater, [], {parsed: false}) === true, 'Counted a post while a module or its imports are on their way');
+  const files = {'a script': `<script async type="text/plain" src="${cdn}a"></script>`, ...Object.fromEntries(['application/ECMAScript', 'text/jscript', 'text/livescript'].map(type => ['a script of type ' + type, `<script async type="text/plain" data-type="${type}" src="${cdn}a"></script>`])), 'a stylesheet': `<link rel="stylesheet" media="print" href="${cdn}a">`,
+    'a stylesheet with more names': `<link rel="stylesheet preload" as="style" media="print" href="${cdn}a">`, 'a preloaded stylesheet': `<link rel="preload" as="style" href="${cdn}a">`,
+    'a preloaded module': `<link rel="modulepreload" href="${cdn}a">`};
+  for (const [name, tag] of Object.entries(files)) {
+    assert(early(tag + loadsLater) === true, 'Counted a post with ' + name + ' on its way');
+    assert(early(tag + loadsLater, [cdn + 'a']) === false, 'Waited though ' + name + ' is in');
+    assert(early(tag + loadsLater, [], {state: 'complete'}) === false, 'Waited past the load event for ' + name);
+  }
+  assert(early(files['a stylesheet'] + loadsLater, [cdn + 'a'], {styled: []}) === true, 'Counted a post before the stylesheets that its stylesheet imports');
+  for (const tag of ['<style>p{}</style>', `<script nomodule src="${cdn}a"></script>`, `<link rel="preload" as="font" href="${cdn}a">`, `<link rel="preload" as="image" href="${cdn}a">`])
+    assert(early(tag + loadsLater) === false, 'Waited for ' + tag);
+});
+test('Before the load event a post does not count until its Mermaid diagrams are drawn', () => {
+  for (const [drawn, expected] of [['', true], [' data-processed="true"', false]]) {
+    const f = beforeLoadEvent(`${feed}<article><h1>Post</h1><p>${paragraph}</p><div class="mermaid"${drawn}>graph TD; A--&gt;B</div></article>`);
+    assert(f.summary().early === expected, 'Wrong for a diagram with' + (drawn || ' no drawing'));
+    f.close();
+  }
+});
+test('Before the load event a post does not count while styles a script adds can still import more', () => {
+  const text = css => style => { style.textContent = css; }, rule = css => style => { style.sheet.insertRule(css); };
+  for (const [name, fill, expected] of [
+    ['an import', text("@import 'https://cdn.example.org/a.css';"), true],
+    ['an import in capitals', text("@IMPORT 'https://cdn.example.org/b.css';"), true],
+    ['an import added as a rule', rule("@import 'https://cdn.example.org/c.css';"), true],
+    ['no import', text('p {}'), false],
+    ['an import only in a comment', text("/* @import 'https://cdn.example.org/d.css'; */ p {}"), false],
+  ]) {
+    const f = beforeLoadEvent(loadsLater);
+    fill(f.doc.head.appendChild(f.doc.createElement('style')));
+    const {article, early} = f.summary();
+    assert(article && early === expected, 'Wrong for ' + name + ': ' + JSON.stringify({article, early})); f.close();
+  }
+});
+test('Before the load event a post does not count while an async module can still import more', () => {
+  const f = beforeLoadEvent(loadsLater);
+  f.doc.body.append(Object.assign(f.doc.createElement('script'), {type: 'module', textContent: ''}));
+  assert(f.summary().early === true, 'Counted it');
+  f.close();
+});
+test('Before the load event a post does not count on a page that handles that event', () => {
+  for (const [target, name] of [['defaultView', 'onload'], [null, 'onreadystatechange']]) {
+    const f = beforeLoadEvent(loadsLater);
+    (target ? f.doc[target] : f.doc)[name] = () => {};
+    assert(f.summary().early === true, 'Counted a page with ' + name);
+    f.close();
+  }
+});
+test('X and pages of comments count only after the load event', () => {
+  const comment = `<table class="fatitem"><tr><td><span class="titleline"><a href="https://example.org/a">Story</a></span><a class="hnuser">ann</a></td></tr></table>
+    <table><tr class="athing comtr"><td class="ind" indent="0"></td><td><a class="hnuser">bob</a><div class="commtext">${paragraph}</div></td></tr></table>`;
+  for (const [html, url] of [['<article data-testid="twitterArticleReadView"><div data-testid="twitterArticleRichTextView">' + paragraph + '</div></article>', 'https://x.com/ann/status/1'], [comment, 'https://news.ycombinator.com/item?id=1']]) {
+    const f = fixture(html, url);
+    f.doc.defaultView.performance.getEntriesByType = type => type === 'navigation' ? [{name: url, domContentLoadedEventEnd: 10}] : [];
+    Object.defineProperty(f.doc, 'readyState', {value: 'interactive', configurable: true});
+    assert(f.summary().article === true && f.summary().early === true, 'Counted it: ' + url);
+    Object.defineProperty(f.doc, 'readyState', {value: 'complete'});
+    assert(f.summary().early === false, 'Waited past the load event: ' + url);
+    f.close();
+  }
+});
+test('Before the load event a page with any sign of a paywall does not count, so its gate can still show or go', () => {
+  const text = `<h1>Post</h1><p>${paragraph}</p>`;
+  for (const html of [`<article>${text}<div class="paywall" hidden>Subscribe to read on</div></article>`, `<article>${text}</article><div class="regwall">Sign up to read on</div>`,
+    `<article>${text}</article><script type="application/ld+json">{"isAccessibleForFree": false}</script>`]) {
+    const f = beforeLoadEvent(feed + html);
+    assert(f.summary().early === true, 'Counted it: ' + html.slice(-80));
+    Object.defineProperty(f.doc, 'readyState', {value: 'complete'});
+    assert(f.summary().early === false, 'Waited past the load event');
+    f.close();
+  }
+});
+const withImage = (img, {complete, loadedWidth}) => {
+  const f = beforeLoadEvent(`${feed}<article><h1>Post</h1><p>${paragraph}</p>${img}</article>`), el = f.doc.querySelector('img');
+  for (const [name, value] of [['complete', complete], ['naturalWidth', loadedWidth], ['naturalHeight', loadedWidth]]) Object.defineProperty(el, name, {value});
+  const {early} = f.summary(), images = f.capture().blocks.filter(b => b.kind === 'image');
+  f.close();
+  return {early, images};
+};
+test('Before the load event a post waits for an image that can still turn out to be a picture', () => {
+  const pixel = 'data:image/gif;base64,R0lGODlhAQABAAAAACw=', coming = {complete: false, loadedWidth: 0}, there = loadedWidth => ({complete: true, loadedWidth});
+  for (const [name, img, state] of [['of unknown size', '<img src="a.png" style="width:0">', coming], ['with a border', '<img src="a.png" style="width:0;padding:5px">', coming],
+    ['loading lazily', '<img src="a.png" loading="lazy" style="width:0">', coming], ['replacing a pixel', '<img src="a.png" style="min-width:1px">', coming],
+    ['hidden until it loads', '<img src="a.png" style="display:none">', coming], ['a script will swap in', `<img src="${pixel}" data-src="a.png">`, there(1)],
+    ['a script will swap in for a drawing', `<img src="data:image/svg+xml,%3Csvg/%3E" data-lazy-src="a.png" style="width:300px">`, there(1024)],
+    ['blurred in its place', '<img src="a.png" style="width:300px">', there(40)], ['of no declared size', '<img src="a.png" width="0" height="0" sizes="100vw" style="width:auto;height:auto">', coming], ['without an address', '<img class="lazy">', there(0)]])
+    assert(withImage(img, state).early === true, 'Counted a post with an image ' + name);
+  for (const [name, img, state] of [['tracker pixel', '<img src="a.png" width="1" height="1">', coming], ['hidden tracker', '<img src="a.png" width="0" height="0">', coming],
+    ['styled tracker', '<img src="a.png" style="width:1px;height:1px">', coming], ['picture that loaded', '<img src="a.png" data-src="a.png" style="width:300px">', there(800)], ['small icon', '<img src="a.png" style="width:40px">', there(40)]])
+    assert(withImage(img, state).early === false, 'Waited for a ' + name);
+});
+test('Before the load event a post waits for an image whose address or place can still change', () => {
+  const sized = 'src="a.png" width="800" height="450"', coming = {complete: false, loadedWidth: 0};
+  for (const [name, img] of [['with other sizes', `<img ${sized} srcset="b.png 2x">`], ['with other formats', `<picture><source srcset="b.webp"><img ${sized}></picture>`],
+    ['with other formats and no size of its own', '<picture><source srcset="b.webp"><img src="a.png" width="0" height="0"></picture>'],
+    ['kept invisible until it loads', `<img ${sized} style="visibility:hidden">`], ['with a load handler', `<img ${sized} onload="0">`], ['with a fallback', `<img ${sized} onerror="0">`],
+    ['as small as a tracker, with a fallback', '<img src="a.png" width="1" height="1" onerror="0">'], ['declared small but stretched', '<img src="a.png" width="1" height="1" style="min-width:100px">'], ['declared small but fitted to its content', '<img src="a.png" width="1" height="1" style="width:fit-content">'], ['declared small but shown in its own size', '<img src="a.png" width="1" height="1" style="width:auto;height:auto">'], ['declared small but drawn wide, without its size', '<img src="a.png" width="1" height="1" style="width:100px">']])
+    assert(withImage(img, coming).early === true, 'Counted a post with an image ' + name);
+});
+test('An image still loading in its declared space does not hold the post, and is saved with that size', () => {
+  const {early, images} = withImage('<img src="a.png" width="800" height="450">', {complete: false, loadedWidth: 0});
+  assert(early === false, 'Waited for it');
+  assert(images.length === 1 && images[0].width === 800 && images[0].height === 450, 'Wrong image: ' + JSON.stringify(images));
+});
+test('An image still loading is not saved with a placeholder size of one pixel', () => {
+  const {images} = withImage('<img src="a.png" width="1" height="1" style="width:100%">', {complete: false, loadedWidth: 0});
+  assert(images.length === 1 && images[0].width === undefined && images[0].height === undefined, 'Wrong image: ' + JSON.stringify(images));
 });
 Promise.all(running).then(() => {
   document.getElementById('results').textContent = results.join('\n');
