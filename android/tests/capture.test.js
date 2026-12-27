@@ -2197,7 +2197,7 @@ test('Before the load event a post does not count until its Mermaid diagrams are
   }
 });
 test('Before the load event a post does not count while styles a script adds can still import more', () => {
-  for (const [css, expected] of [["@import 'https://cdn.example.org/a.css';", true], ['p {}', false]]) {
+  for (const [css, expected] of [["@import 'https://cdn.example.org/a.css';", true], ["@IMPORT 'https://cdn.example.org/b.css';", true], ['p {}', false]]) {
     const f = beforeLoadEvent(loadsLater);
     f.doc.head.append(Object.assign(f.doc.createElement('style'), {textContent: css}));
     const {article, early} = f.summary();
