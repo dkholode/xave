@@ -41,6 +41,8 @@ To review pages before saving, turn on **⋮ > Settings > Review before saving**
 
 When a post links to a Substack or blog post, Xave opens each link and saves the ones that are Substack or blog posts in place of the post, and shows you the first. If your library already has one of them, Xave shows you that one instead of saving the post. When none of the links is a Substack or blog post, Xave keeps the post. Saving the post's link again later finds the article.
 
+A post or thread that takes more than a minute to read stays in your library beside the articles it links to.
+
 ## Save links for later
 
 - **Share to Xave later** to keep reading where you are. Android schedules the save when a network is available. Battery restrictions can delay it.
@@ -58,7 +60,7 @@ During the import:
 
 - Bookmarks already in your library are marked and can't be checked.
 - Xave saves the rest one at a time and scrolls each thread to load its posts.
-- When a bookmark links to a Substack or blog post, Xave saves that post in place of the bookmark, or skips the bookmark when your library already has the post. Links to other pages are skipped, and a bookmark with no such link saves as itself.
+- When a bookmark links to a Substack or blog post, Xave saves that post in place of the bookmark, or skips the bookmark when your library already has the post. A bookmark that takes more than a minute to read is saved too. Links to other pages are skipped, and a bookmark with no such link saves as itself.
 - Keep Xave open until it finishes. The screen stays on meanwhile.
 - Anything that didn't save is listed with the reason. Tap it to open it and capture it yourself.
 

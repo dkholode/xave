@@ -277,12 +277,15 @@ final class ReaderDocument {
         return true;
     }
 
+    static boolean givesWay(JSONObject post) { return readMinutes(post) <= 1; }
+
     /**
-     * Whether a post gives way to the articles it links to once its links have been tried: it does when one of linked,
-     * the summaries of the items its links led to, stands in for it. Only Xave records that, and only on an article,
-     * never a PDF.
+     * Whether a post gives way to the articles it links to once its links have been tried: it does when it's short and
+     * one of linked, the summaries of the items its links led to, stands in for it. Only Xave records that, and only on
+     * an article, never a PDF.
      */
     static boolean replacedByArticles(JSONObject post, List<JSONObject> linked) {
+        if (!givesWay(post)) return false;
         String key = postKey(post.optString("source"));
         for (JSONObject summary : linked) {
             JSONArray posts = summary.optJSONArray("fromPosts");

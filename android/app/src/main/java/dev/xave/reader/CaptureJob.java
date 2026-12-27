@@ -129,7 +129,7 @@ public final class CaptureJob extends JobService {
         private String shared;
         private File refreshing;
         // The post this run's link stored, which gives way to an article among its linked pages once they're tried, and
-        // its link, which those articles keep. Null while refreshing or when the post was in the library before.
+        // its link, which those articles keep. Null while refreshing, or when the post was in the library before or stays.
         private File post;
         private String postUrl;
         // The saved items this run's links led to, the only ones that can stand in for its post.
@@ -273,7 +273,7 @@ public final class CaptureJob extends JobService {
                 JSONObject found = doc;
                 ui.post(() -> {
                     if (stopped) return;
-                    if (found != null && ours) { post = saved; postUrl = found.optString("source"); }
+                    if (found != null && ours && ReaderDocument.givesWay(found)) { post = saved; postUrl = found.optString("source"); }
                     items = found == null ? new ArrayList<>() : linkedItems(found);
                     load();
                 });
@@ -446,11 +446,11 @@ public final class CaptureJob extends JobService {
             boolean update = refreshing != null && !item.linked;
             File file = update ? refreshing : new File(library(CaptureJob.this), UUID.randomUUID() + ".json");
             File staging = new File(staging(CaptureJob.this), UUID.randomUUID().toString());
-            boolean replaceable = !item.linked && !update && !ReaderDocument.linkedPages(doc).isEmpty();
+            boolean links = !item.linked && !update && !ReaderDocument.linkedPages(doc).isEmpty();
             CapturePage.saves.execute(() -> {
                 if (stopped) return;
                 // Noted before the post is written, since the job can stop before the note below would run.
-                if (replaceable) try { queue.stored(shared, file); } catch (Exception ignored) { }
+                if (links) try { queue.stored(shared, file); } catch (Exception ignored) { }
                 boolean saved = store(doc, cookies, userAgent, file, staging, update);
                 ui.post(() -> {
                     if (stopped) return;
@@ -462,7 +462,7 @@ public final class CaptureJob extends JobService {
                         linked.add(file);
                     }
                     if (!item.linked) {
-                        if (replaceable) {
+                        if (links && ReaderDocument.givesWay(doc)) {
                             post = file;
                             postUrl = doc.optString("source");
                         }
