@@ -885,14 +885,17 @@
       if (match[2] === status[2] || match[1].toLowerCase() === author && (i ? run.has(found[i - 1].match[2]) : jumped)) run.add(match[2]);
     });
     if (found.length) shown = found.map(({match}) => match[2]);
-    opening = false;
+    const after = id => found[found.findIndex(({match}) => match[2] === id) + 1]?.match[2];
     document.querySelectorAll('[data-testid="cellInnerDiv"]:not(:has(article))').forEach(cell => {
       const id = found.findLast(({card}) => card.compareDocumentPosition(cell) & Node.DOCUMENT_POSITION_FOLLOWING)?.match[2];
       if (!run.has(id)) return;
       const buttons = cell.querySelectorAll('button');
-      if (buttons.length === 1 && !opened.has(id)) { opened.set(id, Date.now()); buttons[0].click(); }
-      opening ||= (!!buttons.length || !!cell.querySelector('[role="progressbar"]')) && Date.now() - opened.get(id) < 10000;
+      const press = buttons.length === 1 && !opened.has(id);
+      if (press) opened.set(id, {at: Date.now()});
+      if (opened.has(id) && (buttons.length || cell.querySelector('[role="progressbar"]'))) opened.get(id).next = after(id);
+      if (press) buttons[0].click();
     });
+    opening = [...opened].some(([id, {at, next}]) => Date.now() - at < 10000 && after(id) === next);
   }
 
   // A part, such as a comment, is read as it is: no title, no X post rules, and nothing cut after a body.

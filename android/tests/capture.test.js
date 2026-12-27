@@ -570,6 +570,15 @@ test('A thread X cuts short opens the rest of itself once, and says it is openin
   const done = f.summary();
   assert(!done.opening && done.posts === 4 && pressed(f) === 2, 'Kept waiting after the thread opened: ' + JSON.stringify(done)); f.close();
 });
+test('A thread keeps waiting between X removing its loading sign and showing the posts', () => {
+  const f = fixture(cell(post('alice', root, 'First')) + showReplies + cell(post('bob', fifth, 'Nice')), `https://x.com/alice/status/${root}`);
+  f.summary();
+  const sign = f.doc.querySelector('[role="progressbar"]').parentElement;
+  sign.innerHTML = '';
+  assert(f.summary().opening, 'Went on before the posts showed');
+  sign.outerHTML = cell(post('alice', reply, 'Second'));
+  assert(!f.summary().opening, 'Kept waiting after the posts showed'); f.close();
+});
 test('A thread opens the rest of itself after X removes its first posts', () => {
   const f = fixture(cell(post('Alice', root, 'First')) + cell(post('Alice', reply, 'Second')), `https://x.com/alice/status/${root}`);
   f.summary();
