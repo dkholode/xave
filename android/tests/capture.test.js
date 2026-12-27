@@ -581,10 +581,11 @@ test("A thread keeps waiting when someone else's reply shows before the hidden p
   assert(!f.summary().opening, 'Kept waiting after the posts showed'); f.close();
 });
 test('A thread scrolled past its button opens the hidden posts below the last one, not above the screen', () => {
-  const f = fixture(cell(post('alice', root, 'First')) + showReplies + '<div style="height: 3000px"></div>', `https://x.com/alice/status/${root}`);
+  const f = fixture(cell(post('alice', root, 'First')) + '<div style="height: 3000px"></div>', `https://x.com/alice/status/${root}`);
   const shared = f.doc.querySelector('article');
   f.doc.defaultView.scrollTo(0, 1000);
   assert(shared.getBoundingClientRect().bottom < 0, 'The post was still on screen');
+  f.doc.body.firstElementChild.insertAdjacentHTML('afterend', showReplies);
   f.summary();
   assert(pressed(f) === 1 && Math.abs(shared.getBoundingClientRect().top) < 1, 'Left the hidden posts to open out of sight'); f.close();
 });
