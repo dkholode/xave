@@ -637,6 +637,15 @@ test('A thread opens the rest of itself after X swaps every post on screen for l
   f.doc.body.innerHTML = cell(post('alice', third, 'Third')) + cell(post('alice', fourth, 'Fourth')) + showReplies;
   assert(f.summary().opening && pressed(f) === 1, 'Lost track of the thread'); f.close();
 });
+test('A thread keeps waiting when X removes the post above its button before showing the hidden posts', () => {
+  const start = cell(post('alice', root, 'First')) + cell('') + cell(post('alice', reply, 'Second'));
+  const f = fixture(start + cell(post('alice', third, 'Third')) + showReplies, `https://x.com/alice/status/${root}`);
+  f.summary();
+  f.doc.body.innerHTML = start;
+  assert(f.summary().opening, 'Took the posts already there for the hidden ones');
+  f.doc.body.innerHTML = cell(post('alice', third, 'Third')) + cell(post('alice', fourth, 'Fourth'));
+  assert(!f.summary().opening, 'Kept waiting after the posts showed'); f.close();
+});
 test("A thread keeps waiting when one of two replies below it goes before the hidden posts show", () => {
   const f = fixture(cell(post('alice', root, 'First')) + showReplies + cell(post('bob', fifth, 'Nice')) + cell(post('carol', '20000000000000000006', 'Agreed')), `https://x.com/alice/status/${root}`);
   f.summary();

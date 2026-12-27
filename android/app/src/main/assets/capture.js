@@ -895,7 +895,6 @@
       if (ids.some(id => id === status[2] || run.has(id)) || !i && jumped && own(found[0])) ids.forEach(id => run.add(id));
     });
     if (found.length) shown = found.map(({match}) => match[2]);
-    const after = id => found[found.findIndex(({match}) => match[2] === id) + 1]?.match[2];
     cells.filter(cell => !cell.querySelector('article')).forEach(cell => {
       const above = found.findLast(({card}) => follows(card, cell));
       const id = above?.match[2];
@@ -903,14 +902,13 @@
       const buttons = cell.querySelectorAll('button');
       const press = buttons.length === 1 && !opened.has(id);
       if (press) opened.set(id, {at: Date.now()});
-      if (opened.has(id) && (buttons.length || cell.querySelector('[role="progressbar"]'))) opened.get(id).next = after(id);
+      if (opened.has(id) && (buttons.length || cell.querySelector('[role="progressbar"]'))) opened.get(id).seen = run.size;
       if (press) {
         if (above.card.getBoundingClientRect().top < 0) above.card.scrollIntoView({block: 'nearest'});
         buttons[0].click();
       }
     });
-    opened.forEach((press, id) => { press.came ||= run.has(after(id)) && after(id) !== press.next; });
-    opening = [...opened.values()].some(({at, came}) => !came && Date.now() - at < 10000);
+    opening = [...opened.values()].some(({at, seen}) => run.size === seen && Date.now() - at < 10000);
   }
 
   // A part, such as a comment, is read as it is: no title, no X post rules, and nothing cut after a body.
