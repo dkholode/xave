@@ -2164,7 +2164,7 @@ testAsync('Capturing again draws a chart as the page shows it then', async () =>
 });
 const beforeLoadEvent = (html, arrivedFiles = [], {state = 'interactive', parsed = true, styled = arrivedFiles} = {}) => {
   const f = fixture(html);
-  Object.defineProperty(f.doc, 'styleSheets', {value: [...f.doc.querySelectorAll('link')].filter(link => styled.includes(link.href)).map(ownerNode => ({ownerNode}))});
+  Object.defineProperty(f.doc, 'styleSheets', {value: [...f.doc.querySelectorAll('link, style')].filter(el => !el.href || styled.includes(el.href)).map(ownerNode => ({ownerNode}))});
   Object.defineProperty(f.doc, 'readyState', {value: state, configurable: true});
   f.doc.defaultView.performance.getEntriesByType = type => type === 'resource' ? arrivedFiles.map(name => ({name}))
     : [{name: 'https://example.org/post', responseStatus: 200, domContentLoadedEventStart: parsed ? 9 : 0, domContentLoadedEventEnd: parsed ? 10 : 0}];
@@ -2186,7 +2186,7 @@ test('Before the load event a post counts once its text, scripts and styles are 
     assert(early(tag + loadsLater, [], {state: 'complete'}) === false, 'Waited past the load event for ' + name);
   }
   assert(early(files['a stylesheet'] + loadsLater, [cdn + 'a'], {styled: []}) === true, 'Counted a post before the stylesheets that its stylesheet imports');
-  for (const tag of [`<script nomodule src="${cdn}a"></script>`, `<link rel="preload" as="font" href="${cdn}a">`, `<link rel="preload" as="image" href="${cdn}a">`])
+  for (const tag of ['<style>p{}</style>', `<script nomodule src="${cdn}a"></script>`, `<link rel="preload" as="font" href="${cdn}a">`, `<link rel="preload" as="image" href="${cdn}a">`])
     assert(early(tag + loadsLater) === false, 'Waited for ' + tag);
 });
 test('Before the load event a post does not count until its Mermaid diagrams are drawn', () => {
@@ -2194,6 +2194,14 @@ test('Before the load event a post does not count until its Mermaid diagrams are
     const f = beforeLoadEvent(`${feed}<article><h1>Post</h1><p>${paragraph}</p><div class="mermaid"${drawn}>graph TD; A--&gt;B</div></article>`);
     assert(f.summary().early === expected, 'Wrong for a diagram with' + (drawn || ' no drawing'));
     f.close();
+  }
+});
+test('Before the load event a post does not count while styles a script adds can still import more', () => {
+  for (const [css, expected] of [["@import 'https://cdn.example.org/a.css';", true], ['p {}', false]]) {
+    const f = beforeLoadEvent(loadsLater);
+    f.doc.head.append(Object.assign(f.doc.createElement('style'), {textContent: css}));
+    const {article, early} = f.summary();
+    assert(article && early === expected, 'Wrong for ' + css + ': ' + JSON.stringify({article, early})); f.close();
   }
 });
 test('Before the load event a post does not count while an async module can still import more', () => {
@@ -2258,7 +2266,7 @@ test('Before the load event a post waits for an image whose address or place can
   for (const [name, img] of [['with other sizes', `<img ${sized} srcset="b.png 2x">`], ['with other formats', `<picture><source srcset="b.webp"><img ${sized}></picture>`],
     ['with other formats and no size of its own', '<picture><source srcset="b.webp"><img src="a.png" width="0" height="0"></picture>'],
     ['kept invisible until it loads', `<img ${sized} style="visibility:hidden">`], ['with a load handler', `<img ${sized} onload="0">`], ['with a fallback', `<img ${sized} onerror="0">`],
-    ['as small as a tracker, with a fallback', '<img src="a.png" width="1" height="1" onerror="0">'], ['declared small but shown in its own size', '<img src="a.png" width="1" height="1" style="width:auto;height:auto">'], ['declared small but drawn wide, without its size', '<img src="a.png" width="1" height="1" style="width:100px">']])
+    ['as small as a tracker, with a fallback', '<img src="a.png" width="1" height="1" onerror="0">'], ['declared small but stretched', '<img src="a.png" width="1" height="1" style="min-width:100px">'], ['declared small but fitted to its content', '<img src="a.png" width="1" height="1" style="width:fit-content">'], ['declared small but shown in its own size', '<img src="a.png" width="1" height="1" style="width:auto;height:auto">'], ['declared small but drawn wide, without its size', '<img src="a.png" width="1" height="1" style="width:100px">']])
     assert(withImage(img, coming).early === true, 'Counted a post with an image ' + name);
 });
 test('An image still loading in its declared space does not hold the post, and is saved with that size', () => {

@@ -1135,7 +1135,7 @@
   // A quote counts as much as the page shows of it.
   const readable = result => result.blocks.filter(b => isX ? b.kind !== 'image' : !b.aside && (b.kind === 'code' || b.kind === 'table' || b.runs))
     .reduce((sum, b) => sum + Math.max(quoteSizes.get(b) || 0, (b.kind === 'table' ? b.rows.flat().map(cell => cell.text).join('') : b.text || '').length), 0);
-  const tracker = img => !img.matches('[srcset], [sizes], picture img') && img.getBoundingClientRect().width < 2 && String(img.computedStyleMap().get('width')) !== 'auto'
+  const tracker = img => !img.matches('[srcset], [sizes], picture img') && img.getBoundingClientRect().width < 2 && /^[01]px$/.test(img.computedStyleMap().get('width'))
     && (/^\s*[01](px)?\s*$/.test(img.getAttribute('width') || '') || img.style.width === '1px');
   const pictureMayStillCome = img => {
     if (!img.complete && (img.onload || img.onerror)) return true;
@@ -1152,6 +1152,7 @@
     if (!deferredScriptsRan || asyncModuleMayImport || undrawnDiagram) return true;
     if (typeof window.onload === 'function' || typeof document.onreadystatechange === 'function') return true;
     if (document.querySelector(paywall + ', ' + meteredGate) || declaredPaid()) return true;
+    if ([...document.querySelectorAll('style')].some(style => style.textContent.includes('@import'))) return true;
     const styled = new Set([...document.styleSheets].map(sheet => sheet.ownerNode));
     const answered = new Set(window.performance.getEntriesByType('resource').map(entry => entry.name));
     return [...post.querySelectorAll('img')].some(pictureMayStillCome) || [...document.querySelectorAll('script[src]:not([nomodule]), '
