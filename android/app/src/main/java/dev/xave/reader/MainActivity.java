@@ -1755,8 +1755,7 @@ public class MainActivity extends Activity {
 
     /**
      * Saves each chosen bookmark in turn, the way a link saves on load, scrolling a thread to load its posts. After a post
-     * saves, the pages it links to load in turn, and those that are Substack or blog posts save in a short
-     * one's place.
+     * saves, the pages it links to load in turn, and those that are Substack or blog posts save in place of a short one.
      */
     private void startImport() {
         List<JSONObject> queue = new ArrayList<>();

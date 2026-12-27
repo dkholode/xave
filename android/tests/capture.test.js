@@ -570,6 +570,23 @@ test('A thread X cuts short opens the rest of itself once, and says it is openin
   const done = f.summary();
   assert(!done.opening && done.posts === 4 && pressed(f) === 2, 'Kept waiting after the thread opened: ' + JSON.stringify(done)); f.close();
 });
+test("A thread keeps waiting when someone else's reply shows before the hidden posts do", () => {
+  const f = fixture(cell(post('alice', root, 'First')) + showReplies, `https://x.com/alice/status/${root}`);
+  f.summary();
+  const sign = f.doc.querySelector('[role="progressbar"]').parentElement;
+  sign.innerHTML = '';
+  sign.insertAdjacentHTML('afterend', cell(post('bob', fifth, 'Nice')));
+  assert(f.summary().opening, 'Took the reply for the hidden posts');
+  sign.outerHTML = cell(post('alice', reply, 'Second'));
+  assert(!f.summary().opening, 'Kept waiting after the posts showed'); f.close();
+});
+test('A thread opens its next part when a reply below it stays on screen', () => {
+  const f = fixture(cell(post('alice', root, 'First')) + showReplies + cell(post('bob', fifth, 'Nice')), `https://x.com/alice/status/${root}`);
+  f.summary();
+  f.doc.body.innerHTML = cell(post('alice', third, 'Third')) + cell(post('alice', fourth, 'Fourth')) + showReplies + cell(post('bob', fifth, 'Nice'));
+  f.summary();
+  assert(pressed(f) === 2, 'Left the next part of the thread hidden'); f.close();
+});
 test('A thread keeps waiting between X removing its loading sign and showing the posts', () => {
   const f = fixture(cell(post('alice', root, 'First')) + showReplies, `https://x.com/alice/status/${root}`);
   f.summary();

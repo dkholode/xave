@@ -880,7 +880,7 @@
   }
 
   function openThread(found) {
-    const jumped = shown.some(id => run.has(id)) && !found.some(({match}) => shown.includes(match[2]));
+    const jumped = shown.some(id => run.has(id)) && !shown.includes(found[0]?.match[2]);
     found.forEach(({match}, i) => {
       if (match[2] === status[2] || match[1].toLowerCase() === author && (i ? run.has(found[i - 1].match[2]) : jumped)) run.add(match[2]);
     });
@@ -895,7 +895,7 @@
       if (opened.has(id) && (buttons.length || cell.querySelector('[role="progressbar"]'))) opened.get(id).next = after(id);
       if (press) buttons[0].click();
     });
-    opening = [...opened].some(([id, {at, next}]) => Date.now() - at < 10000 && after(id) === next);
+    opening = [...opened].some(([id, {at, next}]) => Date.now() - at < 10000 && (after(id) === next || !next && !run.has(after(id))));
   }
 
   // A part, such as a comment, is read as it is: no title, no X post rules, and nothing cut after a body.
